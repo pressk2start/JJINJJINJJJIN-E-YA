@@ -9,9 +9,18 @@
     },
     "r7": -0.12210618778059734,
     "surge": false
+   },
+   {
+    "monday": "2026-11-23",
+    "net": {
+     "KRW-BTC": -0.02637599587421402,
+     "KRW-ETH": -0.04513027105515932
+    },
+    "r7": -0.0710291387341716,
+    "surge": false
    }
   ],
-  "updated": "2026-11-29"
+  "updated": "2026-11-30"
  },
  "CR_rebound": {
   "decision": null,
@@ -75,18 +84,18 @@
     "net": 0.011999024654119506
    }
   ],
-  "updated": "2026-11-29"
+  "updated": "2026-11-30"
  },
  "CR_variants": {
   "CR_drop5": {
    "decision": null,
    "rows": [],
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   },
   "CR_drop6": {
    "decision": null,
    "rows": [],
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   },
   "CR_hold4h": {
    "decision": null,
@@ -150,7 +159,7 @@
      "net": 0.011105821631476998
     }
    ],
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   }
  },
  "H2_kimchi": {
@@ -220,6 +229,24 @@
    },
    "since": "2026-11-23",
    "why": "값 차이: 2026-11-03, 2026-11-06"
+  },
+  "listing_diffs": {
+   "2026-11-09": {
+    "found": "2026-11-30",
+    "why": "비교 기준선(ew) 구성 종목이 지금 상장 목록에 없음: BLUR"
+   },
+   "2026-11-12": {
+    "found": "2026-11-30",
+    "why": "비교 기준선(ew) 구성 종목이 지금 상장 목록에 없음: BLUR"
+   },
+   "2026-11-15": {
+    "found": "2026-11-30",
+    "why": "비교 기준선(ew) 구성 종목이 지금 상장 목록에 없음: BLUR"
+   },
+   "2026-11-18": {
+    "found": "2026-11-30",
+    "why": "비교 기준선(ew) 구성 종목이 지금 상장 목록에 없음: BLUR"
+   }
   },
   "rows": [
    {
@@ -1112,35 +1139,267 @@
      "KRW-XPL",
      "KRW-XRP"
     ]
+   },
+   {
+    "btc": 0.03189784800453577,
+    "date": "2026-11-21",
+    "dev_pct": [
+     -0.618,
+     -0.294,
+     -0.164,
+     -0.12,
+     -0.12
+    ],
+    "ew": 0.016655829003946812,
+    "members": [
+     "KRW-AAVE",
+     "KRW-ADA",
+     "KRW-APT",
+     "KRW-ARB",
+     "KRW-AVAX",
+     "KRW-BCH",
+     "KRW-BTC",
+     "KRW-CHIP",
+     "KRW-DOGE",
+     "KRW-ENA",
+     "KRW-ERA",
+     "KRW-ETH",
+     "KRW-HBAR",
+     "KRW-LA",
+     "KRW-LINK",
+     "KRW-LSK",
+     "KRW-MEGA",
+     "KRW-NEAR",
+     "KRW-ONDO",
+     "KRW-PENGU",
+     "KRW-PEPE",
+     "KRW-SAND",
+     "KRW-SEI",
+     "KRW-SHIB",
+     "KRW-SOL",
+     "KRW-STX",
+     "KRW-SUI",
+     "KRW-TRUMP",
+     "KRW-TRX",
+     "KRW-UNI",
+     "KRW-VIRTUAL",
+     "KRW-WLD",
+     "KRW-XLM",
+     "KRW-XPL",
+     "KRW-XRP"
+    ],
+    "pick_pct": [
+     0.688,
+     -4.402,
+     -0.616,
+     5.01,
+     -2.205
+    ],
+    "picks": [
+     "KRW-ERA",
+     "KRW-SEI",
+     "KRW-XPL",
+     "KRW-STX",
+     "KRW-ARB"
+    ],
+    "strat": -0.0030512814315398094,
+    "universe": [
+     "KRW-AAVE",
+     "KRW-ADA",
+     "KRW-APT",
+     "KRW-ARB",
+     "KRW-AVAX",
+     "KRW-BCH",
+     "KRW-BEAM",
+     "KRW-BIRB",
+     "KRW-BLEND",
+     "KRW-BTC",
+     "KRW-CAP",
+     "KRW-CC",
+     "KRW-CHIP",
+     "KRW-DATA",
+     "KRW-DOGE",
+     "KRW-DOOD",
+     "KRW-DOS",
+     "KRW-ELSA",
+     "KRW-ENA",
+     "KRW-ERA",
+     "KRW-ETH",
+     "KRW-HBAR",
+     "KRW-IRYS",
+     "KRW-LA",
+     "KRW-LINK",
+     "KRW-LSK",
+     "KRW-MEGA",
+     "KRW-NEAR",
+     "KRW-ONDO",
+     "KRW-PENGU",
+     "KRW-PEPE",
+     "KRW-PIEVERSE",
+     "KRW-QUID",
+     "KRW-SAND",
+     "KRW-SEI",
+     "KRW-SHIB",
+     "KRW-SLX",
+     "KRW-SOL",
+     "KRW-SOON",
+     "KRW-STX",
+     "KRW-SUI",
+     "KRW-TRUMP",
+     "KRW-TRX",
+     "KRW-UNI",
+     "KRW-UP2",
+     "KRW-VIRTUAL",
+     "KRW-WLD",
+     "KRW-XLM",
+     "KRW-XPL",
+     "KRW-XRP"
+    ]
+   },
+   {
+    "btc": -0.017880604858937943,
+    "date": "2026-11-24",
+    "dev_pct": [
+     -1.015,
+     -0.59,
+     -0.39,
+     -0.325,
+     -0.259
+    ],
+    "ew": -0.010365213711865454,
+    "members": [
+     "KRW-AAVE",
+     "KRW-ADA",
+     "KRW-APT",
+     "KRW-ARB",
+     "KRW-AVAX",
+     "KRW-BCH",
+     "KRW-BTC",
+     "KRW-DOGE",
+     "KRW-ENA",
+     "KRW-ERA",
+     "KRW-ETH",
+     "KRW-HBAR",
+     "KRW-LA",
+     "KRW-LINK",
+     "KRW-LSK",
+     "KRW-MANTRA",
+     "KRW-MEGA",
+     "KRW-NEAR",
+     "KRW-ONDO",
+     "KRW-PENGU",
+     "KRW-PEPE",
+     "KRW-SEI",
+     "KRW-SHIB",
+     "KRW-SOL",
+     "KRW-STX",
+     "KRW-SUI",
+     "KRW-TRUMP",
+     "KRW-TRX",
+     "KRW-UNI",
+     "KRW-VIRTUAL",
+     "KRW-WLD",
+     "KRW-XLM",
+     "KRW-XPL",
+     "KRW-XRP",
+     "KRW-ZRO"
+    ],
+    "pick_pct": [
+     0.678,
+     -3.116,
+     -0.793,
+     -11.276,
+     -4.179
+    ],
+    "picks": [
+     "KRW-ERA",
+     "KRW-XLM",
+     "KRW-ADA",
+     "KRW-LSK",
+     "KRW-VIRTUAL"
+    ],
+    "strat": -0.03737170377668984,
+    "universe": [
+     "KRW-AAVE",
+     "KRW-ADA",
+     "KRW-APT",
+     "KRW-ARB",
+     "KRW-AVAX",
+     "KRW-BCH",
+     "KRW-BEAM",
+     "KRW-BIRB",
+     "KRW-BTC",
+     "KRW-CAP",
+     "KRW-CASHCAT",
+     "KRW-DATA",
+     "KRW-DOGE",
+     "KRW-DOOD",
+     "KRW-DOS",
+     "KRW-ELSA",
+     "KRW-ENA",
+     "KRW-ERA",
+     "KRW-ETH",
+     "KRW-HBAR",
+     "KRW-IRYS",
+     "KRW-LA",
+     "KRW-LINK",
+     "KRW-LIT",
+     "KRW-LSK",
+     "KRW-MANTRA",
+     "KRW-MEGA",
+     "KRW-NEAR",
+     "KRW-ONDO",
+     "KRW-PENGU",
+     "KRW-PEPE",
+     "KRW-PIEVERSE",
+     "KRW-QUID",
+     "KRW-SEI",
+     "KRW-SHIB",
+     "KRW-SLX",
+     "KRW-SOL",
+     "KRW-SOON",
+     "KRW-STX",
+     "KRW-SUI",
+     "KRW-TRUMP",
+     "KRW-TRX",
+     "KRW-UNI",
+     "KRW-UP2",
+     "KRW-VIRTUAL",
+     "KRW-WLD",
+     "KRW-XLM",
+     "KRW-XPL",
+     "KRW-XRP",
+     "KRW-ZRO"
+    ]
    }
   ],
-  "updated": "2026-11-23"
+  "updated": "2026-11-30"
  },
  "H3_trend": {
-  "as_of": "2026-11-29",
+  "as_of": "2026-11-30",
   "assets": {
    "KRW-BTC": {
-    "benchmark": 0.7409504931154379,
-    "close": 80795000.0,
+    "benchmark": 0.747140747250631,
+    "close": 81460000.0,
     "equity": 1.0,
-    "gap": -0.191541317797158,
+    "gap": -0.17969593364418823,
     "on": false,
     "position": false,
-    "sma": 99937080.0,
+    "sma": 99304640.0,
     "trades": []
    },
    "KRW-ETH": {
-    "benchmark": 0.6991383258277919,
-    "close": 2242000.0,
+    "benchmark": 0.7013211841153898,
+    "close": 2248000.0,
     "equity": 1.0,
-    "gap": -0.22440931262324004,
+    "gap": -0.21599810277120957,
     "on": false,
     "position": false,
-    "sma": 2890700.0,
+    "sma": 2867340.0,
     "trades": []
    }
   },
-  "benchmark": 0.720044409471615,
+  "benchmark": 0.7242309656830104,
   "equity": 1.0
  },
  "candidates": {
@@ -1222,7 +1481,7 @@
     }
    ],
    "rule": "15분 −3% 이하 급락(거래대금 3배) → 1시간 보유, btc_ret_1h <= -0.01821",
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   },
   "A-202611-02": {
    "decision": null,
@@ -1290,7 +1549,7 @@
    "role": "main",
    "rows": [],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, ret_4h <= -0.0592 그리고 btc_ret_1d <= -0.0173 [주 대상: 큰 5종목]",
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   },
   "A-202611-02-비교": {
    "decision": null,
@@ -1502,7 +1761,7 @@
     }
    ],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, ret_4h <= -0.0592 그리고 btc_ret_1d <= -0.0173 [비교용: 나머지 14종목]",
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   },
   "A-202611-02-체결": {
    "decision": null,
@@ -1512,12 +1771,12 @@
    "role": "observe",
    "rows": [],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, 조건 없음 [체결 관찰: 큰 5종목의 15분 −3% 급락 전부]",
-   "updated": "2026-11-29"
+   "updated": "2026-11-30"
   }
  },
  "conditions": {
-  "added": 3,
-  "events": 37,
+  "added": 2,
+  "events": 39,
   "missing": [],
   "no5m": [],
   "past": {
@@ -1799,7 +2058,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "4",
     "label": "4번 BTC 조건 없는 알트 급락 (BTC 1시간 > −1.821%)",
@@ -1809,12 +2068,12 @@
      null,
      null
     ],
-    "n": 34,
+    "n": 36,
     "ok": false,
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "4x3",
     "label": "4번 + 거래대금 3배 이상",
@@ -1824,7 +2083,7 @@
      null,
      null
     ],
-    "n": 31,
+    "n": 33,
     "ok": false,
     "up": null
    },
@@ -1859,7 +2118,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "alone",
     "label": "구분: 알트만",
@@ -1869,12 +2128,12 @@
      null,
      null
     ],
-    "n": 33,
+    "n": 35,
     "ok": false,
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "5a",
     "label": "5번 알트 급락 전체 — ① 바로 진입",
@@ -1884,12 +2143,12 @@
      null,
      null
     ],
-    "n": 34,
+    "n": 36,
     "ok": false,
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "5b",
     "label": "5번 알트 급락 전체 — ② 반등 확인 뒤 진입 (미진입 0건은 0)",
@@ -1899,7 +2158,7 @@
      null,
      null
     ],
-    "n": 34,
+    "n": 36,
     "ok": false,
     "up": null
    },
@@ -1949,7 +2208,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "6-4-lo",
     "label": "6번 4번 중 BTC 보다 가장 더 빠짐 (차 ≤ -4.0%)",
@@ -1959,7 +2218,7 @@
      null,
      null
     ],
-    "n": 20,
+    "n": 21,
     "ok": false,
     "up": null
    },
@@ -1979,7 +2238,7 @@
     "up": null
    },
    {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "6-4-hi",
     "label": "6번 4번 중 덜 빠짐 (차 > -3.1%)",
@@ -1989,7 +2248,7 @@
      null,
      null
     ],
-    "n": 2,
+    "n": 3,
     "ok": false,
     "up": null
    },
@@ -2099,7 +2358,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "7-4-d",
     "label": "7번 4번 중 6배 이상",
@@ -2109,7 +2368,7 @@
      null,
      null
     ],
-    "n": 29,
+    "n": 31,
     "ok": false,
     "up": null
    },
@@ -2219,7 +2478,7 @@
     "up": null
    },
    {
-    "days": 4,
+    "days": 5,
     "down": null,
     "key": "8-4-dn",
     "label": "8번 4번 중 BTC 24시간 수익 ≤ 0",
@@ -2229,7 +2488,7 @@
      null,
      null
     ],
-    "n": 22,
+    "n": 24,
     "ok": false,
     "up": null
    },
@@ -2249,7 +2508,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "rest14",
     "label": "나머지 14종목의 급락",
@@ -2259,7 +2518,7 @@
      null,
      null
     ],
-    "n": 34,
+    "n": 36,
     "ok": false,
     "up": null
    },
@@ -2324,7 +2583,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "neither",
     "label": "둘 다 못 채움",
@@ -2334,12 +2593,12 @@
      null,
      null
     ],
-    "n": 18,
+    "n": 20,
     "ok": false,
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "day-first",
     "label": "그 종목의 그날(UTC) 첫 급락",
@@ -2349,12 +2608,12 @@
      null,
      null
     ],
-    "n": 14,
+    "n": 15,
     "ok": false,
     "up": null
    },
    {
-    "days": 4,
+    "days": 5,
     "down": null,
     "key": "day-repeat",
     "label": "그 종목의 그날 두 번째 이후 급락",
@@ -2364,30 +2623,23 @@
      null,
      null
     ],
-    "n": 20,
+    "n": 21,
     "ok": false,
     "up": null
    }
   ],
-  "through": "2026-11-29"
+  "through": "2026-11-30"
  },
- "last_ok": "2026-11-29",
- "last_run": "2026-11-29",
+ "last_ok": "2026-11-30",
+ "last_run": "2026-11-30",
  "market_flags": {
   "added": 20,
-  "day": "2026-11-29",
+  "day": "2026-11-30",
   "flagged": [
    {
     "caution": [],
     "market": "KRW-WAVES",
     "warning": true
-   },
-   {
-    "caution": [
-     "TRADING_VOLUME_SOARING"
-    ],
-    "market": "KRW-IQ",
-    "warning": false
    },
    {
     "caution": [
@@ -2402,76 +2654,93 @@
  "mismatch_seen": {
   "H2 김치 되돌림": [
    "2026-11-03",
-   "2026-11-06"
+   "2026-11-06",
+   "2026-11-09",
+   "2026-11-12",
+   "2026-11-15",
+   "2026-11-18"
   ]
  },
  "new": {
-  "day": "2026-11-29",
-  "items": []
+  "day": "2026-11-30",
+  "items": [
+   {
+    "item": "H2 김치 되돌림",
+    "market": "ERA, SEI, XPL, STX, ARB",
+    "net": -0.0030512814315398094,
+    "when": "2026-11-21 매수"
+   },
+   {
+    "item": "H2 김치 되돌림",
+    "market": "ERA, XLM, ADA, LSK, VIRTUAL",
+    "net": -0.03737170377668984,
+    "when": "2026-11-24 매수"
+   }
+  ]
  },
  "observation": {
-  "as_of": "2026-11-29",
+  "as_of": "2026-11-30",
   "events": {
    "BREAKOUT": {
     "28": [
-     149,
-     -0.008503638095474416
+     157,
+     -0.0091792942559071
     ],
     "7": [
-     68,
-     -0.00850804782335868
+     75,
+     -0.009802076494606503
     ]
    },
    "CRASH": {
     "28": [
-     51,
-     -0.01598885509713671
+     53,
+     -0.017095581433499898
     ],
     "7": [
-     29,
-     -0.015837207887888848
+     30,
+     -0.01840570349440024
     ]
    },
    "SURGE": {
     "28": [
-     58,
-     -0.02008000015199027
+     60,
+     -0.022062145513278054
     ],
     "7": [
-     34,
-     -0.019458896132052574
+     35,
+     -0.022401960838819367
     ]
    }
   },
   "events0": {
    "BREAKOUT": {
     "28": [
-     221,
-     -0.006433202735988385
+     232,
+     -0.006918837752878163
     ],
     "7": [
-     100,
-     -0.006593557495502396
+     107,
+     -0.007640542688566062
     ]
    },
    "CRASH": {
     "28": [
-     55,
-     -0.015128809312744507
+     57,
+     -0.016188047688113515
     ],
     "7": [
-     32,
-     -0.014265198175627908
+     33,
+     -0.016647830839494657
     ]
    },
    "SURGE": {
     "28": [
-     60,
-     -0.01925975608335433
+     62,
+     -0.021204420757782373
     ],
     "7": [
-     36,
-     -0.018126328463211425
+     37,
+     -0.020946323933635175
     ]
    }
   },
