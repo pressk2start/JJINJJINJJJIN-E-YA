@@ -20,7 +20,7 @@
     "surge": false
    }
   ],
-  "updated": "2026-12-03"
+  "updated": "2026-12-04"
  },
  "CR_rebound": {
   "decision": null,
@@ -84,18 +84,18 @@
     "net": 0.011999024654119506
    }
   ],
-  "updated": "2026-12-03"
+  "updated": "2026-12-04"
  },
  "CR_variants": {
   "CR_drop5": {
    "decision": null,
    "rows": [],
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   },
   "CR_drop6": {
    "decision": null,
    "rows": [],
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   },
   "CR_hold4h": {
    "decision": null,
@@ -159,7 +159,7 @@
      "net": 0.011105821631476998
     }
    ],
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   }
  },
  "H2_kimchi": {
@@ -1376,30 +1376,30 @@
   "updated": "2026-11-30"
  },
  "H3_trend": {
-  "as_of": "2026-12-03",
+  "as_of": "2026-12-04",
   "assets": {
    "KRW-BTC": {
-    "benchmark": 0.7296796452159531,
-    "close": 79565000.0,
+    "benchmark": 0.6596059684055681,
+    "close": 71921000.0,
     "equity": 1.0,
-    "gap": -0.18286221803020963,
+    "gap": -0.25549175886798225,
     "on": false,
     "position": false,
-    "sma": 97370360.0,
+    "sma": 96602020.0,
     "trades": []
    },
    "KRW-ETH": {
-    "benchmark": 0.6932134247614546,
-    "close": 2224000.0,
+    "benchmark": 0.6844819916110629,
+    "close": 2195000.0,
     "equity": 1.0,
-    "gap": -0.2053794098941697,
+    "gap": -0.2096583707800438,
     "on": false,
     "position": false,
-    "sma": 2798820.0,
+    "sma": 2777280.0,
     "trades": []
    }
   },
-  "benchmark": 0.7114465349887038,
+  "benchmark": 0.6720439800083156,
   "equity": 1.0
  },
  "candidates": {
@@ -1478,10 +1478,86 @@
       "KRW-BTC": 0.0115567432,
       "KRW-ETH": 0.020598424
      }
+    },
+    {
+     "day": "2026-12-03",
+     "entry_q": 1995865,
+     "exit_q": 1995869,
+     "fill": {
+      "entry_ask_krw": 8015444,
+      "entry_bid_krw": 14840654,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 2704446,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": 0.03398058252427183,
+     "market": "KRW-WAVES",
+     "move": -0.032863849765258246,
+     "net": 0.03191468725449309,
+     "pair": {
+      "KRW-BTC": 0.0013561709,
+      "KRW-ETH": 0.0018567813
+     }
+    },
+    {
+     "day": "2026-12-03",
+     "entry_q": 1995879,
+     "exit_q": 1995883,
+     "fill": {
+      "entry_ask_krw": 2600353,
+      "entry_bid_krw": 2756993,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.009569377990430672,
+     "market": "KRW-WAVES",
+     "move": -0.03240740740740744,
+     "net": -0.011548260352088002,
+     "pair": {
+      "KRW-BTC": -0.0192856902,
+      "KRW-ETH": -0.0108779099
+     }
+    },
+    {
+     "day": "2026-12-03",
+     "entry_q": 1995889,
+     "exit_q": 1995893,
+     "fill": {
+      "buy": 477.9069646539183,
+      "buy_vs_open": -0.0001946346,
+      "entry_ask_krw": 54001,
+      "entry_bid_krw": 1027366,
+      "exit_ask_krw": 12309130,
+      "exit_bid_krw": 1036958,
+      "net": 0.0430806909,
+      "order_buy": 477.93183354125114,
+      "order_buy_vs_open": -0.0001426077,
+      "order_krw": 1000000,
+      "order_net": 0.0428910249,
+      "order_sell": 498.9294998591791,
+      "order_sell_vs_open": 0.0018664656,
+      "order_status": "ok",
+      "sell": 498.99427178890875,
+      "sell_vs_open": 0.0019965297,
+      "status": "ok"
+     },
+     "gross": 0.04184100418410042,
+     "market": "KRW-APT",
+     "move": -0.030364372469635637,
+     "net": 0.03975940377614018,
+     "pair": {
+      "KRW-BTC": 0.0121867154,
+      "KRW-ETH": 0.0239560823
+     }
     }
    ],
    "rule": "15분 −3% 이하 급락(거래대금 3배) → 1시간 보유, btc_ret_1h <= -0.01821",
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   },
   "A-202611-02": {
    "decision": null,
@@ -1549,7 +1625,7 @@
    "role": "main",
    "rows": [],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, ret_4h <= -0.0592 그리고 btc_ret_1d <= -0.0173 [주 대상: 큰 5종목]",
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   },
   "A-202611-02-비교": {
    "decision": null,
@@ -1761,7 +1837,7 @@
     }
    ],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, ret_4h <= -0.0592 그리고 btc_ret_1d <= -0.0173 [비교용: 나머지 14종목]",
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   },
   "A-202611-02-체결": {
    "decision": null,
@@ -1771,12 +1847,12 @@
    "role": "observe",
    "rows": [],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, 조건 없음 [체결 관찰: 큰 5종목의 15분 −3% 급락 전부]",
-   "updated": "2026-12-03"
+   "updated": "2026-12-04"
   }
  },
  "conditions": {
-  "added": 0,
-  "events": 39,
+  "added": 13,
+  "events": 52,
   "missing": [],
   "no5m": [],
   "past": {
@@ -1998,10 +2074,25 @@
   "since": "2026-11-21",
   "table": [
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "1",
     "label": "1번 BTC 직접 (1시간 −1.821% 이하로 처음 내려간 봉)",
+    "means": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "n": 9,
+    "ok": false,
+    "up": null
+   },
+   {
+    "days": 1,
+    "down": null,
+    "key": "2",
+    "label": "2번 알트 급락 + 그때 BTC 1시간 −1.821% 이하",
     "means": [
      null,
      null,
@@ -2013,22 +2104,7 @@
     "up": null
    },
    {
-    "days": 0,
-    "down": null,
-    "key": "2",
-    "label": "2번 알트 급락 + 그때 BTC 1시간 −1.821% 이하",
-    "means": [
-     null,
-     null,
-     null,
-     null
-    ],
-    "n": 0,
-    "ok": false,
-    "up": null
-   },
-   {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "2x3",
     "label": "2번 + 거래대금 3배 이상",
@@ -2038,12 +2114,12 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 3,
     "ok": false,
     "up": null
    },
    {
-    "days": 1,
+    "days": 2,
     "down": null,
     "key": "3",
     "label": "3번 BTC 신호 뒤 15~60분의 알트 급락",
@@ -2053,12 +2129,12 @@
      null,
      null
     ],
-    "n": 1,
+    "n": 4,
     "ok": false,
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "4",
     "label": "4번 BTC 조건 없는 알트 급락 (BTC 1시간 > −1.821%)",
@@ -2068,12 +2144,12 @@
      null,
      null
     ],
-    "n": 36,
+    "n": 40,
     "ok": false,
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "4x3",
     "label": "4번 + 거래대금 3배 이상",
@@ -2083,12 +2159,12 @@
      null,
      null
     ],
-    "n": 33,
+    "n": 36,
     "ok": false,
     "up": null
    },
    {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "co",
     "label": "구분: 동반",
@@ -2098,12 +2174,12 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 2,
     "ok": false,
     "up": null
    },
    {
-    "days": 1,
+    "days": 2,
     "down": null,
     "key": "lag",
     "label": "구분: 후행",
@@ -2113,12 +2189,12 @@
      null,
      null
     ],
-    "n": 1,
+    "n": 4,
     "ok": false,
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "alone",
     "label": "구분: 알트만",
@@ -2128,12 +2204,12 @@
      null,
      null
     ],
-    "n": 35,
+    "n": 37,
     "ok": false,
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "5a",
     "label": "5번 알트 급락 전체 — ① 바로 진입",
@@ -2143,12 +2219,12 @@
      null,
      null
     ],
-    "n": 36,
+    "n": 43,
     "ok": false,
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "5b",
     "label": "5번 알트 급락 전체 — ② 반등 확인 뒤 진입 (미진입 0건은 0)",
@@ -2158,7 +2234,7 @@
      null,
      null
     ],
-    "n": 36,
+    "n": 43,
     "ok": false,
     "up": null
    },
@@ -2178,7 +2254,7 @@
     "up": null
    },
    {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "6-2-mid",
     "label": "6번 2번 중 중간",
@@ -2188,12 +2264,12 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 2,
     "ok": false,
     "up": null
    },
    {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "6-2-hi",
     "label": "6번 2번 중 덜 빠짐 (차 > -1.8%)",
@@ -2203,12 +2279,12 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 1,
     "ok": false,
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "6-4-lo",
     "label": "6번 4번 중 BTC 보다 가장 더 빠짐 (차 ≤ -4.0%)",
@@ -2218,12 +2294,12 @@
      null,
      null
     ],
-    "n": 21,
+    "n": 24,
     "ok": false,
     "up": null
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "6-4-mid",
     "label": "6번 4번 중 중간",
@@ -2233,7 +2309,7 @@
      null,
      null
     ],
-    "n": 12,
+    "n": 13,
     "ok": false,
     "up": null
    },
@@ -2298,7 +2374,7 @@
     "up": null
    },
    {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "7-2-d",
     "label": "7번 2번 중 6배 이상",
@@ -2308,7 +2384,7 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 3,
     "ok": false,
     "up": null
    },
@@ -2328,7 +2404,7 @@
     "up": null
    },
    {
-    "days": 1,
+    "days": 2,
     "down": null,
     "key": "7-4-b",
     "label": "7번 4번 중 1.5~3배",
@@ -2338,7 +2414,7 @@
      null,
      null
     ],
-    "n": 3,
+    "n": 4,
     "ok": false,
     "up": null
    },
@@ -2358,7 +2434,7 @@
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "7-4-d",
     "label": "7번 4번 중 6배 이상",
@@ -2368,7 +2444,7 @@
      null,
      null
     ],
-    "n": 31,
+    "n": 34,
     "ok": false,
     "up": null
    },
@@ -2388,7 +2464,7 @@
     "up": null
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "8-1-dn",
     "label": "8번 1번 중 BTC 24시간 수익 ≤ 0",
@@ -2398,7 +2474,7 @@
      null,
      null
     ],
-    "n": 3,
+    "n": 9,
     "ok": false,
     "up": null
    },
@@ -2418,7 +2494,7 @@
     "up": null
    },
    {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "8-2-dn",
     "label": "8번 2번 중 BTC 24시간 수익 ≤ 0",
@@ -2428,7 +2504,7 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 3,
     "ok": false,
     "up": null
    },
@@ -2448,7 +2524,7 @@
     "up": null
    },
    {
-    "days": 1,
+    "days": 2,
     "down": null,
     "key": "8-3-dn",
     "label": "8번 3번 중 BTC 24시간 수익 ≤ 0",
@@ -2458,7 +2534,7 @@
      null,
      null
     ],
-    "n": 1,
+    "n": 4,
     "ok": false,
     "up": null
    },
@@ -2478,7 +2554,7 @@
     "up": null
    },
    {
-    "days": 5,
+    "days": 6,
     "down": null,
     "key": "8-4-dn",
     "label": "8번 4번 중 BTC 24시간 수익 ≤ 0",
@@ -2488,7 +2564,7 @@
      null,
      null
     ],
-    "n": 24,
+    "n": 28,
     "ok": false,
     "up": null
    },
@@ -2508,7 +2584,7 @@
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "rest14",
     "label": "나머지 14종목의 급락",
@@ -2518,7 +2594,7 @@
      null,
      null
     ],
-    "n": 36,
+    "n": 43,
     "ok": false,
     "up": null
    },
@@ -2568,7 +2644,7 @@
     "up": null
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "b24-only",
     "label": "BTC24 조건만 (4시간 조건은 못 채움)",
@@ -2578,7 +2654,7 @@
      null,
      null
     ],
-    "n": 12,
+    "n": 19,
     "ok": false,
     "up": null
    },
@@ -2598,7 +2674,7 @@
     "up": null
    },
    {
-    "days": 8,
+    "days": 9,
     "down": null,
     "key": "day-first",
     "label": "그 종목의 그날(UTC) 첫 급락",
@@ -2608,12 +2684,12 @@
      null,
      null
     ],
-    "n": 15,
+    "n": 19,
     "ok": false,
     "up": null
    },
    {
-    "days": 5,
+    "days": 6,
     "down": null,
     "key": "day-repeat",
     "label": "그 종목의 그날 두 번째 이후 급락",
@@ -2623,19 +2699,51 @@
      null,
      null
     ],
-    "n": 21,
+    "n": 24,
     "ok": false,
     "up": null
    }
   ],
-  "through": "2026-12-03"
+  "through": "2026-12-04"
  },
- "last_ok": "2026-12-03",
- "last_run": "2026-12-03",
+ "last_ok": "2026-12-04",
+ "last_run": "2026-12-04",
  "market_flags": {
   "added": 20,
-  "day": "2026-12-03",
+  "day": "2026-12-04",
   "flagged": [
+   {
+    "caution": [
+     "DEPOSIT_AMOUNT_SOARING",
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-BTC",
+    "warning": false
+   },
+   {
+    "caution": [
+     "DEPOSIT_AMOUNT_SOARING",
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-ETH",
+    "warning": false
+   },
+   {
+    "caution": [
+     "DEPOSIT_AMOUNT_SOARING",
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-XRP",
+    "warning": false
+   },
+   {
+    "caution": [
+     "DEPOSIT_AMOUNT_SOARING",
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-SOL",
+    "warning": false
+   },
    {
     "caution": [],
     "market": "KRW-WAVES",
@@ -2643,10 +2751,34 @@
    },
    {
     "caution": [
-     "GLOBAL_PRICE_DIFFERENCES"
+     "DEPOSIT_AMOUNT_SOARING",
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-ADA",
+    "warning": false
+   },
+   {
+    "caution": [
+     "GLOBAL_PRICE_DIFFERENCES",
+     "TRADING_VOLUME_SOARING"
     ],
     "market": "KRW-KAVA",
     "warning": true
+   },
+   {
+    "caution": [
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-POL",
+    "warning": false
+   },
+   {
+    "caution": [
+     "DEPOSIT_AMOUNT_SOARING",
+     "TRADING_VOLUME_SOARING"
+    ],
+    "market": "KRW-ALGO",
+    "warning": false
    }
   ],
   "unlisted": []
@@ -2662,72 +2794,97 @@
   ]
  },
  "new": {
-  "day": "2026-12-03",
-  "items": []
+  "day": "2026-12-04",
+  "items": [
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "WAVES",
+    "net": 0.03191468725449309,
+    "order": "자료 부족",
+    "when": "12/03 15:15"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "WAVES",
+    "net": -0.011548260352088002,
+    "order": "자료 부족",
+    "when": "12/03 18:45"
+   },
+   {
+    "fill": 0.0430806909,
+    "item": "후보 A-202611-01",
+    "market": "APT",
+    "net": 0.03975940377614018,
+    "order": 0.0428910249,
+    "when": "12/03 21:15"
+   }
+  ]
  },
  "observation": {
-  "as_of": "2026-12-03",
+  "as_of": "2026-12-04",
   "events": {
    "BREAKOUT": {
     "28": [
-     140,
-     -0.01010278510911556
+     143,
+     -0.00989848704118276
     ],
     "7": [
-     57,
-     -0.007997128680697555
+     50,
+     -0.009028218411819493
     ]
    },
    "CRASH": {
     "28": [
-     52,
-     -0.017027184058157393
+     57,
+     -0.014823243128701091
     ],
     "7": [
-     13,
-     -0.016076940267181872
+     17,
+     -0.011982144439878877
     ]
    },
    "SURGE": {
     "28": [
-     58,
-     -0.021656596935489342
+     65,
+     -0.01878023923323911
     ],
     "7": [
-     10,
-     -0.060139737651946565
+     16,
+     -0.03279495994405656
     ]
    }
   },
   "events0": {
    "BREAKOUT": {
     "28": [
-     203,
-     -0.007643411700329166
+     204,
+     -0.0076788548648139355
     ],
     "7": [
-     91,
-     -0.005947631080825607
+     67,
+     -0.00727081449900136
     ]
    },
    "CRASH": {
     "28": [
-     56,
-     -0.016108329879842145
+     62,
+     -0.01430010609547496
     ],
     "7": [
-     13,
-     -0.016076940267181872
+     18,
+     -0.012706959600802807
     ]
    },
    "SURGE": {
     "28": [
-     60,
-     -0.020783799640736754
+     68,
+     -0.01816775830771531
     ],
     "7": [
-     11,
-     -0.05447921848355564
+     17,
+     -0.03226270692254003
     ]
    }
   },
