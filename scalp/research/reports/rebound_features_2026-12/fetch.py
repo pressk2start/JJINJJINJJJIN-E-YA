@@ -158,12 +158,35 @@ elif STEP == "bn1m":
     (OUT / "bn1m").mkdir(exist_ok=True)
     jobs = [(m[4:] + "USDT", ym) for m in have for ym in months(sys.argv[3], sys.argv[4])]
 
+    # [정정 2026-12-05] 월별 파일이 아직 올라오지 않은 달은 일별 파일로 받는다. 처음에는 2026-11 월별 파일이 없어(404) 그 달이 통째로 빠졌는데
+    # 알아채지 못했다(없는 파일을 '상장 전' 과 구별하지 않았다). 달이 올라왔는지는 BTCUSDT 의 그 달 파일로 본다.
+    def month_out(ym):
+        key = "data/spot/monthly/klines/BTCUSDT/1m/BTCUSDT-1m-%s-%s.zip.CHECKSUM" % (ym[:4], ym[4:])
+        return get("%s/%s" % (BN, key)) is None
+    not_out = {ym for ym in months(sys.argv[3], sys.argv[4]) if month_out(ym)}
+
     def one(job):
         s, ym = job
+        if ym in not_out:
+            y, m = int(ym[:4]), int(ym[4:])
+            d, got = dt.date(y, m, 1), 0
+            while d.month == m:
+                key = "data/spot/daily/klines/%s/1m/%s-1m-%s.zip" % (s, s, d.isoformat())
+                r = fetch_checked("%s/%s" % (BN, key), OUT / "bn1m" / ("%s_%s.zip" % (s, d.strftime("%Y%m%d"))), "%s/%s.CHECKSUM" % (BN, key))
+                got += r in ("ok", "skip")
+                if r == "bad":
+                    return "bad"
+                d += dt.timedelta(days=1)
+            return "daily %d일" % got
         key = "data/spot/monthly/klines/%s/1m/%s-1m-%s-%s.zip" % (s, s, ym[:4], ym[4:])
         return fetch_checked("%s/%s" % (BN, key), OUT / "bn1m" / ("%s_%s.zip" % (s, ym)), "%s/%s.CHECKSUM" % (BN, key))
     print("바이낸스 현물 1분봉: 업비트 종목 %d개 중 %d개에 USDT 짝 (없음: %s)" % (len(coins), len(have), " ".join(m[4:] for m in coins if m not in have)), flush=True)
+    if not_out:
+        print("  월별 파일이 아직 없는 달(일별 파일로 받는다): %s" % " ".join(sorted(not_out)), flush=True)
     print(run(jobs, one))
+    for ym in months(sys.argv[3], sys.argv[4]):                      # 달마다 받은 종목 수 — 통째로 빠진 달이 있으면 여기서 보인다
+        n = len({p.name.split("_")[0] for p in (OUT / "bn1m").glob("*_%s*.zip" % ym)})
+        print("  %s: 종목 %d개%s" % (ym, n, "  ← 없음!" if n == 0 else ""), flush=True)
 
 elif STEP == "events":
     syms = json.loads((OUT / "bn_symbols.json").read_text(encoding="utf-8"))

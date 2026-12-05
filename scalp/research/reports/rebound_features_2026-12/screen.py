@@ -160,35 +160,75 @@ def daywin(B, Yg, mask_ev, nb, sign):
     return win, tot
 
 
+def daytest(B, Yg, mask_ev, nb):
+    """[정정 2026-12-05 에 더함, 통과 기준 아님] 날을 한 단위로 본 검정. 날마다 (맨 위 − 맨 아래) 비율 차이를 내고(두 묶음 모두 5행 이상인 날),
+    그 평균이 0 인지 본다(t 검정, 날 수가 100 을 넘어 정규 근사). 같은 날 사건들이 함께 움직여도 부풀지 않는다 → (평균 차이, p, 날 수)."""
+    m = mask_ev[:, None] & (B >= 0) & ((Yg == 1) | (Yg == -1))
+    days = np.repeat(ev_day[:, None], NJ, 1)[m]
+    b, up = B[m], (Yg[m] == 1).astype(float)
+    v = []
+    for dd in np.unique(days):
+        k = days == dd
+        lo, hi = (b[k] == 0), (b[k] == nb - 1)
+        if lo.sum() >= 5 and hi.sum() >= 5:
+            v.append(up[k][hi].mean() - up[k][lo].mean())
+    v = np.array(v)
+    if len(v) < 10 or v.std(ddof=1) == 0:
+        return float("nan"), float("nan"), len(v)
+    t = v.mean() / (v.std(ddof=1) / math.sqrt(len(v)))
+    return float(v.mean()), float(math.erfc(abs(t) / math.sqrt(2))), len(v)
+
+
 rows = []
 n_tests = 0
+skipped = []          # 검정하지 못한 것 (묶음이 하나뿐이거나 잣대를 낼 수 없음) — 보고서 머리에 적는다
 for fi, name in enumerate(names):
     X = FM[:, fi].reshape(NE, NJ)
     spec = bins_for(X[EXP])
     nb = len(spec[1]) + (0 if spec[0] == "cat" else 1)
     if nb < 2:
+        skipped.append(name)
         continue
     B = assign(X, spec)
+    squeezed = False
+    if spec[0] == "q":
+        # [정정 2026-12-05] 값이 한쪽에 몰린 지표(예: 0 이 20% 넘는 것)는 5분위 경계가 최솟값과 겹쳐 맨 아래 묶음이 빈다.
+        # 처음에는 그런 지표 24개를 검정 수에는 세고 실제로는 조용히 건너뛰었다. 탐색 구간에서 빈 묶음은 없애고 번호를 당긴다
+        # (경계와 묶는 법은 그대로다 — 이미 검정한 지표의 결과는 바뀌지 않는다). 탐색에 없던 묶음에 드는 검증 행은 뺀다.
+        used = np.unique(B[EXP][B[EXP] >= 0])
+        if len(used) < nb:
+            okb = B >= 0
+            pos = np.searchsorted(used, B[okb])
+            hit = (pos < len(used)) & (used[np.minimum(pos, len(used) - 1)] == B[okb])
+            Bn = np.full(B.shape, -1, dtype=np.int64)
+            Bn[okb] = np.where(hit, pos, -1)
+            B, nb, squeezed = Bn, len(used), True
+            if nb < 2:
+                skipped.append(name)
+                continue
     for x in MAIN:
-        n_tests += 1
         Yg = Y[x]
         d0, r0, n0 = stat(B, Yg, EXP, nb)
         if not np.isfinite(d0):
+            skipped.append("%s(%s)" % (name, x))
             continue
+        n_tests += 1
         null = np.array([stat(B, Yg[p], EXP, nb)[0] for p in PERM["exp"]])
         p_exp = (1 + np.sum(np.abs(null) >= abs(d0))) / (1 + NPERM)
         sign = np.sign(d0)
         mh, mt = month_dirs(B, Yg, EXP, nb, sign)
         pass_exp = p_exp < 0.01 and mh >= 5
-        rec = {"name": name, "group": groups[fi], "x": x, "nb": nb, "kind": spec[0], "edges": spec[1], "d_exp": d0, "r_exp": r0, "n_exp": n0,
+        rec = {"name": name, "group": groups[fi], "x": x, "nb": nb, "kind": spec[0], "edges": spec[1], "squeezed": squeezed, "d_exp": d0, "r_exp": r0, "n_exp": n0,
                "p_exp": p_exp, "mon_exp": (mh, mt), "pass_exp": pass_exp, "pnl_exp": pnl_by_bin(B, x, EXP, nb), "dw_exp": daywin(B, Yg, EXP, nb, sign)}
+        if pass_exp:
+            rec["dt_exp"] = daytest(B, Yg, EXP, nb)
         if pass_exp:
             d1, r1, n1 = stat(B, Yg, VAL, nb)
             null1 = np.array([stat(B, Yg[p], VAL, nb)[0] for p in PERM["val"]])
             p_val = (1 + np.sum(np.abs(null1) >= abs(d1))) / (1 + NPERM)
             vh, vt = month_dirs(B, Yg, VAL, nb, sign)
             rec.update({"d_val": d1, "r_val": r1, "n_val": n1, "p_val": p_val, "mon_val": (vh, vt), "pnl_val": pnl_by_bin(B, x, VAL, nb),
-                        "dw_val": daywin(B, Yg, VAL, nb, sign),
+                        "dw_val": daywin(B, Yg, VAL, nb, sign), "dt_val": daytest(B, Yg, VAL, nb),
                         "pass_val": bool(np.sign(d1) == sign and p_val < 0.05 and vh >= 4)})
         rows.append(rec)
     if fi % 20 == 0:
@@ -207,19 +247,27 @@ np.save(OUT / ("screen%s.npy" % SUF), np.array(rows, dtype=object), allow_pickle
 passed_e = [r for r in rows if r["pass_exp"]]
 passed_v = [r for r in passed_e if r.get("pass_val")]
 md = ["## 지표 하나씩 가리기", "",
-      "- 지표 %d개 × 답 2개(±2%%, ±3%%) = 검정 %d개. 탐색 통과 기준(p < 0.01, 7개 달 중 5개 이상 같은 방향)을 우연히 넘을 기대 수는 많아야 %.1f개다." % (
-          len(names), n_tests, n_tests * 0.01),
+      "- 지표 %d개 × 답 2개(±2%%, ±3%%) 가운데 실제로 검정한 것 %d개. 탐색 통과 기준(p < 0.01, 7개 달 중 5개 이상 같은 방향)을 우연히 넘을 기대 수는 "
+      "순열 검정이 맞게 보정돼 있다면 많아야 %.1f개다(여러 종목이 함께 쓰는 시장 지표는 이보다 많다 — 머리의 정정 절)." % (len(names), n_tests, n_tests * 0.01),
+      "- 검정하지 못한 것: %s." % (", ".join("`%s`" % s_ for s_ in skipped) if skipped else "없음"),
+      "- 값이 한쪽에 몰려 묶음이 5개보다 적은 지표(빈 묶음을 없앰): %s." % (", ".join("`%s`(%d)" % (n_, b_) for n_, b_ in sorted({(r["name"], r["nb"]) for r in rows if r.get("squeezed")})) or "없음"),
       "- 탐색 통과 %d개, 그중 검증 통과 %d개." % (len(passed_e), len(passed_v)), ""]
 md += ["### 검증까지 통과한 지표", ""]
+n_hold = 0
 if passed_v:
-    md += ["| 지표 | 답 | 방향 | 탐색: 맨 아래 → 맨 위 '+X 먼저' | p | 달 | 검증: 맨 아래 → 맨 위 | p | 달 | 맨 위 묶음 비용 뒤 (탐색 / 검증) | 맨 위 묶음 본전 비용 (탐색 / 검증) |",
-           "|---|---|---|---|---|---|---|---|---|---|---|"]
+    md += ["'날 단위 p' 는 통과 기준이 아니다(정정 때 더한 참고 열). 날마다 낸 (맨 위 − 맨 아래) 차이의 평균이 0 인지 본 것으로, 탐색·검증 둘 다 0.05 아래이고 방향이 같으면 '버팀'이다.", "",
+           "| 지표 | 답 | 방향 | 탐색: 맨 아래 → 맨 위 '+X 먼저' | p | 달 | 검증: 맨 아래 → 맨 위 | p | 달 | 맨 위 묶음 비용 뒤 (탐색 / 검증) | 맨 위 묶음 본전 비용 (탐색 / 검증) | 날 단위 p (탐색 / 검증) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(passed_v, key=lambda r: -abs(r["d_val"])):
         top = r["nb"] - 1 if r["d_exp"] > 0 else 0
-        md.append("| `%s` | %s | %s | %s → %s | %.3f | %d/%d | %s → %s | %.3f | %d/%d | %s / %s | %s / %s |" % (
+        de, dv = r["dt_exp"], r["dt_val"]
+        holds = de[1] < 0.05 and dv[1] < 0.05 and np.sign(de[0]) == np.sign(r["d_exp"]) and np.sign(dv[0]) == np.sign(r["d_exp"])
+        n_hold += int(holds)
+        md.append("| `%s` | %s | %s | %s → %s | %.3f | %d/%d | %s → %s | %.3f | %d/%d | %s / %s | %s / %s | %.3f / %.3f%s |" % (
             r["name"], "±2%" if r["x"] == "x2" else "±3%", "클수록 +" if r["d_exp"] > 0 else "작을수록 +",
             share(r["r_exp"][0]), share(r["r_exp"][-1]), r["p_exp"], *r["mon_exp"], share(r["r_val"][0]), share(r["r_val"][-1]), r["p_val"], *r["mon_val"],
-            pct(r["pnl_exp"][top][0], 2), pct(r["pnl_val"][top][0], 2), pct(r["pnl_exp"][top][1], 2), pct(r["pnl_val"][top][1], 2)))
+            pct(r["pnl_exp"][top][0], 2), pct(r["pnl_val"][top][0], 2), pct(r["pnl_exp"][top][1], 2), pct(r["pnl_val"][top][1], 2), de[1], dv[1], "" if holds else " ✗"))
+    md += ["", "날 단위로도 버티는 것: %d / %d (✗ = 버티지 못함)." % (n_hold, len(passed_v))]
 else:
     md.append("없음.")
 md += ["", "### 탐색만 통과하고 검증에서 떨어진 지표", ""]
@@ -237,7 +285,7 @@ full = ["## 지표별 표 (탐색 구간, 맨 아래 → 맨 위 묶음)", "",
         "| 지표 | 묶은 법 | 답 | 묶음별 '+X 먼저' | 묶음별 비용 뒤 | 위 − 아래 | p | 같은 방향 달 | 같은 방향 날 | 통과 |", "|---|---|---|---|---|---|---|---|---|---|"]
 for r in rows:
     full.append("| `%s` | %s | %s | %s | %s | %s | %.3f | %d/%d | %d/%d | %s |" % (
-        r["name"], "값 그대로" if r["kind"] == "cat" else "5분위", "±2%" if r["x"] == "x2" else "±3%", " · ".join(share(v) for v in r["r_exp"]),
+        r["name"], "값 그대로" if r["kind"] == "cat" else ("5분위" if not r.get("squeezed") else "5분위(묶음 %d)" % r["nb"]), "±2%" if r["x"] == "x2" else "±3%", " · ".join(share(v) for v in r["r_exp"]),
         " · ".join(pct(p[0], 2) for p in r["pnl_exp"]), pct(r["d_exp"]), r["p_exp"], *r["mon_exp"], *r["dw_exp"],
         "검증 통과" if r.get("pass_val") else ("탐색만" if r["pass_exp"] else "")))
 (OUT / ("screen_full%s.md" % SUF)).write_text("\n".join(full) + "\n", encoding="utf-8")

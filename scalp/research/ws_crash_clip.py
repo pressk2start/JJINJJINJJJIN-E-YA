@@ -10,11 +10,15 @@
     업비트 1분봉(공개 API)을 분 격자로 펴서(무거래 분은 직전 종가) 15분 수익 ≤ −3%, 직전 15분 중 10분 이상 거래,
     같은 종목 60분 안 재발은 같은 사건(시작 기준). 사건 시작 t0 기준 앞 30분 ~ 뒤 90분을 자른다.
 자르는 법
-    녹화 파일(data/ws/<날짜>/<시>.jsonl.gz)을 한 줄씩 읽는다(메모리를 거의 쓰지 않는다). 각 시 파일은 하루에 한 번만 읽는다.
+    녹화 파일(data/ws/<날짜>/<시>.jsonl.gz)을 한 줄씩 읽는다(메모리를 거의 쓰지 않는다). 시 파일마다 구간 자르기에서 한 번, 체결 보관에서 한 번 읽는다.
     그 종목의 줄('"code":"<종목>"')과 _meta 줄(연결·끊김·하트비트 — 빈 구간을 가리는 데 필요)을 recv_ts(수신 시각)로 골라 담는다.
     같은 종목의 구간이 겹치거나 붙으면 하나로 합쳐 한 파일에 쓴다(같은 줄을 두 번 저장하지 않는다 — 녹화 종목은 하루 수십 번 급락한다).
     결과: data/ws_clips/<종목>_<첫 사건 YYYYMMDDTHHMM>.jsonl.gz (원래 줄 그대로) + data/ws_clips/index.csv (합친 구간마다 한 줄, 그 안의 사건 시각들)
     날마다 data/ws_clips/done_<날짜>.json 을 남겨 같은 날을 다시 하지 않는다.
+그날의 체결 줄 전부 [고문 판정 2026-12-05 ③ 4]
+    급락이 있든 없든, 그날(UTC 00 ~ 23시 파일)의 체결 줄(녹화 종목 전부)과 _meta 줄을 data/ws_clips/trades_<날짜>.jsonl.gz 로 따로 보관한다.
+    답은 판단 시점 뒤 240분을 봐야 하는데 잘라 둔 구간은 뒤 90분뿐이다. 체결 줄에는 best_bid/ask 가 실려 있어 손절·미도달을 실제 매수 1호가로
+    계산할 수 있고, 종목이 거래지원 종료돼 공식 파일이 사라져도 답을 낼 수 있다. 호가 줄은 담지 않는다(하루 수십 MB).
 언제
     날 D 의 구간은 D+1 01:29 UTC 까지 걸치므로, D+1 의 02 시 파일이 생긴 뒤(= 03:00 UTC 이후)에만 D 를 처리한다.
     아직 처리하지 않은 날이 디스크에 남아 있으면 모두 처리한다(밀린 날 따라잡기). 디스크 여유가 3GB 아래면 쓰지 않는다.
@@ -219,6 +223,43 @@ def clip_day(day, markets, get=http_get, dry=False, log=print):
     return spans
 
 
+def keep_trades(day, markets, log=print):
+    """그날(UTC)의 체결 줄(녹화 종목)과 _meta 줄을 data/ws_clips/trades_<날짜>.jsonl.gz 로 보관한다 → {file, trade, meta, missing}.
+    시 파일이 하나도 없으면 파일을 만들지 않는다(file = None)."""
+    day_a = minute(dt.datetime.combine(day, dt.time(), tzinfo=UTC))
+    name = "trades_%s.jsonl.gz" % day.isoformat()
+    info = {"file": name, "trade": 0, "meta": 0, "missing": []}
+    codes = ['"code":"%s"' % m for m in markets]
+    os.makedirs(CLIPS, exist_ok=True)
+    part = os.path.join(CLIPS, name + ".part")
+    with gzip.open(part, "wt", encoding="utf-8", compresslevel=6) as w:
+        for h in range(day_a, day_a + 1440, 60):
+            path = hour_file(h)
+            if not os.path.exists(path):
+                info["missing"].append(iso(h)[:13])
+                continue
+            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as g:
+                try:
+                    for line in g:
+                        if line.startswith('{"_meta"'):
+                            info["meta"] += 1
+                        elif '"type":"trade"' in line and any(c in line for c in codes):
+                            info["trade"] += 1
+                        else:
+                            continue
+                        w.write(line if line.endswith("\n") else line + "\n")
+                except (EOFError, OSError):                     # 녹화 중이던 파일의 잘린 꼬리 — 읽힌 데까지
+                    info["missing"].append(iso(h)[:13] + "(잘림)")
+    if len(info["missing"]) == 24 and not info["trade"] and not info["meta"]:
+        os.remove(part)
+        info["file"] = None
+    else:
+        os.replace(part, os.path.join(CLIPS, name))
+    log("%s: 체결 보관 %s — 체결 %d줄, 메타 %d줄%s" % (day.isoformat(), info["file"] or "없음(시 파일 없음)", info["trade"], info["meta"],
+                                               " — 없는 시 파일 %d개" % len(info["missing"]) if info["missing"] else ""))
+    return info
+
+
 def ready_days(now):
     """처리할 수 있는 날: data/ws 에 있고, 아직 done 표시가 없고, 다음 날 02 시 파일이 이미 닫혔을(03:00 UTC 지남) 날."""
     if not os.path.isdir(WS):
@@ -262,8 +303,9 @@ def main(argv=None, get=http_get, now=None):
         spans = clip_day(d, markets, get=get, dry=a.dry_run)
         if not a.dry_run:
             os.makedirs(CLIPS, exist_ok=True)
+            trades = keep_trades(d, markets)
             with open(os.path.join(CLIPS, "done_%s.json" % d.isoformat()), "w", encoding="utf-8") as fh:
-                json.dump({"day": d.isoformat(), "done_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "markets": markets,
+                json.dump({"day": d.isoformat(), "done_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "markets": markets, "trades": trades,
                            "clips": [{"market": sp["market"], "events_t0": [f["t0"] for f in sp["events"]], "file": sp.get("file"), "lines": sp.get("lines"),
                                       "missing": sp.get("missing")} for sp in spans]}, fh, ensure_ascii=False)
     return 0
