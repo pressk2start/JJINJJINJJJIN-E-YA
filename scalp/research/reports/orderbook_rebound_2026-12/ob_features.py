@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""호가 지표 — 고문 판정 2026-12-05 ②. 녹화 줄(ws_recorder.py 형식)과 사건 시작 분 t0 를 받아 판단 시점마다 지표를 낸다.
+"""호가 지표 — 고문 판정 2026-12-05 ②·③. 녹화 줄(ws_recorder.py 형식)과 사건 시작 분 t0 를 받아 판단 시점마다 지표를 낸다.
 
-지표의 뜻과 번호는 plan.md 의 목록과 같다(A 스프레드, B 잔량과 쏠림, C 호가의 움직임, D 체결과 호가, E 급락 전체). 여기서는 계산 규칙만 적는다.
+지표 88개의 뜻은 plan.md 의 표와 같다(이름표 FINAL: 이름, 갈래, 판정 12/05 ② 목록의 번호). 여기서는 계산 규칙만 적는다.
 
 시각 [정함, 녹화 자료를 보기 전]
   판단 시각 d = 판단 시점 분의 끝(밀리초). 수신 시각 recv_ts ≤ d 인 줄만 쓴다. 창 W10·W60·W300 = (d − 10초·60초·300초, d].
@@ -33,10 +33,38 @@ TICKS = ((2000000, 1000.0), (1000000, 1000.0), (500000, 500.0), (100000, 100.0),
 GAP_START = ("disconnect", "recv_timeout", "shutdown", "disk_stop", "setup_failed")
 MAX_LAG_MS, HEARTBEAT_MS, MIN_BASE = 2000, 150000, 60
 J_MAX = 60
-NOT_TESTED = ("D13", "D14", "E2")                      # 1차 연구 지표나 다른 지표와 사실상 같다 — 계산은 하되 검정 수에서 뺀다(plan.md)
-NAMES = (["A%d" % i for i in range(1, 9)] + ["B%d" % i for i in range(1, 25)] + ["C%d" % i for i in range(1, 22)]
-         + ["D%d" % i for i in range(1, 15)] + ["E%d" % i for i in range(1, 12)])
-AUX = ["B16_5m", "B17_5m", "B18_5m", "cov_bid_05", "cov_ask_05", "cov_bid_1", "cov_ask_1", "E4_width"]
+# (이름, 갈래, 판정 12/05 ② 목록의 번호 — 없으면 12/05 초안 40개에서 온 것). 갈래는 후보를 고를 때 '같은 갈래에서 하나만' 에 쓴다.
+FINAL = (
+    ("spr_now", "스프레드", "A1"), ("spr_ticks", "스프레드", "A3"), ("spr_1m_rel", "스프레드", "A4"), ("spr_max_rel", "스프레드", ""),
+    ("spr_since_max", "스프레드", "A7"), ("spr_normal", "스프레드", ""),
+    ("obi1_now", "쏠림", "B1"), ("obi5_now", "쏠림", "B2"), ("obi15_now", "쏠림", "B3"), ("obi1_1m", "쏠림", ""), ("obi5_1m", "쏠림", ""), ("obi15_1m", "쏠림", ""),
+    ("obi1_chg", "쏠림", ""), ("obi5_chg", "쏠림", ""), ("obi15_chg", "쏠림", ""), ("obi_band05", "쏠림", "B4"), ("obi_band1", "쏠림", "B5"), ("obi_far", "쏠림", "B6"),
+    ("bid5_left", "매수벽", ""), ("bid15_left", "매수벽", ""), ("bid5_min", "매수벽", ""), ("bid15_min", "매수벽", ""), ("bid5_back", "매수벽", ""), ("bid15_back", "매수벽", ""),
+    ("bid15_recovered", "매수벽", ""), ("bid15_since_min", "매수벽", ""), ("ask15_left", "매수벽", ""), ("bid_band1_left", "매수벽", "B7·E2"),
+    ("total_bid_rel", "매수벽", "B9"), ("total_ask_rel", "매수벽", "B10"),
+    ("micro1_now", "미세가격", "B11"), ("micro1_1m", "미세가격", ""), ("micro5_now", "미세가격", "B12"), ("micro1_vs_last", "미세가격", ""),
+    ("upd_10s", "갱신", ""), ("upd_1m", "갱신", ""), ("upd_1m_rel", "갱신", "C14"), ("bid1_moves_1m", "갱신", ""), ("ask1_moves_1m", "갱신", ""),
+    ("bid1_updown", "갱신", "C12"), ("ask1_downup", "갱신", "C13"),
+    ("cxl_bid_rel", "취소·주문 흐름", ""), ("cxl_ask_rel", "취소·주문 흐름", ""), ("cxl_bid_share", "취소·주문 흐름", ""), ("cxl_ask_share", "취소·주문 흐름", ""),
+    ("net_bid", "취소·주문 흐름", ""), ("net_ask", "취소·주문 흐름", ""), ("ofi_1m", "취소·주문 흐름", "C2"), ("ofi_10s", "취소·주문 흐름", "C1"),
+    ("ofi_5m", "취소·주문 흐름", "C3"), ("ofi15_1m", "취소·주문 흐름", "C5"),
+    ("slope_bid_rel", "호가 모양", "B13"), ("slope_ask_rel", "호가 모양", "B14"), ("slope_ratio", "호가 모양", "B15"),
+    ("impact_buy", "호가 모양", "B16"), ("impact_sell", "호가 모양", "B17"), ("impact_diff", "호가 모양", "B18"),
+    ("wall_bid_share", "호가 모양", "B19"), ("wall_bid_dist", "호가 모양", "B20"), ("wall_ask_share", "호가 모양", "B21"), ("wall_ask_dist", "호가 모양", "B22"),
+    ("gap_bid", "호가 모양", "B23"), ("gap_ask", "호가 모양", "B24"),
+    ("refill_5s", "큰 매도 뒤", "C9"), ("refill_30s", "큰 매도 뒤", "C10"), ("spr_recover_sec", "큰 매도 뒤", "C11"),
+    ("mid_ret_10s", "가격", "C15"), ("mid_ret_1m", "가격", "C16"), ("mid_vol_rel", "가격", "C17"), ("sec_since_low", "가격", "C18"), ("low_tests", "가격", "C19"),
+    ("absorb", "체결과 호가", "D1"), ("sell_vs_depth", "체결과 호가", "D2"), ("buy_vs_depth", "체결과 호가", "D3"),
+    ("sweep_sell", "체결과 호가", "D4"), ("sweep_buy", "체결과 호가", "D5"), ("sweep_diff", "체결과 호가", "D6"), ("impact_decay", "체결과 호가", "D7"),
+    ("eff_spread", "체결과 호가", "D8"), ("real_spread", "체결과 호가", "D9"), ("refill_same_bid", "체결과 호가", "D10"), ("refill_same_ask", "체결과 호가", "D11"),
+    ("buy_share_near_low", "체결과 호가", "D12"),
+    ("swept", "급락 전체", "E1"), ("ask_above_min", "급락 전체", "E3"), ("ask_above_cov", "급락 전체", "E4"),
+    ("combo_spread_depth", "급락 전체", "E7"), ("combo_impact_low", "급락 전체", "E8"),
+)
+NAMES = [x[0] for x in FINAL]
+FAMILY = {x[0]: x[1] for x in FINAL}
+# 지표가 아닌 열: 진입가(판정 12/05 ③ Q5 — 판단 시각 호가에서 시장가 매수 100만 원의 평균 체결가)와 그때의 호가, 기준선 스프레드, 덮임, 500만 원 충격
+AUX = ["entry_px", "bid1", "ask1", "tick", "spr_bp_d", "base_spr_bp", "impact_buy_5m", "impact_sell_5m", "cov_bid_05", "cov_ask_05", "cov_bid_1", "cov_ask_1", "ask_above_width"]
 
 
 def tick_of(p):
@@ -174,7 +202,7 @@ def _prepare(O, T):
     for k in (1, 5, 15):
         sb, sa = bv[:, :k].sum(1), av[:, :k].sum(1)
         S.add("obi%d" % k, _div(sb - sa, sb + sa))
-    S.add("bv15", bv.sum(1)); S.add("av15", av.sum(1))
+    S.add("bv15", bv.sum(1)); S.add("av15", av.sum(1)); S.add("bv5", bv[:, :5].sum(1)); S.add("av5", av[:, :5].sum(1))
     S.add("bv1", bv[:, 0]); S.add("av1", av[:, 0])
     for x, tag in ((0.005, "05"), (0.01, "1")):
         inb, ina = bp >= (mid * (1 - x))[:, None], ap <= (mid * (1 + x))[:, None]
@@ -192,6 +220,7 @@ def _prepare(O, T):
     S.add("slb", _div(bv.sum(1), (mid - bp[:, -1]) / mid * 100)); S.add("sla", _div(av.sum(1), (ap[:, -1] - mid) / mid * 100))
     for krw, tag in ((1e6, ""), (5e6, "5")):
         S.add("impb" + tag, (_walk(ap, as_, krw) - mid) / mid * 1e4); S.add("imps" + tag, (mid - _walk(bp, bs, krw)) / mid * 1e4)
+    S.add("entry", _walk(ap, as_, 1e6))
     r = np.arange(n)
     ib, ia = bv.argmax(1), av.argmax(1)
     S.add("bigb", _div(bv[r, ib], bv.sum(1))); S.add("bigbd", (mid - bp[r, ib]) / mid * 1e4)
@@ -208,35 +237,34 @@ def _prepare(O, T):
     else:
         for k in ("ofi1", "ofi5", "ofi15", "bup", "bdn", "aup", "adn"):
             ev[k] = np.zeros(0)
-    # ---- 취소 추정: 줄 사이에 가격마다 줄어든 잔량에서 그 가격의 체결량을 뺀 것(원화). 거래소 시각으로 맞춘다.
-    cxb, cxa = np.zeros(max(n - 1, 0)), np.zeros(max(n - 1, 0))
+    # ---- 취소·추가 추정(1 ~ 5단, 원화): 줄 사이에 가격마다 줄어든 잔량에서 그 가격의 체결량을 뺀 것 = 취소, 늘어난 잔량 = 추가.
+    #      체결은 거래소 시각으로 맞추되, 그 줄을 받을 때까지 받은 체결만 쓴다(미래 값 금지). 15단 밖에서 들어오거나 밀려난 가격은 세지 않는다.
+    m_ = max(n - 1, 0)
+    cxb, cxa, adb, ada = np.zeros(m_), np.zeros(m_), np.zeros(m_), np.zeros(m_)
     xt, tx = O["xt"], T["xt"]
     lo_i = np.searchsorted(tx, xt[:-1], side="right") if n > 1 else np.zeros(0, dtype=int)
     hi_i = np.searchsorted(tx, xt[1:], side="right") if n > 1 else np.zeros(0, dtype=int)
     for i in range(n - 1):
+        if lo_i[i] == hi_i[i] and np.array_equal(bs[i], bs[i + 1]) and np.array_equal(as_[i], as_[i + 1]) and np.array_equal(bp[i], bp[i + 1]) and np.array_equal(ap[i], ap[i + 1]):
+            continue
         sold, bought = {}, {}
         for q in range(lo_i[i], hi_i[i]):
-            if T["rt"][q] > rt[i + 1]:                    # 이 줄을 받을 때 아직 못 받은 체결은 쓰지 않는다(미래 값 금지)
+            if T["rt"][q] > rt[i + 1]:
                 continue
             d_ = sold if T["side"][q] < 0 else bought
             d_[T["px"][q]] = d_.get(T["px"][q], 0.0) + T["vol"][q]
-        if np.array_equal(bp[i], bp[i + 1]) and np.array_equal(bs[i], bs[i + 1]) and np.array_equal(ap[i], ap[i + 1]) and np.array_equal(as_[i], as_[i + 1]):
-            continue
-        now_b, now_a = dict(zip(bp[i + 1], bs[i + 1])), dict(zip(ap[i + 1], as_[i + 1]))
-        lowb, higha = bp[i + 1, -1], ap[i + 1, -1]
-        c = 0.0
-        for p, q in zip(bp[i], bs[i]):
-            if p < lowb:                                  # 새 줄의 15단 밖으로 밀려난 가격은 세지 않는다
-                continue
-            c += max(0.0, q - now_b.get(p, 0.0) - sold.get(p, 0.0)) * p
-        cxb[i] = c
-        c = 0.0
-        for p, q in zip(ap[i], as_[i]):
-            if p > higha:
-                continue
-            c += max(0.0, q - now_a.get(p, 0.0) - bought.get(p, 0.0)) * p
-        cxa[i] = c
-    ev["cxb"], ev["cxa"] = cxb, cxa
+        for side_ in (0, 1):
+            P0, Q0, P1, Q1, done = (bp[i], bs[i], bp[i + 1], bs[i + 1], sold) if side_ == 0 else (ap[i], as_[i], ap[i + 1], as_[i + 1], bought)
+            now, was = dict(zip(P1, Q1)), dict(zip(P0, Q0))
+            out1 = (lambda p: p < P1[-1]) if side_ == 0 else (lambda p: p > P1[-1])
+            out0 = (lambda p: p < P0[-1]) if side_ == 0 else (lambda p: p > P0[-1])
+            c = sum(max(0.0, q - now.get(p, 0.0) - done.get(p, 0.0)) * p for p, q in zip(P0[:5], Q0[:5]) if not out1(p))
+            a = sum(max(0.0, q - was.get(p, 0.0)) * p for p, q in zip(P1[:5], Q1[:5]) if not out0(p))
+            if side_ == 0:
+                cxb[i], adb[i] = c, a
+            else:
+                cxa[i], ada[i] = c, a
+    ev["cxb"], ev["cxa"], ev["adb"], ev["ada"] = cxb, cxa, adb, ada
     ev["cum"] = {k: np.concatenate(([0.0], np.cumsum(v))) for k, v in ev.items() if k not in ("rt", "cum")}
     # ---- 체결 묶음: 같은 거래소 시각·같은 방향으로 이어진 체결 = 한 주문
     m = len(T["rt"])
@@ -299,38 +327,48 @@ def _after_big_sells(S, O, G, T, a, b, d):
 
 
 def features(lines, market, t0_list):
-    """→ 행(dict)의 목록. 사건마다 판단 시점 61개. 열: market, t0, j, d_ms, ok, why, NAMES, AUX."""
+    """→ 행(dict)의 목록. 사건마다 판단 시점 61개. 열: market, t0, j, d_ms, ok, why, NAMES(지표 88개), AUX."""
     O, T, gaps = parse(lines, market)
+    nan = float("nan")
+    if len(O["rt"]) == 0:                                 # 호가 줄이 하나도 없는 구간(녹화가 없던 시간): 행만 남긴다
+        return [dict({"market": market, "t0": int(t0), "j": j, "d_ms": (int(t0) + 1 + j) * 60000, "ok": 0, "why": "자료 없음"}, **{k: nan for k in NAMES + AUX})
+                for t0 in t0_list for j in range(J_MAX + 1)]
     S, ev, G = _prepare(O, T)
     rt = O["rt"]
-    tick1 = lambda t: float(tick_of(S.at("b1", t)))
+    ratio = lambda a, b: a / b if b and b > 0 and math.isfinite(a) and math.isfinite(b) else nan
+    tick_at = lambda t: float(tick_of(S.at("b1", t)))
     trt, tval, tside, tpx = T["rt"], T["val"], T["side"], T["px"]
     o = np.argsort(trt, kind="stable")                    # 체결의 창 합은 수신 시각 기준
-    trt_s, sell_c, buy_c = trt[o], np.concatenate(([0.0], np.cumsum(np.where(tside[o] < 0, tval[o], 0.0)))), np.concatenate(([0.0], np.cumsum(np.where(tside[o] > 0, tval[o], 0.0))))
-    tpx_s, tval_s, tside_s = tpx[o], tval[o], tside[o]
+    trt_s, tpx_s, tval_s, tside_s = trt[o], tpx[o], tval[o], tside[o]
+    sell_c = np.concatenate(([0.0], np.cumsum(np.where(tside_s < 0, tval_s, 0.0))))
+    buy_c = np.concatenate(([0.0], np.cumsum(np.where(tside_s > 0, tval_s, 0.0))))
     go = np.argsort(G["rt"], kind="stable")
     grt, gside, gnpx = G["rt"][go], G["side"][go], G["npx"][go]
-    sw_s, sw_b = np.concatenate(([0.0], np.cumsum((gside < 0) & (gnpx >= 2)))), np.concatenate(([0.0], np.cumsum((gside > 0) & (gnpx >= 2))))
+    sw_s = np.concatenate(([0.0], np.cumsum((gside < 0) & (gnpx >= 2))))
+    sw_b = np.concatenate(([0.0], np.cumsum((gside > 0) & (gnpx >= 2))))
+    c = ev["cum"]
+    evsum = lambda key, a, b: _wsum(ev["rt"], c[key], a, b)
     rows = []
     for t0 in t0_list:
         ev_end = (int(t0) + 1) * 60000
         base_a, base_b, crash_a = ev_end - 1800000, ev_end - 900000, ev_end - 900000
         kb = (np.searchsorted(rt, base_a, side="right"), np.searchsorted(rt, base_b, side="right"))
         base_ok = kb[1] - kb[0] >= MIN_BASE
-        med = lambda name: float(np.nanmedian(S.grid(name, base_a, base_b))) if base_ok else float("nan")
-        B = {k: med(k) for k in ("spr", "bvb1", "avb1", "tb", "ta", "bv15", "av15", "slb", "sla")}
-        B["l1"] = (med("bv1") + med("av1")) / 2
-        B["l5"] = (med("bv15") + med("av15")) / 2 / NL          # 단 하나의 평균 잔량(원화)으로 OFI 를 나눈다
-        B["rate"] = (kb[1] - kb[0]) / 900.0
+        med = lambda name: float(np.nanmedian(S.grid(name, base_a, base_b))) if base_ok else nan
+        B = {k: med(k) for k in ("spr", "bvb1", "tb", "ta", "bv15", "av15", "bv5", "av5", "slb", "sla")}
+        B["l1"] = (med("bv1") + med("av1")) / 2             # 1단 평균 잔량(원화) — OFI 를 나눈다
+        B["l15"] = (med("bv15") + med("av15")) / 2
+        B["rate"] = (kb[1] - kb[0]) / 900.0 if base_ok else nan
+        B["cxb"], B["cxa"] = (evsum(k, base_a, base_b) / 15.0 if base_ok else nan for k in ("cxb", "cxa"))      # 분당 평균 취소
         gm = S.grid("mid", base_a, base_b, 10000)
         with np.errstate(all="ignore"):
-            B["vol"] = float(np.nanstd(np.diff(np.log(gm)))) if base_ok else float("nan")
+            B["vol"] = float(np.nanstd(np.diff(np.log(gm)))) if base_ok else nan
         absb = []
         for w in range(15):                               # 받아냄의 기준선: 60초 창 15개의 중앙값
             a, b = base_a + w * 60000, base_a + (w + 1) * 60000
-            drop = max(0.0, S.at("b1", a) - S.at("b1", b)) / S.at("mid", b) * 1e4 + tick1(b) / S.at("mid", b) * 1e4
-            absb.append(_wsum(trt_s, sell_c, a, b) / drop if drop > 0 else float("nan"))
-        B["abs"] = float(np.nanmedian(absb)) if base_ok and np.isfinite(absb).any() else float("nan")
+            drop = max(0.0, S.at("b1", a) - S.at("b1", b)) / S.at("mid", b) * 1e4 + tick_at(b) / S.at("mid", b) * 1e4
+            absb.append(_wsum(trt_s, sell_c, a, b) / drop if drop > 0 else nan)
+        B["abs"] = float(np.nanmedian(absb)) if base_ok and np.isfinite(absb).any() else nan
         first5 = _after_big_sells(S, O, G, T, crash_a, crash_a + 300000, crash_a + 305000)
         for j in range(J_MAX + 1):
             d = ev_end + j * 60000
@@ -343,136 +381,132 @@ def features(lines, market, t0_list):
                 if ga < d and gb > base_a:
                     why = "끊김(기준선)" if ga < base_b else "끊김"
                     break
-            row = {"market": market, "t0": int(t0), "j": j, "d_ms": d, "ok": int(not why), "why": why}
-            row.update({k: float("nan") for k in NAMES + AUX})
-            rows.append(row)
-            if why and why != "끊김":
+            f = {"market": market, "t0": int(t0), "j": j, "d_ms": d, "ok": int(not why), "why": why}
+            f.update({k: nan for k in NAMES + AUX})
+            rows.append(f)
+            if why:
                 continue
             w10, w60, w300 = d - 10000, d - 60000, d - 300000
-            f = row
-            # ---- A
-            f["A1"], f["A2"] = S.twa("spr", w10, d), S.twa("spr", w60, d)
-            f["A3"] = S.twa("sprt", w60, d)
-            f["A4"] = f["A2"] / B["spr"] if B["spr"] > 0 else float("nan")
-            f["A5"] = f["A1"] / S.twa("spr", w300, d) if S.twa("spr", w300, d) > 0 else float("nan")
-            g60 = S.grid("spr", w60, d)
-            f["A6"] = float(np.mean(g60 <= B["spr"] + 1e-9)) if base_ok and np.isfinite(g60).all() else float("nan")
-            k1, k2 = np.searchsorted(rt, crash_a, side="right"), np.searchsorted(rt, d, side="right")
+            twa = lambda name, a=w10: S.twa(name, a, d)
+            md = S.at("mid", d)
+            kd = np.searchsorted(rt, d, side="right") - 1
+            k1, k2 = np.searchsorted(rt, crash_a, side="right"), kd + 1
+            # ---- 진입가와 그때의 호가 (지표 아님)
+            f["entry_px"], f["bid1"], f["ask1"] = float(S.x["entry"][kd]), float(O["bp"][kd, 0]), float(O["ap"][kd, 0])
+            f["tick"], f["spr_bp_d"], f["base_spr_bp"] = tick_at(d), float(S.x["spr"][kd]), B["spr"]
+            # ---- 스프레드
+            f["spr_now"], f["spr_ticks"] = twa("spr"), twa("sprt", w60)
+            f["spr_1m_rel"] = ratio(twa("spr", w60), B["spr"])
+            f["spr_normal"] = float(f["spr_1m_rel"] <= 1.5) if math.isfinite(f["spr_1m_rel"]) else nan
             if k2 > k1:
                 seg = S.x["spr"][k1:k2]
-                f["A7"] = (d - rt[k1 + int(np.nanargmax(seg))]) / 1000.0
-                f["A8"] = float(np.nanmax(seg)) / B["spr"] if B["spr"] > 0 else float("nan")
-            # ---- B
-            for i, nm in ((1, "obi1"), (2, "obi5"), (3, "obi15"), (4, "obi_b05"), (5, "obi_b1"), (6, "obi_far")):
-                f["B%d" % i] = S.twa(nm, w10, d)
-            f["B7"], f["B8"] = S.twa("bvb1", w10, d) / B["bvb1"] if B["bvb1"] > 0 else float("nan"), S.twa("avb1", w10, d) / B["avb1"] if B["avb1"] > 0 else float("nan")
-            f["B9"], f["B10"] = S.twa("tb", w10, d) / B["tb"] if B["tb"] > 0 else float("nan"), S.twa("ta", w10, d) / B["ta"] if B["ta"] > 0 else float("nan")
-            f["B11"], f["B12"] = S.twa("micro1", w10, d), S.twa("micro5", w10, d)
-            f["B13"], f["B14"] = S.twa("slb", w10, d) / B["slb"] if B["slb"] > 0 else float("nan"), S.twa("sla", w10, d) / B["sla"] if B["sla"] > 0 else float("nan")
-            f["B15"] = S.twa("slb", w10, d) / S.twa("sla", w10, d) if S.twa("sla", w10, d) > 0 else float("nan")
-            f["B16"], f["B17"] = S.twa("impb", w10, d), S.twa("imps", w10, d)
-            f["B18"] = f["B17"] - f["B16"]
-            f["B16_5m"], f["B17_5m"] = S.twa("impb5", w10, d), S.twa("imps5", w10, d)
-            f["B18_5m"] = f["B17_5m"] - f["B16_5m"]
-            f["B19"], f["B20"], f["B21"], f["B22"] = (S.twa(nm, w10, d) for nm in ("bigb", "bigbd", "biga", "bigad"))
-            f["B23"], f["B24"] = S.twa("gapb", w10, d), S.twa("gapa", w10, d)
-            for tag in ("05", "1"):
-                f["cov_bid_" + tag], f["cov_ask_" + tag] = S.twa("covb" + tag, w10, d), S.twa("cova" + tag, w10, d)
-            # ---- C
-            c = ev["cum"]
-            for i, w in ((1, w10), (2, w60), (3, w300)):
-                f["C%d" % i] = _wsum(ev["rt"], c["ofi1"], w, d) / B["l1"] if B["l1"] > 0 else float("nan")
-            f["C4"] = _wsum(ev["rt"], c["ofi5"], w60, d) / (5 * B["l5"]) if B["l5"] > 0 else float("nan")
-            f["C5"] = _wsum(ev["rt"], c["ofi15"], w60, d) / (NL * B["l5"]) if B["l5"] > 0 else float("nan")
+                f["spr_since_max"] = (d - rt[k1 + int(np.nanargmax(seg))]) / 1000.0
+                f["spr_max_rel"] = ratio(float(np.nanmax(seg)), B["spr"])
+            # ---- 쏠림
+            for n_ in (1, 5, 15):
+                f["obi%d_now" % n_], f["obi%d_1m" % n_] = twa("obi%d" % n_), twa("obi%d" % n_, w60)
+                f["obi%d_chg" % n_] = f["obi%d_1m" % n_] - S.twa("obi%d" % n_, d - 360000, w60)
+            f["obi_band05"], f["obi_band1"], f["obi_far"] = twa("obi_b05"), twa("obi_b1"), twa("obi_far")
+            # ---- 매수벽
+            for n_, key in ((5, "bv5"), (15, "bv15")):
+                f["bid%d_left" % n_] = ratio(twa(key), B[key])
+                g_ = S.grid(key, crash_a, d)
+                if base_ok and len(g_) and np.isfinite(g_).any() and B[key] > 0:
+                    im = int(np.nanargmin(g_))
+                    lo_ = float(g_[im]) / B[key]
+                    f["bid%d_min" % n_] = lo_
+                    f["bid%d_back" % n_] = (f["bid%d_left" % n_] - lo_) / (1 - lo_) if lo_ < 1 else nan
+                    if n_ == 15:
+                        f["bid15_since_min"] = (d - (crash_a + (im + 1) * 1000)) / 1000.0
+                        f["bid15_recovered"] = float(np.nanmax(g_[im:]) >= 0.5 * B[key])
+            f["ask15_left"], f["bid_band1_left"] = ratio(twa("av15"), B["av15"]), ratio(twa("bvb1"), B["bvb1"])
+            f["total_bid_rel"], f["total_ask_rel"] = ratio(twa("tb"), B["tb"]), ratio(twa("ta"), B["ta"])
+            # ---- 미세가격
+            f["micro1_now"], f["micro1_1m"], f["micro5_now"] = twa("micro1"), twa("micro1", w60), twa("micro5")
+            qd = np.searchsorted(trt_s, d, side="right")
+            if qd > 0:
+                f["micro1_vs_last"] = float(S.x["micro1"][kd]) - (tpx_s[qd - 1] / md - 1) * 1e4
+            # ---- 갱신
+            n10, n60 = (kd + 1 - np.searchsorted(rt, w, side="right") for w in (w10, w60))
+            f["upd_10s"], f["upd_1m"] = n10 / 10.0, n60 / 60.0
+            f["upd_1m_rel"] = ratio(f["upd_1m"], B["rate"])
+            bu, bd, au, ad = (evsum(k, w60, d) for k in ("bup", "bdn", "aup", "adn"))
+            f["bid1_moves_1m"], f["ask1_moves_1m"] = bu + bd, au + ad
+            f["bid1_updown"] = (bu - bd) / (bu + bd) if bu + bd > 0 else 0.0
+            f["ask1_downup"] = (ad - au) / (au + ad) if au + ad > 0 else 0.0
+            # ---- 취소·주문 흐름
             sell60, buy60 = _wsum(trt_s, sell_c, w60, d), _wsum(trt_s, buy_c, w60, d)
-            f["C6"] = (S.at("bv15", d) - S.at("bv15", w60) + sell60) / B["bv15"] if B["bv15"] > 0 else float("nan")
-            f["C7"] = (S.at("av15", d) - S.at("av15", w60) + buy60) / B["av15"] if B["av15"] > 0 else float("nan")
-            f["C8"] = f["C6"] - f["C7"]
+            cb, ca, ab_, aa = (evsum(k, w60, d) for k in ("cxb", "cxa", "adb", "ada"))
+            f["cxl_bid_rel"], f["cxl_ask_rel"] = ratio(cb, B["cxb"]), ratio(ca, B["cxa"])
+            f["cxl_bid_share"] = cb / (cb + sell60) if cb + sell60 > 0 else nan
+            f["cxl_ask_share"] = ca / (ca + buy60) if ca + buy60 > 0 else nan
+            f["net_bid"] = (ab_ - cb) / B["bv5"] if base_ok and B["bv5"] > 0 else nan
+            f["net_ask"] = (aa - ca) / B["av5"] if base_ok and B["av5"] > 0 else nan
+            f["ofi_10s"], f["ofi_1m"], f["ofi_5m"] = ((evsum("ofi1", w, d) / B["l1"] if base_ok and B["l1"] > 0 else nan) for w in (w10, w60, w300))
+            f["ofi15_1m"] = evsum("ofi15", w60, d) / B["l15"] if base_ok and B["l15"] > 0 else nan
+            # ---- 호가 모양
+            f["slope_bid_rel"], f["slope_ask_rel"] = ratio(twa("slb"), B["slb"]), ratio(twa("sla"), B["sla"])
+            f["slope_ratio"] = ratio(twa("slb"), twa("sla"))
+            f["impact_buy"], f["impact_sell"] = twa("impb"), twa("imps")
+            f["impact_diff"] = f["impact_sell"] - f["impact_buy"]
+            f["impact_buy_5m"], f["impact_sell_5m"] = twa("impb5"), twa("imps5")
+            f["wall_bid_share"], f["wall_bid_dist"], f["wall_ask_share"], f["wall_ask_dist"] = (twa(k) for k in ("bigb", "bigbd", "biga", "bigad"))
+            f["gap_bid"], f["gap_ask"] = twa("gapb"), twa("gapa")
+            for tag in ("05", "1"):
+                f["cov_bid_" + tag], f["cov_ask_" + tag] = twa("covb" + tag), twa("cova" + tag)
+            # ---- 큰 매도 뒤
             big = _after_big_sells(S, O, G, T, w300, d, d)
-            f["C9"] = float(np.mean(big["re5"])) if big["re5"] else float("nan")
-            f["C10"] = float(np.mean(big["re30"])) if big["re30"] else float("nan")
-            f["C11"] = float(np.median(big["sec"])) if big["sec"] else float("nan")
-            bu, bd = _wsum(ev["rt"], c["bup"], w60, d), _wsum(ev["rt"], c["bdn"], w60, d)
-            au, ad = _wsum(ev["rt"], c["aup"], w60, d), _wsum(ev["rt"], c["adn"], w60, d)
-            f["C12"] = (bu - bd) / (bu + bd) if bu + bd > 0 else 0.0
-            f["C13"] = (ad - au) / (au + ad) if au + ad > 0 else 0.0
-            n60 = np.searchsorted(rt, d, side="right") - np.searchsorted(rt, w60, side="right")
-            f["C14"] = (n60 / 60.0) / B["rate"] if B["rate"] > 0 else float("nan")
-            md = S.at("mid", d)
-            f["C15"], f["C16"] = (md / S.at("mid", w10) - 1) * 1e4, (md / S.at("mid", w60) - 1) * 1e4
+            f["refill_5s"] = float(np.mean(big["re5"])) if big["re5"] else nan
+            f["refill_30s"] = float(np.mean(big["re30"])) if big["re30"] else nan
+            f["spr_recover_sec"] = float(np.median(big["sec"])) if big["sec"] else nan
+            # ---- 가격
+            f["mid_ret_10s"], f["mid_ret_1m"] = (md / S.at("mid", w10) - 1) * 1e4, (md / S.at("mid", w60) - 1) * 1e4
             g300 = S.grid("mid", w300, d, 10000)
             with np.errstate(all="ignore"):
-                v300 = float(np.nanstd(np.diff(np.log(g300))))
-            f["C17"] = v300 / B["vol"] if B["vol"] > 0 else float("nan")
+                f["mid_vol_rel"] = ratio(float(np.nanstd(np.diff(np.log(g300)))), B["vol"])
             if k2 > k1:
                 segb = O["bp"][k1:k2, 0]
                 low = float(segb.min())
-                f["C18"] = (d - rt[k1 + int(np.flatnonzero(segb == low)[0])]) / 1000.0     # 저점을 처음 찍은 때 = 마지막으로 갱신한 때
+                f["sec_since_low"] = (d - rt[k1 + int(np.flatnonzero(segb == low)[0])]) / 1000.0     # 저점을 처음 찍은 때 = 마지막으로 갱신한 때
                 k10 = np.searchsorted(rt, d - 600000, side="right")
                 zone = (O["bp"][max(k10, k1):k2, 0] <= low + 2 * float(tick_of(low))).astype(int)
-                f["C19"] = float(((zone[:-1] == 1) & (zone[1:] == 0)).sum()) if len(zone) > 1 else 0.0
-                f["E6"] = (md - float(np.nanmin(S.x["mid"][k1:k2]))) / md * 1e4
-            f["C20"] = _wsum(ev["rt"], c["cxb"], w60, d) / B["bv15"] if B["bv15"] > 0 else float("nan")
-            f["C21"] = _wsum(ev["rt"], c["cxa"], w60, d) / B["av15"] if B["av15"] > 0 else float("nan")
-            # ---- D
-            drop = max(0.0, S.at("b1", w60) - S.at("b1", d)) / md * 1e4 + tick1(d) / md * 1e4
-            f["D1"] = (sell60 / drop) / B["abs"] if drop > 0 and B["abs"] > 0 else float("nan")
-            f["D2"] = sell60 / S.twa("bvb1", w60, d) if S.twa("bvb1", w60, d) > 0 else float("nan")
-            f["D3"] = buy60 / S.twa("avb1", w60, d) if S.twa("avb1", w60, d) > 0 else float("nan")
-            f["D4"], f["D5"] = _wsum(grt, sw_s, w60, d), _wsum(grt, sw_b, w60, d)
-            f["D6"] = f["D4"] - f["D5"]
-            i_now, i_first = (float(np.median(x["imp"])) if x["imp"] else float("nan") for x in (big, first5))
-            f["D7"] = i_now / i_first if i_first > 0 and math.isfinite(i_now) else float("nan")
-            q1, q2 = np.searchsorted(trt_s, w60, side="right"), np.searchsorted(trt_s, d, side="right")
-            if q2 > q1:
-                idx = o[q1:q2]
+                f["low_tests"] = float(((zone[:-1] == 1) & (zone[1:] == 0)).sum()) if len(zone) > 1 else 0.0
+            # ---- 체결과 호가
+            drop = max(0.0, S.at("b1", w60) - S.at("b1", d)) / md * 1e4 + f["tick"] / md * 1e4
+            f["absorb"] = ratio(sell60 / drop, B["abs"]) if drop > 0 else nan
+            f["sell_vs_depth"], f["buy_vs_depth"] = ratio(sell60, twa("bvb1", w60)), ratio(buy60, twa("avb1", w60))
+            f["sweep_sell"], f["sweep_buy"] = _wsum(grt, sw_s, w60, d), _wsum(grt, sw_b, w60, d)
+            f["sweep_diff"] = f["sweep_sell"] - f["sweep_buy"]
+            i_now, i_first = (float(np.median(x["imp"])) if x["imp"] else nan for x in (big, first5))
+            f["impact_decay"] = i_now / i_first if i_first > 0 and math.isfinite(i_now) else nan
+            q1 = np.searchsorted(trt_s, w60, side="right")
+            if qd > q1:
+                idx = o[q1:qd]
                 kpre = np.minimum(np.searchsorted(O["xt"], T["xt"][idx], side="left"), np.searchsorted(rt, trt[idx], side="right")) - 1
                 good = kpre >= 0
                 mpre = S.x["mid"][np.maximum(kpre, 0)]
                 eff = 2 * np.abs(tpx[idx] - mpre) / mpre * 1e4
-                f["D8"] = float(eff[good].mean()) if good.any() else float("nan")
+                f["eff_spread"] = float(eff[good].mean()) if good.any() else nan
                 early = good & (trt[idx] <= d - 5000)
                 if early.any():
                     m5 = np.array([S.at("mid", int(t) + 5000) for t in trt[idx][early]])
-                    f["D9"] = float((2 * tside[idx][early] * (tpx[idx][early] - m5) / mpre[early] * 1e4).mean())
-                v, s_, p_ = tval_s[q1:q2], tside_s[q1:q2], tpx_s[q1:q2]
-                cut = np.quantile(v, 0.95)
-                bigv = v >= cut
-                f["D13"] = float(v[bigv & (s_ > 0)].sum() / v.sum()) if v.sum() > 0 else float("nan")
-                f["D14"] = float(v[bigv & (s_ < 0)].sum() / v.sum()) if v.sum() > 0 else float("nan")
-            f["D10"], f["D11"] = _same_price_refill(O, G, w60, d, -1), _same_price_refill(O, G, w60, d, 1)
-            q1, q2 = np.searchsorted(trt_s, w300, side="right"), np.searchsorted(trt_s, d, side="right")
-            qa = np.searchsorted(trt_s, crash_a, side="right")
-            if q2 > qa:
-                lowp = float(tpx_s[qa:q2].min())
-                near = tpx_s[q1:q2] <= lowp * 1.003
-                tot = tval_s[q1:q2][near].sum()
-                f["D12"] = float(tval_s[q1:q2][near & (tside_s[q1:q2] > 0)].sum() / tot) if tot > 0 else float("nan")
-            # ---- E
-            f["E1"] = _wsum(trt_s, sell_c, crash_a, d) / B["bv15"] if B["bv15"] > 0 else float("nan")
-            f["E2"] = S.at("bvb1", d) / B["bvb1"] if B["bvb1"] > 0 else float("nan")
+                    f["real_spread"] = float((2 * tside[idx][early] * (tpx[idx][early] - m5) / mpre[early] * 1e4).mean())
+            f["refill_same_bid"], f["refill_same_ask"] = _same_price_refill(O, G, w60, d, -1), _same_price_refill(O, G, w60, d, 1)
+            q5, qa = np.searchsorted(trt_s, w300, side="right"), np.searchsorted(trt_s, crash_a, side="right")
+            if qd > qa:
+                near = tpx_s[q5:qd] <= float(tpx_s[qa:qd].min()) * 1.003
+                tot = tval_s[q5:qd][near].sum()
+                f["buy_share_near_low"] = float(tval_s[q5:qd][near & (tside_s[q5:qd] > 0)].sum() / tot) if tot > 0 else nan
+            # ---- 급락 전체
+            f["swept"] = ratio(_wsum(trt_s, sell_c, crash_a, d), B["bv15"])
             buy_pm = _wsum(trt_s, buy_c, w300, d) / 5.0
-            cov = S.at("cova1", d)
-            f["E4"] = S.at("avb1", d) / buy_pm if buy_pm > 0 else float("nan")
-            f["E3"] = f["E4"] if cov >= 1 else float("nan")
-            kd = np.searchsorted(rt, d, side="right") - 1
-            f["E4_width"] = float(min(0.01, (O["ap"][kd, -1] - S.x["mid"][kd]) / S.x["mid"][kd])) * 100 if kd >= 0 else float("nan")
-            f["E5"] = f["B7"] / f["B8"] if f["B8"] and f["B8"] > 0 else float("nan")
-            f["E7"] = float(f["A4"] <= 1.2 and f["B7"] >= 0.8) if math.isfinite(f["A4"]) and math.isfinite(f["B7"]) else float("nan")
-            f["E8"] = float(f["D7"] <= 0.5 and f["C18"] >= 60) if math.isfinite(f["D7"]) and math.isfinite(f["C18"]) else float("nan")
-            gdep = S.grid("bvb1", crash_a, d)
-            if base_ok and len(gdep) and np.isfinite(gdep).any() and B["bvb1"] > 0:
-                imin = int(np.nanargmin(gdep))
-                f["E9"] = float(gdep[imin]) / B["bvb1"]
-                f["E10"] = (f["B7"] - f["E9"]) / (1 - f["E9"]) if f["E9"] < 1 else float("nan")
-                f["E11"] = (d - (crash_a + (imin + 1) * 1000)) / 1000.0
-            if not base_ok:
-                for k in ("A4", "A6", "A8", "B7", "B8", "B9", "B10", "B13", "B14", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C14", "C17", "C20", "C21",
-                          "D1", "E1", "E2", "E5", "E7", "E9", "E10", "E11"):
-                    f[k] = float("nan")
-            if why:                                           # 창이나 급락 구간에 끊김이 걸친 시점: 값은 지우고 행만 남긴다
-                for k in NAMES + AUX:
-                    f[k] = float("nan")
+            f["ask_above_cov"] = ratio(float(S.x["avb1"][kd]), buy_pm)
+            f["ask_above_min"] = f["ask_above_cov"] if S.x["cova1"][kd] >= 1 else nan
+            f["ask_above_width"] = float(min(0.01, (O["ap"][kd, -1] - md) / md)) * 100
+            a4, b7 = f["spr_1m_rel"], f["bid_band1_left"]
+            f["combo_spread_depth"] = float(a4 <= 1.2 and b7 >= 0.8) if math.isfinite(a4) and math.isfinite(b7) else nan
+            d7, c18 = f["impact_decay"], f["sec_since_low"]
+            f["combo_impact_low"] = float(d7 <= 0.5 and c18 >= 60) if math.isfinite(d7) and math.isfinite(c18) else nan
     return rows
 
 
@@ -498,6 +532,6 @@ if __name__ == "__main__":
     with gzip.open(clip, "rt", encoding="utf-8") as fh:
         R = features(fh, market, t0s)
     cols = NAMES + AUX
-    np.savez(out, cols=np.array(cols), X=np.array([[r[c] for c in cols] for r in R], dtype=float),
+    np.savez(out, cols=np.array(cols), X=np.array([[r[c] for c in cols] for r in R], dtype=float), d_ms=np.array([r["d_ms"] for r in R]),
              t0=np.array([r["t0"] for r in R]), j=np.array([r["j"] for r in R]), ok=np.array([r["ok"] for r in R]), why=np.array([r["why"] for r in R]))
     print("%s: 행 %d, 쓸 수 있는 행 %d" % (market, len(R), sum(r["ok"] for r in R)))
