@@ -127,6 +127,31 @@ class Clip(unittest.TestCase):
         with open(os.path.join(WC.CLIPS, "index.csv"), encoding="utf-8") as f:
             self.assertEqual(len(list(csv.DictReader(f))), 1)
 
+    def test_all_trade_lines_of_the_day_are_kept_even_without_a_crash(self):
+        prices = {"KRW-AAA": steady(A - 60, A + 1440), "KRW-BBB": steady(A - 60, A + 1440)}        # 급락 없는 날
+        self.record([A + 5 * 60, A + 6 * 60], markets=("KRW-AAA", "KRW-BBB", "KRW-ZZZ"))            # ZZZ 는 녹화 종목이 아니다
+        self.record([A + 1440])                                                                     # 다음 날 00시 — 그날 파일에 들어가면 안 된다
+        self.write_hour(A + 6 * 60, [{"_meta": "disconnect", "recv_ts": (A + 6 * 60 + 59) * 60000 + 900}])
+        now = dt.datetime(2026, 12, 5, 3, 1, tzinfo=UTC)
+        self.assertEqual(WC.main(["--markets", "KRW-AAA,KRW-BBB", "--day", "2026-12-04"], get=fake_candles(prices), now=now), 0)
+        with gzip.open(os.path.join(WC.CLIPS, "trades_2026-12-04.jsonl.gz"), "rt", encoding="utf-8") as g:
+            rows = [json.loads(x) for x in g]
+        self.assertEqual({r.get("type") for r in rows if "code" in r}, {"trade"})                   # 호가 줄은 담지 않는다
+        self.assertEqual({r["code"] for r in rows if "code" in r}, {"KRW-AAA", "KRW-BBB"})
+        self.assertEqual(sum(1 for r in rows if "code" in r), 2 * 120)                               # 두 종목 × 두 시간의 분마다 한 줄
+        self.assertEqual([r["_meta"] for r in rows if "_meta" in r], ["heartbeat", "heartbeat", "disconnect"])
+        self.assertTrue(max(r["recv_ts"] for r in rows) < (A + 1440) * 60000)
+        done = json.load(open(os.path.join(WC.CLIPS, "done_2026-12-04.json"), encoding="utf-8"))
+        self.assertEqual((done["clips"], done["trades"]["file"], done["trades"]["trade"], done["trades"]["meta"]), ([], "trades_2026-12-04.jsonl.gz", 240, 3))
+        self.assertEqual(len(done["trades"]["missing"]), 22)                                         # 녹화가 없던 시는 이름을 남긴다
+        self.assertFalse([p for p in os.listdir(WC.CLIPS) if p.endswith(".part")])
+        self.assertFalse(os.path.exists(os.path.join(WC.CLIPS, "index.csv")))                       # 급락이 없으면 구간 목록은 생기지 않는다
+
+    def test_no_trade_file_when_nothing_was_recorded_that_day(self):
+        info = WC.keep_trades(DAY, ["KRW-AAA"], log=lambda s: None)
+        self.assertEqual((info["file"], len(info["missing"])), (None, 24))
+        self.assertEqual(os.listdir(WC.CLIPS), [])
+
     def test_the_clip_folder_is_outside_what_the_recorder_purges(self):
         self.assertEqual(os.path.dirname(WC.CLIPS), os.path.dirname(WC.WS))
         self.assertNotEqual(len(os.path.basename(self.old[1])), 10)                     # 녹화기는 data/ws 안의 이름 10자 폴더만 지운다
