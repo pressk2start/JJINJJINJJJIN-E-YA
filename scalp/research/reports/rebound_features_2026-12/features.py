@@ -359,14 +359,22 @@ log("  지표 %d개" % len(F))
 # ---------------------------------------------------------------- ④ 해외 (바이낸스 현물)
 log("④ 해외")
 ku = KI["KRW-USDT"]
-bad_bn = []
+bad_bn, bad_old = [], []
 for k in range(NC):
     if np.isfinite(BC[k]).any() and k != ku:
         with np.errstate(all="ignore"):
-            pmed = np.nanmedian(C[k, ::60] / (BC[k, ::60] * C[ku, ::60]) - 1)
+            pall = C[k, ::60] / (BC[k, ::60] * C[ku, ::60]) - 1
+            ctr_ = np.concatenate(([0], np.cumsum(BTR[k])))
+            tt = np.arange(0, N, 60)
+            fresh_ = (ctr_[tt + 1] - ctr_[np.maximum(tt - 4, 0)]) > 0     # [정정 2026-12-05] 그 시각 직전 5분 안에 바이낸스 거래가 있는 표본만.
+            pmed = np.nanmedian(pall[fresh_]) if fresh_.any() else np.nan    # 거래가 멈춘 뒤의 낡은 종가(마지막 값이 이어짐)가 중앙값에 섞이지 않게 한다.
+            pold = np.nanmedian(pall)
         if not np.isfinite(pmed) or abs(pmed) > 0.03:
             bad_bn.append(coins[k])
+        if not np.isfinite(pold) or abs(pold) > 0.03:
+            bad_old.append(coins[k])
 log("  바이낸스 지표를 쓰지 않는 종목(김프 중앙값 ±3%% 초과): %s" % " ".join(m[4:] for m in bad_bn))
+log("  (낡은 종가를 섞어 잰 예전 방식이면: %s)" % " ".join(m[4:] for m in bad_old))
 for k, idx in rows_by_coin.items():
     if not np.isfinite(BC[k]).any() or coins[k] in bad_bn:
         continue
