@@ -17,12 +17,15 @@ from pathlib import Path
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view as swv
 
+sys.path.insert(0, str(Path(__file__).parent))
+from common import event_cols  # noqa: E402
+
 DATA, OUT = Path(sys.argv[1]), Path(sys.argv[2])
 OUT.mkdir(parents=True, exist_ok=True)
 UTC = dt.timezone.utc
 mi = lambda s: int(dt.datetime.fromisoformat(s).replace(tzinfo=UTC).timestamp() // 60)
 z = np.load(DATA / "grid_up.npz")
-C, TR = z["C"], z["TR"]
+C, TR, Hh, Ll = z["C"], z["TR"], z["H"], z["L"]
 coins, T0 = [str(c) for c in z["coins"]], int(z["t0"])
 NC, N = C.shape
 bk = json.loads((DATA / "baskets.json").read_text(encoding="utf-8"))
@@ -55,8 +58,12 @@ for k in range(NC):
             EV.append((k, t, float(c[t] / m60[t] - 1)))
             last = t
 EV.sort(key=lambda e: (e[1], e[0]))
-ev = np.array(EV, dtype=float)
-np.savez(OUT / "trig.npz", ev=ev, coins=np.array(coins), t0=T0)
+raw = np.array(EV, dtype=float)
+ev = np.zeros((len(EV), 5))                              # features.py 가 읽는 꼴: 종목, 분, 그 분의 15분 수익, 거래 분 수, σ
+for k in np.unique(raw[:, 0]).astype(int):
+    m = raw[:, 0] == k
+    ev[m] = event_cols(C, Hh, Ll, TR, k, raw[m, 1])
+np.savez(OUT / "trig.npz", ev=ev, rise=raw[:, 2], coins=np.array(coins), t0=T0)
 iso = lambda t: dt.datetime.fromtimestamp((T0 + int(t)) * 60, tz=UTC)
 with open(OUT / "trig_events.csv", "w", encoding="utf-8", newline="") as f:
     w = csv.writer(f, lineterminator="\n")
