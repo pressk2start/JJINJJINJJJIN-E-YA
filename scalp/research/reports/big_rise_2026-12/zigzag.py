@@ -70,15 +70,14 @@ rows.sort(key=lambda r: (r[1], r[0]))
 Z = np.array(rows, dtype=float)
 np.savez(OUT / "zz.npz", z=Z, coins=np.array(coins), t0=T0)
 exp = Z[Z[:, 1] < SPLIT]
-ev = np.zeros((len(exp), 5))                             # features.py 가 읽는 꼴(그 분까지의 값만). 오른 폭 같은 뒤의 값은 zz.npz 에만 둔다
-for k in np.unique(exp[:, 0]).astype(int):
-    m = exp[:, 0] == k
-    ev[m] = event_cols(C, Hg, Lg, TRg, k, exp[m, 1])
-ne = len(ev)
-evi = np.repeat(np.arange(ne), len(OFFS))
-J = np.tile(np.arange(len(OFFS)), ne)
+ne = len(exp)                                            # 탐색 구간 저점 × 시각 7개. 행마다 그 시각을 '사건 시작' 으로 둔다(1차 연구의 지표 코드는
+kk = np.repeat(exp[:, 0].astype(np.int64), len(OFFS))    # 판단 시점이 사건 시작보다 앞일 수 없다). 그 분까지의 값만 들어간다 — 오른 폭 같은 뒤의 값은 zz.npz 에만 둔다.
 D = (exp[:, 1].astype(np.int64)[:, None] + np.array(OFFS)[None, :]).ravel()
-np.savez(OUT / "labels.npz", ev=ev, evi=evi, j=J, d=D, coins=np.array(coins), t0=T0)
+ev = np.zeros((len(D), 5))
+for k in np.unique(kk):
+    m = kk == k
+    ev[m] = event_cols(C, Hg, Lg, TRg, int(k), D[m])
+np.savez(OUT / "labels.npz", ev=ev, evi=np.arange(len(D)), j=np.zeros(len(D), dtype=np.int64), d=D, coins=np.array(coins), t0=T0)
 days = (B - A) / 1440
 big = Z[:, 3] >= BIG
 print("지그재그 저점 %d개 (하루 %.1f개), 그중 +10%% 이상 %d개 (%.0f%%, 하루 %.1f개). 탐색 구간 %d개." % (len(Z), len(Z) / days, big.sum(), 100 * big.mean(), big.sum() / days, ne))
