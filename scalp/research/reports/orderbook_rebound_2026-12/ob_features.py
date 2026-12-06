@@ -389,12 +389,37 @@ def _after_big_sells(S, O, G, T, a, b, d):
     return out
 
 
-def features(lines, market, t0_list):
-    """→ 행(dict)의 목록. 사건마다 판단 시점 61개. 열: market, t0, j, d_ms, ok, why, NAMES(지표 88개), AUX."""
+SMALL_DROP, SMALL_WIN_MS, SMALL_GAP_MS = 0.01, 60000, 120000
+
+
+def small_drops(rt, mid):
+    """작은 급락(고문 판정 12/06 ① 2): 중간가가 최근 60초 최고보다 1% 이상 내린 첫 순간들(수신 시각 ms). 같은 종목은 120초에 한 번.
+    그 순간까지 받은 호가만 본다."""
+    out, dq, was, last = [], [], False, -10 ** 18          # dq = (시각, 중간가)의 내림차순 창(최근 60초의 최고를 맨 앞에)
+    head = 0
+    for t, m in zip(rt.tolist(), mid.tolist()):
+        while len(dq) > head and dq[-1][1] <= m:
+            dq.pop()
+        dq.append((t, m))
+        while dq[head][0] <= t - SMALL_WIN_MS:
+            head += 1
+        if head > 4096:
+            dq, head = dq[head:], 0
+        hit = m <= dq[head][1] * (1 - SMALL_DROP)
+        if hit and not was and t - last >= SMALL_GAP_MS:
+            out.append(int(t))
+            last = t
+        was = hit
+    return out
+
+
+def features(lines, market, t0_list, small=False):
+    """→ 행(dict)의 목록. 급락 사건(kind = "big")마다 판단 시점 61개. small 이면 구간 안의 작은 급락(kind = "small")마다 판단 시점 하나를 더한다
+    (판단 시각 = 그 순간, 기준선·급락 구간도 그 순간 기준). 열: market, kind, t0, j, d_ms, ok, why, NAMES, AUX."""
     O, T, gaps = parse(lines, market)
     nan = float("nan")
     if len(O["rt"]) == 0:                                 # 호가 줄이 하나도 없는 구간(녹화가 없던 시간): 행만 남긴다
-        return [dict({"market": market, "t0": int(t0), "j": j, "d_ms": (int(t0) + 1 + j) * 60000, "ok": 0, "why": "자료 없음"}, **{k: nan for k in NAMES + AUX})
+        return [dict({"market": market, "kind": "big", "t0": int(t0), "j": j, "d_ms": (int(t0) + 1 + j) * 60000, "ok": 0, "why": "자료 없음"}, **{k: nan for k in NAMES + AUX})
                 for t0 in t0_list for j in range(J_MAX + 1)]
     S, ev, G = _prepare(O, T)
     rt = O["rt"]
@@ -412,8 +437,10 @@ def features(lines, market, t0_list):
     c = ev["cum"]
     evsum = lambda key, a, b: _wsum(ev["rt"], c[key], a, b)
     rows = []
-    for t0 in t0_list:
-        ev_end = (int(t0) + 1) * 60000
+    plan = [("big", int(t0), (int(t0) + 1) * 60000, range(J_MAX + 1)) for t0 in t0_list]
+    if small:
+        plan += [("small", m // 60000, m, (0,)) for m in small_drops(rt, S.x["mid"])]
+    for kind, t0, ev_end, js in plan:
         base_a, base_b, crash_a = ev_end - 1800000, ev_end - 900000, ev_end - 900000
         kb = (np.searchsorted(rt, base_a, side="right"), np.searchsorted(rt, base_b, side="right"))
         base_ok = kb[1] - kb[0] >= MIN_BASE
@@ -433,7 +460,7 @@ def features(lines, market, t0_list):
             absb.append(_wsum(trt_s, sell_c, a, b) / drop if drop > 0 else nan)
         B["abs"] = float(np.nanmedian(absb)) if base_ok and np.isfinite(absb).any() else nan
         first5 = _after_big_sells(S, O, G, T, crash_a, crash_a + 300000, crash_a + 305000)
-        for j in range(J_MAX + 1):
+        for j in js:
             d = ev_end + j * 60000
             why = ""
             if len(rt) == 0 or rt[0] > base_a + 60000:
@@ -444,7 +471,7 @@ def features(lines, market, t0_list):
                 if ga < d and gb > base_a:
                     why = "끊김(기준선)" if ga < base_b else "끊김"
                     break
-            f = {"market": market, "t0": int(t0), "j": j, "d_ms": d, "ok": int(not why), "why": why}
+            f = {"market": market, "kind": kind, "t0": int(t0), "j": j, "d_ms": d, "ok": int(not why), "why": why}
             f.update({k: nan for k in NAMES + AUX})
             rows.append(f)
             if why:

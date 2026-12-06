@@ -31,6 +31,21 @@
 - 보고서 머리에 적는다: 검정 수, 우연히 통과할 기대 수, 사건 수·날 수, 종목별 사건 수, 뺀 판단 시점 수와 이유, 가짜 지표(사건마다 난수·행마다 난수·종목마다 상수)의 통과율.
 - 참고 표(통과 기준 아님): 종목별, 기준선 스프레드 중앙값 0.25% 이하/초과별, 묶음 경계를 종목마다 따로 정한 가리기.
 
+## 사건 하나 더: 작은 급락 (판정 12/06 ① 2)
+
+호가의 정보는 짧은 시간에 살아 있고, 작은 급락은 건수가 훨씬 많다. 그래서 잘라 둔 구간 안의 작은 급락을 따로 사건으로 둔다.
+
+| | (가) 급락 사건 | (나) 작은 급락 |
+|---|---|---|
+| 사건 | 1분 격자의 15분 −3% (`index.csv`) | 구간 안에서 중간가가 60초 안에 1% 이상 내린 첫 순간. 같은 종목은 120초에 한 번 |
+| 판단 시점 | 사건 분과 그 뒤 60분의 매 분 끝(61개) | 그 순간 하나 |
+| 기준선 / 급락 구간 | 사건 분의 끝 기준 | 그 순간 기준(30분 전 ~ 15분 전 / 15분 전 ~ 그 순간) |
+| 답 | ±2%·±3%, 240분 (둘 다 주) | ±2%·60분(주), ±1%·10분(참고) |
+| 결과 파일 | `report.md`, `candidates.json` | `report_small.md`, `candidates_small.json` |
+
+진입가·목표가·손절, 통과 기준, 후보 고르기, 합격선은 두 사건이 같다. 구간 밖의 작은 급락은 쓰지 않는다.
+작은 급락은 그 순간까지 받은 호가만으로 찾는다(`ob_features.small_drops`). 기준선 30분이 구간 안에 없으면 그 순간은 뺀다.
+
 ## 진입가와 답 (판정 12/05 ③ Q5·Q6)
 
 1차 연구는 '다음 분 첫 체결가' 에 샀다고 계산했는데, 그 체결이 싼 쪽(매수호가)에서 난 경우가 섞여 결과가 실제보다 좋게 나왔다(1차 연구 보고서의 정정 절). 그래서 실제로 살 수 있는 가격으로 계산한다.
@@ -262,7 +277,7 @@
 
 ```
 python3 -m unittest tests.test_ob_features tests.test_run_ob tests.test_ws_crash_clip
-python3 run_ob.py explore  CLIPS OUT                                          # 12/24: 지표 → 답 → 가리기 → 후보 → OUT/report.md, candidates.json
+python3 run_ob.py explore  CLIPS OUT                                          # 12/24: 지표 → 답 → 가리기 → 후보 → OUT/report.md, candidates.json (+ 작은 급락은 _small)
 python3 run_ob.py validate CLIPS OUT --candidates OUT/candidates.json         # 1/14: 새 녹화분으로 검증 → OUT/validate.md
 python3 prestudy.py DATA && python3 power.py DATA                             # 위 표
 ```

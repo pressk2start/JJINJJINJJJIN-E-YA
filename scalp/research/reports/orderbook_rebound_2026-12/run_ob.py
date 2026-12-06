@@ -7,6 +7,7 @@
     run_ob.py explore  CLIPS OUT [--from 2026-12-03 --to 2026-12-24] [--official DIR] [--perm 500] [--placebo 100]
     run_ob.py validate CLIPS OUT --candidates OUT/candidates.json [--from 2026-12-24 --to 2027-01-14] [--official DIR]
   explore  → OUT/report.md, OUT/screen_full.md, OUT/candidates.json(후보 최대 3개). validate → OUT/validate.md.
+            작은 급락(고문 판정 12/06 ① 2)은 같은 이름에 _small 이 붙는다: report_small.md, candidates_small.json, validate_small.md.
   OUT/feat/ 에 구간마다 지표를 저장해 두고 다시 돌릴 때 건너뛴다. OUT 은 저장소 밖에 둔다(원자료·가공본은 올리지 않는다).
 
 정의 [판정으로 정해진 것]
@@ -21,6 +22,8 @@
     탐색 통과 = 같은 날(UTC) 안에서 사건끼리 답을 섞는 순열 p < 0.01, 그리고 3일씩 7토막 중 5토막 이상 같은 방향(토막은 두 묶음 모두 30행 이상일 때만 센다).
   후보 (③ Q2): 탐색 통과 가운데 '사건마다 한 번(가장 좋은 묶음에 처음 든 판단 시점) 산 손익의 사건 평균 − 수수료 0.10%' 가 큰 순서로, 같은 갈래에서는 하나만, 최대 3개.
   검증: 같은 방향, p < 0.05 ÷ 후보 수, 7토막 중 4토막 이상, 합격선 = 사건마다 한 번 산 손익의 사건 평균 > 0.10%. 그 묶음이 30건·5일에 못 미치면 불합격.
+  작은 급락 (12/06 ① 2): 구간 안에서 중간가가 60초 안에 1% 이상 내린 첫 순간(종목당 120초에 한 번), 판단 시점은 그 순간 하나.
+    답 ±2%·60분(주), ±1%·10분(참고). 진입가·목표가·손절, 통과 기준, 합격선은 위와 같다. 기준선·급락 구간은 그 순간 기준(30분 전 ~ 15분 전, 15분 전 ~ 그 순간).
 [정함 — 판정이 비워 둔 것, 녹화 자료를 보기 전]
   순열 500번(씨앗 20261224). 값이 한쪽에 몰려 빈 묶음이 생기면 빈 묶음을 없앤다(1차 연구 정정과 같다).
   참고로 함께 낸다(통과 기준 아님): 묶음 경계를 종목마다 따로 정한 가리기, 가짜 지표(사건마다 난수·행마다 난수)의 통과율, 종목별·기준선 스프레드 0.25% 이하/초과별 표.
@@ -40,8 +43,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ob_features as F  # noqa: E402
 
 UTC = dt.timezone.utc
-FEE, HOR_MIN, XS = 0.0010, 240, (("x2", 0.02), ("x3", 0.03))
-SEED, NJ = 20261224, F.J_MAX + 1
+FEE, SEED = 0.0010, 20261224
+# 사건 두 가지. (가) big = 급락 사건 × 판단 시점 61개, 답 ±2%·±3% 240분(둘 다 주). (나) small = 구간 안의 작은 급락(60초에 −1%) × 판단 시점 하나,
+# 답 ±2%·60분(주), ±1%·10분(참고) — 고문 판정 12/06 ① 2.  xs = (이름, X, 보유 분), main = 통과·후보에 쓰는 답의 번호
+KINDS = {"big": {"nj": F.J_MAX + 1, "xs": (("x2", 0.02, 240), ("x3", 0.03, 240)), "main": (0, 1), "title": "(가) 급락 사건", "sfx": ""},
+         "small": {"nj": 1, "xs": (("x2", 0.02, 60), ("x1", 0.01, 10)), "main": (0,), "title": "(나) 작은 급락 (60초에 −1%)", "sfx": "_small"}}
+CFG = dict(KINDS["big"], kind="big")
+
+
+def use(kind):
+    CFG.clear()
+    CFG.update(KINDS[kind], kind=kind)
 ms_of = lambda s: int(dt.datetime.fromisoformat(s).replace(tzinfo=UTC).timestamp() * 1000)
 day_of = lambda ms: dt.datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%d")
 
@@ -153,8 +165,10 @@ def label_first_print(px, X, cost):
 
 
 # ---------------------------------------------------------------- 지표 + 답을 모은다
-def build(clips, out, a_ms, b_ms, official=None, horizon=HOR_MIN, log=None):
-    """index.csv 의 구간마다 지표와 답을 내 사건 × 판단 시점 배열로 돌려준다(사건 시작이 [a_ms, b_ms) 인 것)."""
+def build(clips, out, a_ms, b_ms, official=None, horizon=None, log=None):
+    """index.csv 의 구간마다 지표와 답을 내 사건 × 판단 시점 배열로 돌려준다(사건 시작이 [a_ms, b_ms) 인 것). 사건 종류는 CFG["kind"].
+    horizon 을 주면 보유 분을 그 값으로 줄인다(시험용)."""
+    NJ, XS, kind = CFG["nj"], CFG["xs"], CFG["kind"]
     log = log or (lambda msg: print(msg, flush=True))
     os.makedirs(os.path.join(out, "feat"), exist_ok=True)
     with open(os.path.join(clips, "index.csv"), encoding="utf-8") as fh:
@@ -169,19 +183,23 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=HOR_MIN, log=None):
             continue
         seen.update((r["market"], t) for t in t0s)
         cache = os.path.join(out, "feat", r["file"] + ".npz")
-        if os.path.exists(cache) and sorted(np.load(cache)["t0s"].tolist()) == sorted(t0s):
+        if os.path.exists(cache) and "kind" in np.load(cache).files and sorted(np.load(cache)["t0s"].tolist()) == sorted(t0s):
             z = np.load(cache, allow_pickle=True)
-            rows_x, rows_ok, rows_why, rows_t0, rows_d = z["X"], z["ok"], z["why"], z["t0"], z["d_ms"]
+            rows_x, rows_ok, rows_why, rows_t0, rows_d, rows_k = z["X"], z["ok"], z["why"], z["t0"], z["d_ms"], z["kind"]
         else:
             with gzip.open(os.path.join(clips, r["file"]), "rt", encoding="utf-8") as fh:
-                R = F.features(fh, r["market"], t0s)
+                R = F.features(fh, r["market"], t0s, small=True)
             rows_x = np.array([[q[c] for c in cols] for q in R], dtype=float)
             rows_ok, rows_why = np.array([q["ok"] for q in R]), np.array([q["why"] for q in R])
-            rows_t0, rows_d = np.array([q["t0"] for q in R]), np.array([q["d_ms"] for q in R])
-            np.savez(cache, X=rows_x, ok=rows_ok, why=rows_why, t0=rows_t0, d_ms=rows_d, t0s=np.array(t0s))
+            rows_t0, rows_d, rows_k = np.array([q["t0"] for q in R]), np.array([q["d_ms"] for q in R]), np.array([q["kind"] for q in R])
+            np.savez(cache, X=rows_x, ok=rows_ok, why=rows_why, t0=rows_t0, d_ms=rows_d, kind=rows_k, t0s=np.array(t0s))
         ie, ib, isp = cols.index("entry_px"), cols.index("bid1"), cols.index("spr_bp_d")
-        for t0 in t0s:
-            m = rows_t0 == t0
+        if kind == "big":
+            groups = [(t0, (rows_k == "big") & (rows_t0 == t0)) for t0 in t0s]
+        else:                                             # 작은 급락은 순간마다 사건 하나(그 순간이 기간 안이고 처음 본 것)
+            groups = [(int(dm) // 60000, (rows_k == "small") & (rows_d == dm)) for dm in rows_d[rows_k == "small"].tolist()
+                      if a_ms <= dm < b_ms and (r["market"], "s", int(dm)) not in seen and not seen.add((r["market"], "s", int(dm)))]
+        for t0, m in groups:
             x, ok, why, dms = rows_x[m], rows_ok[m].copy(), rows_why[m].astype(object), rows_d[m]
             lab = np.full((NJ, 6, 2), np.nan)              # [j, (주 x2, 주 x3, 닿으면 x2, 닿으면 x3, 원래 식 x2, 원래 식 x3), (답, 손익)]
             lab[:, :, 0] = -9
@@ -193,9 +211,10 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=HOR_MIN, log=None):
                     ok[j], why[j] = 0, "진입 불가(15단으로 100만 원이 안 됨)"
                     continue
                 d, used = int(dms[j]), "녹화"
-                w = T.window(r["market"], d, d + horizon * 60000)
+                hors = [min(h_, horizon) if horizon else h_ for _x, _v, h_ in XS]
+                w = T.window(r["market"], d, d + max(hors) * 60000)
                 if w is None:
-                    w, used = T.official_window(r["market"], d, d + horizon * 60000), "공식"
+                    w, used = T.official_window(r["market"], d, d + max(hors) * 60000), "공식"
                 if w is None or len(w[0]) == 0:
                     ok[j], why[j] = 0, "답 없음(체결 파일 없음·끊김)" if w is None else "답 없음(보유 구간에 체결 없음)"
                     continue
@@ -203,10 +222,11 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=HOR_MIN, log=None):
                     why[j] = "답을 공식 체결 파일로 냄"
                 ts, px, bid = w
                 first5 = px[ts <= d + 300000]
-                for i, (_x, Xv) in enumerate(XS):
-                    lab[j, i] = label(P, px, bid, Xv)
-                    lab[j, 2 + i] = label(P, px, bid, Xv, touch=True)
-                    lab[j, 4 + i] = label_first_print(px, Xv, x[j, isp] / 1e4 + FEE) if len(first5) else (-9, float("nan"))
+                for i, (_x, Xv, _h) in enumerate(XS):
+                    cut = ts <= d + hors[i] * 60000
+                    lab[j, i] = label(P, px[cut], bid[cut], Xv)
+                    lab[j, 2 + i] = label(P, px[cut], bid[cut], Xv, touch=True)
+                    lab[j, 4 + i] = label_first_print(px[cut], Xv, x[j, isp] / 1e4 + FEE) if len(first5) else (-9, float("nan"))
             EV.append((r["market"], t0)); X.append(x); OK.append(ok); WHY.append(why); LAB.append(lab)
         if n_ % 20 == 0:
             log("  구간 %d / %d, 사건 %d건" % (n_ + 1, len(idx), len(EV)))
@@ -276,13 +296,14 @@ class Screen:
         self.rowmask = D["ok"]
 
     def y(self, i):
-        return np.where(self.rowmask, self.D["lab"][:, :, i, 0], -9).astype(np.int64)
+        return np.nan_to_num(np.where(self.rowmask, self.D["lab"][:, :, i, 0], -9), nan=-9).astype(np.int64)
 
     def g(self, i):
         return np.where(self.rowmask, self.D["lab"][:, :, i, 1], np.nan)
 
     def bins(self, x, per_coin=False):
         """묶음 번호와 묶음 수. per_coin 이면 경계를 종목마다 따로(참고)."""
+        x = np.round(x, 9)                                # 계산 끝자리의 흔들림이 값의 종류를 늘리지 않게 한다(값이 몇 개뿐인 지표)
         if not per_coin:
             spec = bins_for(x[self.rowmask])
             if spec is None:
@@ -338,6 +359,7 @@ def pct(v, d=2):
 
 def head_tables(S, D):
     """보고서 머리(판정 12/05 ② 3): 사건 수·날 수, 종목별 사건 수, 뺀 판단 시점 수와 이유, 조건 없는 기준선(답 3종)."""
+    NJ, XS = CFG["nj"], CFG["xs"]
     md = ["- 사건 %d건, %d일, 판단 시점 %d개 가운데 쓸 수 있는 것 %d개." % (S.NE, len(np.unique(S.day)), S.NE * NJ, int(D["ok"].sum())), "",
           "| 뺀 이유 | 판단 시점 |", "|---|---|"]
     why = D["why"][~D["ok"]]
@@ -352,23 +374,33 @@ def head_tables(S, D):
     groups = [("전체", np.ones(S.NE, dtype=bool))] + [(m[4:], S.mk == m) for m in sorted(set(S.mk.tolist()))]
     groups += [("기준선 스프레드 0.25% 이하", ev_spr <= 25.0), ("기준선 스프레드 0.25% 초과", ev_spr > 25.0)]
     for name, em in groups:
-        for i, (xn, _v) in enumerate(XS):
+        for i, (xn, _v, hor) in enumerate(XS):
             m = em[:, None] & D["ok"] & (S.y(i) != -9)
             if not m.any():
                 continue
             y = S.y(i)[m]
             res = (y == 1).sum() + (y == -1).sum()
-            md.append("| %s | %d | %d | ±%s%% | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %s | %s | %s |" % (
-                name, int(em.sum()), int(m.sum()), xn[1:], 100 * (y == 1).mean(), 100 * (y == -1).mean(), 100 * (y == 0).mean(), 100 * (y == 1).sum() / max(1, res),
+            md.append("| %s | %d | %d | ±%s%% · %d분 | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %s | %s | %s |" % (
+                name, int(em.sum()), int(m.sum()), xn[1:], hor, 100 * (y == 1).mean(), 100 * (y == -1).mean(), 100 * (y == 0).mean(), 100 * (y == 1).sum() / max(1, res),
                 pct(np.nanmean(S.g(i)[m])), pct(np.nanmean(S.g(2 + i)[m])), pct(np.nanmean(S.g(4 + i)[m]))))
     return md
 
 
 def explore(args):
+    for kind in args.kinds:
+        use(kind)
+        explore_kind(args)
+
+
+def explore_kind(args):
     a, b = ms_of(args.start), ms_of(args.end)
+    XS, sfx = CFG["xs"], CFG["sfx"]
     D = build(args.clips, args.out, a, b, args.official, args.horizon)
     if D is None:
-        sys.exit("사건이 없다 (index.csv 와 기간을 확인)")
+        if CFG["kind"] == "big":
+            sys.exit("사건이 없다 (index.csv 와 기간을 확인)")
+        print("%s: 사건이 없다" % CFG["title"])
+        return
     S = Screen(D, a, args.perm)
     names = F.NAMES
     rows, skipped = [], []
@@ -380,14 +412,14 @@ def explore(args):
             skipped.append(nm)
             continue
         B, nb, spec, used = bn
-        for i, (xn, _v) in enumerate(XS):
+        for i, (xn, _v, _h) in enumerate(XS):
             t = S.test(B, nb, S.y(i))
             if t is None:
                 skipped.append("%s(%s)" % (nm, xn))
                 continue
             best = nb - 1 if t["d"] > 0 else 0
-            t.update({"name": nm, "x": xn, "nb": nb, "kind": spec[0], "edges": spec[1].tolist(), "used": used.tolist(), "best": best, "family": F.FAMILY[nm],
-                      "pass": bool(t["p"] < 0.01 and t["blocks"][0] >= 5), "once": S.once(B, best, S.g(i))})
+            t.update({"main": i in CFG["main"], "name": nm, "x": xn, "nb": nb, "kind": spec[0], "edges": spec[1].tolist(), "used": used.tolist(), "best": best, "family": F.FAMILY[nm],
+                      "pass": bool(i in CFG["main"] and t["p"] < 0.01 and t["blocks"][0] >= 5), "once": S.once(B, best, S.g(i))})
             tc = S.test(bc[0], 2, S.y(i)) if bc is not None else None
             t["coin"] = (tc["d"], tc["p"], tc["blocks"]) if tc else None
             rows.append(t)
@@ -399,12 +431,14 @@ def explore(args):
         fams.add(r["family"])
         cands.append({k: r[k] for k in ("name", "x", "nb", "kind", "edges", "used", "best", "family")} | {"direction": "클수록 +" if r["d"] > 0 else "작을수록 +",
                      "explore": {"d": r["d"], "p": r["p"], "blocks": list(r["blocks"]), "once_mean": r["once"][0], "events": r["once"][1], "days": r["once"][2]}})
-    with open(os.path.join(args.out, "candidates.json"), "w", encoding="utf-8") as fh:
-        json.dump({"period": [args.start, args.end], "candidates": cands}, fh, ensure_ascii=False, indent=1)
-    md = ["# 호가 연구 — 탐색 (%s ~ %s)" % (args.start, args.end), "",
-          "- 지표 %d개 × 답 2개 가운데 검정한 것 %d개. 우연히 탐색을 통과할 기대 수는 많아야 %.1f개(순열 검정이 맞게 보정돼 있을 때 — 아래 가짜 지표 점검)." % (len(names), len(rows), 0.01 * len(rows)),
+    with open(os.path.join(args.out, "candidates%s.json" % sfx), "w", encoding="utf-8") as fh:
+        json.dump({"kind": CFG["kind"], "period": [args.start, args.end], "candidates": cands}, fh, ensure_ascii=False, indent=1)
+    n_main = sum(1 for r in rows if r["main"])
+    md = ["# 호가 연구 — 탐색, %s (%s ~ %s)" % (CFG["title"], args.start, args.end), "",
+          "- 답: %s." % ", ".join("±%s%% · %d분(%s)" % (xn[1:], h, "주" if i in CFG["main"] else "참고") for i, (xn, _v, h) in enumerate(XS)),
+          "- 지표 %d개 × 주 답 %d개 가운데 검정한 것 %d개. 우연히 탐색을 통과할 기대 수는 많아야 %.1f개(순열 검정이 맞게 보정돼 있을 때 — 아래 가짜 지표 점검)." % (len(names), len(CFG["main"]), n_main, 0.01 * n_main),
           "- 검정하지 못한 것: %s." % (", ".join("`%s`" % s_ for s_ in skipped) or "없음"),
-          "- 탐색 통과 %d개. 후보 %d개(같은 갈래에서 하나씩, 최대 3개) → `candidates.json`." % (len(passed), len(cands))]
+          "- 탐색 통과 %d개. 후보 %d개(같은 갈래에서 하나씩, 최대 3개) → `candidates%s.json`." % (len(passed), len(cands), sfx)]
     md += head_tables(S, D)
     md += ["", "## 탐색을 통과한 지표", "", "'사건마다 한 번' = 가장 좋은 묶음에 처음 든 판단 시점에 한 번 산 손익(스프레드 포함, 수수료 0.10% 전). 종목별 경계는 참고(통과 기준 아님).", "",
            "| 지표 | 갈래 | 답 | 방향 | 맨 아래 → 맨 위 '+X 먼저' | p | 토막 | 사건마다 한 번: 사건 평균 / 날짜별 평균 | 사건 / 날 | 종목별 경계: 차이 (p, 토막) | 후보 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -420,15 +454,15 @@ def explore(args):
     md += ["", "합격선(검증에서): 사건마다 한 번 산 손익의 사건 평균 > 수수료 0.10%.", ""]
     if args.placebo:
         md += placebo(S, args.placebo)
-    with open(os.path.join(args.out, "report.md"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(args.out, "report%s.md" % sfx), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md) + "\n")
     full = ["| 지표 | 갈래 | 답 | 묶음 | 묶음별 '+X 먼저' | 위 − 아래 | p | 토막 | 사건마다 한 번 | 종목별 경계 (차이, p) | 통과 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         co = r["coin"]
         full.append("| `%s` | %s | ±%s%% | %s | %s | %s | %.3f | %d/%d | %s | %s | %s |" % (
             r["name"], r["family"], r["x"][1:], "값 그대로" if r["kind"] == "cat" else "5분위(%d)" % r["nb"], " · ".join("%.1f%%" % (100 * v) for v in r["r"]),
-            pct(r["d"], 1), r["p"], *r["blocks"], pct(r["once"][0]), "%s, %.3f" % (pct(co[0], 1), co[1]) if co else "-", "통과" if r["pass"] else ""))
-    with open(os.path.join(args.out, "screen_full.md"), "w", encoding="utf-8") as fh:
+            pct(r["d"], 1), r["p"], *r["blocks"], pct(r["once"][0]), "%s, %.3f" % (pct(co[0], 1), co[1]) if co else "-", "통과" if r["pass"] else ("" if r["main"] else "(참고 답)")))
+    with open(os.path.join(args.out, "screen_full%s.md" % sfx), "w", encoding="utf-8") as fh:
         fh.write("\n".join(full) + "\n")
     print("\n".join(md))
 
@@ -436,6 +470,7 @@ def explore(args):
 def placebo(S, reps):
     """가짜 지표(정보 없음)가 탐색 통과 기준을 넘는 비율. 답은 ±2%."""
     rng = np.random.default_rng(SEED + 1)
+    NJ = CFG["nj"]
     md = ["## 가짜 지표 점검 (답 ±2%%, 되풀이 %d번씩)" % reps, "", "정보가 없는 지표가 탐색 통과 기준을 넘는 비율. 순열 검정이 맞게 보정돼 있으면 1% 이하여야 한다.", "",
           "| 가짜 지표 | p < 0.01 | 탐색 통과 기준 |", "|---|---|---|"]
     Y = S.y(0)
@@ -457,18 +492,21 @@ def placebo(S, reps):
 def validate(args):
     a, b = ms_of(args.start), ms_of(args.end)
     with open(args.candidates, encoding="utf-8") as fh:
-        cands = json.load(fh)["candidates"]
+        cj = json.load(fh)
+    cands = cj["candidates"]
+    use(cj.get("kind", "big"))
+    XS = CFG["xs"]
     D = build(args.clips, args.out, a, b, args.official, args.horizon)
     if D is None:
         sys.exit("사건이 없다 (index.csv 와 기간을 확인)")
     S = Screen(D, a, args.perm)
     k = max(1, len(cands))
-    md = ["# 호가 연구 — 검증 (%s ~ %s)" % (args.start, args.end), "", "- 후보 %d개. p 기준 = 0.05 ÷ %d = %.4f." % (len(cands), k, 0.05 / k)]
+    md = ["# 호가 연구 — 검증, %s (%s ~ %s)" % (CFG["title"], args.start, args.end), "", "- 후보 %d개. p 기준 = 0.05 ÷ %d = %.4f." % (len(cands), k, 0.05 / k)]
     md += head_tables(S, D)
     md += ["", "| 후보 | 답 | 방향 | 맨 아래 → 맨 위 '+X 먼저' | p | 토막 | 사건마다 한 번: 사건 평균 | 사건 / 날 | 판정 |", "|---|---|---|---|---|---|---|---|---|"]
     for c in cands:
-        i = [x for x, _v in XS].index(c["x"])
-        x = D["X"][:, :, F.NAMES.index(c["name"])]
+        i = [x for x, _v, _h in XS].index(c["x"])
+        x = np.round(D["X"][:, :, F.NAMES.index(c["name"])], 9)
         B, _nb, _u = assign(x, (c["kind"], np.array(c["edges"], dtype=float)), used=c["used"])       # 탐색 때의 경계와 묶음 그대로
         t = S.test(B, c["nb"], S.y(i))
         sign = 1 if c["direction"].startswith("클") else -1
@@ -478,7 +516,7 @@ def validate(args):
             c["name"], c["x"][1:], c["direction"], "%.1f%% → %.1f%%" % (100 * t["r"][0], 100 * t["r"][-1]) if t else "-", "%.4f" % t["p"] if t else "-",
             "%d/%d" % t["blocks"] if t else "-", pct(once[0]), once[1], once[2], "**합격**" if ok else "불합격"))
     md += ["", "합격 = 탐색과 같은 방향, p < 0.05 ÷ 후보 수, 7토막 중 4토막 이상, 사건마다 한 번 산 손익의 사건 평균 > 0.10%, 그 묶음 30건·5일 이상."]
-    with open(os.path.join(args.out, "validate.md"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(args.out, "validate%s.md" % CFG["sfx"]), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md) + "\n")
     print("\n".join(md))
 
@@ -494,10 +532,12 @@ def main(argv=None):
     ap.add_argument("--candidates")
     ap.add_argument("--perm", type=int, default=500)
     ap.add_argument("--placebo", type=int, default=100)
-    ap.add_argument("--horizon", type=int, default=HOR_MIN, help="보유 분(기본 240). 시험할 때만 줄인다")
+    ap.add_argument("--horizon", type=int, default=None, help="보유 분을 이 값으로 줄인다. 시험할 때만")
+    ap.add_argument("--kinds", default="big,small", help="explore 에서 볼 사건 종류(쉼표로): big = 급락 사건, small = 작은 급락")
     a = ap.parse_args(argv)
     a.start = a.start or ("2026-12-03" if a.mode == "explore" else "2026-12-24")
     a.end = a.end or ("2026-12-24" if a.mode == "explore" else "2027-01-14")
+    a.kinds = [k for k in a.kinds.split(",") if k in KINDS]
     os.makedirs(a.out, exist_ok=True)
     (explore if a.mode == "explore" else validate)(a)
 

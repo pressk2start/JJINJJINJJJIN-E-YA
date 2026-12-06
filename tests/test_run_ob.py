@@ -65,6 +65,80 @@ def make_folder(root, first_day, days, gap_day=None):
     return n
 
 
+def make_small_folder(root, first_day, days, flip=False):
+    """구간마다 작은 급락 5번(150초마다 1.2% 씩 내림). 매수 잔량이 세 배인 구간은 그 뒤 오르고 나머지는 내린다(flip 이면 반대). → 구간 수"""
+    idx, sid, n = [], 0, 0
+    for k in range(days):
+        day = first_day + dt.timedelta(days=k)
+        tlines = []
+        for mi_, mk in enumerate(MK):
+            for hi, hour in enumerate((2, 6)):
+                t0 = int(dt.datetime.combine(day, dt.time(hour), tzinfo=UTC).timestamp() // 60)
+                end = (t0 + 1) * 60000
+                good = (mi_ + hi + k) % 2 == 0
+                name = "%s_%s.jsonl.gz" % (mk, dt.datetime.fromtimestamp(t0 * 60, tz=UTC).strftime("%Y%m%dT%H%M"))
+                drops = [end + 1200000 + i * 150000 for i in range(5)]
+                with gzip.open(os.path.join(root, name), "wt", encoding="utf-8") as g:
+                    for t in range(end - 1830000, drops[-1] + 60000, 12000):
+                        lvl = 1000.0 - 12.0 * sum(1 for x in drops if t >= x)
+                        u = [{"bid_price": lvl - i, "ask_price": lvl + 1 + i, "bid_size": 3000.0 if good else 1000.0, "ask_size": 1000.0} for i in range(15)]
+                        g.write(json.dumps({"type": "orderbook", "code": mk, "timestamp": t - 5, "total_bid_size": 90000.0, "total_ask_size": 30000.0,
+                                            "orderbook_units": u, "recv_ts": t}, separators=(",", ":")) + "\n")
+                idx.append([mk, dt.datetime.fromtimestamp(t0 * 60, tz=UTC).strftime("%Y-%m-%d %H:%M"), "-0.04", "", "", 0, 0, 0, 0, 0, "", "", "", name])
+                sid += 1
+                up = good != flip
+                tlines.append(tr(drops[-1] + 30000, mk, 1015.0 if up else 900.0, 1014.0 if up else 899.0, sid))
+                n += 1
+        with gzip.open(os.path.join(root, "trades_%s.jsonl.gz" % day.isoformat()), "wt", encoding="utf-8") as g:
+            for m in sorted(tlines, key=lambda x: x["recv_ts"]):
+                g.write(json.dumps(m, separators=(",", ":")) + "\n")
+    with open(os.path.join(root, "index.csv"), "w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh, lineterminator="\n")
+        w.writerow(["market", "events_t0_utc", "events_r15", "start_utc", "end_utc", "lines", "trade", "orderbook", "meta", "disconnects", "first_recv_utc", "last_recv_utc", "missing_hour_files", "file"])
+        w.writerows(idx)
+    return n
+
+
+class SmallDrops(unittest.TestCase):
+    def test_a_one_percent_drop_inside_sixty_seconds_is_found_once(self):
+        F = run_ob.F
+        rt = np.arange(0, 600000, 1000)
+        mid = np.full(len(rt), 100.0)
+        mid[100:] = 98.9                                   # 100초에 −1.1%
+        mid[130:] = 97.7                                   # 30초 뒤 또 −1.2% — 앞 것에서 120초가 안 지났다
+        mid[400:] = 96.5                                   # 400초에 다시 −1.2%
+        self.assertEqual(F.small_drops(rt, mid), [100000, 400000])
+        slow = 100.0 * (1 - 0.01 * rt / 300000.0)          # 5분에 걸쳐 1% — 60초 안으로는 0.2% 뿐
+        self.assertEqual(F.small_drops(rt, slow), [])
+        self.assertEqual(F.small_drops(rt, np.where(rt >= 100000, 99.05, 100.0)), [])      # −0.95% 는 아니다
+
+    def test_small_drops_are_screened_as_their_own_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ex, va, vb, out = (os.path.join(tmp, d) for d in ("explore", "validate", "flipped", "out"))
+            for d in (ex, va, vb):
+                os.makedirs(d)
+            self.assertEqual(make_small_folder(ex, dt.date(2026, 12, 3), 21), 84)
+            make_small_folder(va, dt.date(2026, 12, 24), 21)
+            make_small_folder(vb, dt.date(2026, 12, 24), 21, flip=True)
+            run_ob.print = lambda *a, **k: None
+            run_ob.main(["explore", ex, out, "--kinds", "small", "--perm", "200", "--placebo", "0"])
+            rep = open(os.path.join(out, "report_small.md"), encoding="utf-8").read()
+            self.assertIn("사건 420건, 21일, 판단 시점 420개", rep)       # 구간마다 5번, 판단 시점은 그 순간 하나
+            self.assertIn("±2% · 60분(주), ±1% · 10분(참고)", rep)
+            self.assertFalse(os.path.exists(os.path.join(out, "report.md")))                 # 급락 사건 쪽은 돌리지 않았다
+            cj = json.load(open(os.path.join(out, "candidates_small.json"), encoding="utf-8"))
+            self.assertEqual(cj["kind"], "small")
+            self.assertTrue(1 <= len(cj["candidates"]) <= 3)
+            top = cj["candidates"][0]                     # 값이 둘뿐인 지표(16 ~ 30단 쏠림 등)만 토막마다 30행을 채워 통과한다
+            self.assertEqual(top["x"], "x2")              # 주 답만 후보가 된다
+            self.assertGreater(top["explore"]["once_mean"], 0.019)
+            self.assertGreaterEqual(top["explore"]["blocks"][0], 5)
+            run_ob.main(["validate", va, out, "--candidates", os.path.join(out, "candidates_small.json"), "--perm", "200"])
+            self.assertIn("**합격**", open(os.path.join(out, "validate_small.md"), encoding="utf-8").read())
+            run_ob.main(["validate", vb, os.path.join(tmp, "out2"), "--candidates", os.path.join(out, "candidates_small.json"), "--perm", "200"])
+            self.assertNotIn("**합격**", open(os.path.join(tmp, "out2", "validate_small.md"), encoding="utf-8").read())
+
+
 class Labels(unittest.TestCase):
     def test_target_sits_on_the_tick_grid_at_or_above_the_raw_target(self):
         self.assertEqual(run_ob.target_price(1000.0, 0.02), 1020.0)
