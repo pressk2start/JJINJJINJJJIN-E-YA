@@ -7,26 +7,28 @@
     run_ob.py explore  CLIPS OUT [--from 2026-12-03 --to 2026-12-24] [--official DIR] [--perm 500] [--placebo 100]
     run_ob.py validate CLIPS OUT --candidates OUT/candidates.json [--from 2026-12-24 --to 2027-01-14] [--official DIR]
   explore  → OUT/report.md, OUT/screen_full.md, OUT/candidates.json(후보 최대 3개). validate → OUT/validate.md.
-            작은 급락(고문 판정 12/06 ① 2)은 같은 이름에 _small 이 붙는다: report_small.md, candidates_small.json, validate_small.md.
+            작은 급락(고문 판정 12/06 ② 5)은 같은 이름에 _small 이 붙는다: report_small.md, candidates_small.json, validate_small.md.
   OUT/feat/ 에 구간마다 지표를 저장해 두고 다시 돌릴 때 건너뛴다. OUT 은 저장소 밖에 둔다(원자료·가공본은 올리지 않는다).
 
 정의 [판정으로 정해진 것]
-  사건·판단 시점: index.csv 의 사건 분 t0, 판단 시각 d = t0 분의 끝 + j 분 (j = 0 … 60). 지표는 ob_features.py (111개).
+  사건·판단 시점: index.csv 의 사건 분 t0, 판단 시각 d = t0 분의 끝 + j 분 (j = 0 … 60). 지표는 ob_features.py (108개).
   진입가 P (③ Q5): 판단 시각의 호가에서 시장가 매수 100만 원의 평균 체결가. 15단으로 모자라면 그 판단 시점은 뺀다.
   답 (③ Q6), X = 2%·3%, 보유 240분, 체결은 trades_<날짜> 파일(거래소 시각이 d 보다 뒤인 것):
     +X: 목표가 = P × (1 + X) 이상인 첫 호가 가격. 그 가격보다 '높은' 체결이 찍히면 체결, 손익 = 목표가 ÷ P − 1.
     −X: P × (1 − X) 이하 첫 체결이 찍힌 줄의 best_bid_price 에 판다. 미도달: 240분째까지 마지막 체결 줄의 best_bid_price.
     보유 구간에 녹화 끊김이 있거나 그날 체결 파일이 없으면 공식 체결 파일(--official)로 답을 낸다(손절·미도달은 체결가 − 한 칸). 없으면 그 판단 시점은 뺀다.
     참고 답 둘: '닿으면 체결'(체결가 ≥ 목표가), 원래 식(다음 5분 안 첫 체결가에 진입, 비용 = 판단 시각 스프레드 + 0.10%).
-  가리기 (② 1d, ③ Q3): 탐색 구간 값으로 5분위(값의 종류가 6개 이하면 값 그대로). 잣대 = 닿은 것 중 '+X 먼저' 비율의 맨 위 − 맨 아래.
+  가리기 (12/05 ② 1d, ③ Q3, 12/06 ② 3): 묶음 경계는 종목마다 그 종목의 탐색 자료로 정한다 — 5분위(값의 종류가 6개 이하면 값 그대로).
+    탐색 사건이 20건 미만인 종목은 뺀다. 잣대 = 닿은 것 중 '+X 먼저' 비율의, 종목마다의 맨 위 묶음을 모은 것 − 맨 아래 묶음을 모은 것.
     탐색 통과 = 같은 날(UTC) 안에서 사건끼리 답을 섞는 순열 p < 0.01, 그리고 3일씩 7토막 중 5토막 이상 같은 방향(토막은 두 묶음 모두 30행 이상일 때만 센다).
   후보 (③ Q2): 탐색 통과 가운데 '사건마다 한 번(가장 좋은 묶음에 처음 든 판단 시점) 산 손익의 사건 평균 − 수수료 0.10%' 가 큰 순서로, 같은 갈래에서는 하나만, 최대 3개.
   검증: 같은 방향, p < 0.05 ÷ 후보 수, 7토막 중 4토막 이상, 합격선 = 사건마다 한 번 산 손익의 사건 평균 > 0.10%. 그 묶음이 30건·5일에 못 미치면 불합격.
-  작은 급락 (12/06 ① 2): 구간 안에서 중간가가 60초 안에 1% 이상 내린 첫 순간(종목당 120초에 한 번), 판단 시점은 그 순간 하나.
+  작은 급락 (12/06 ② 5): 구간 안에서 중간가가 60초 안에 1% 이상 내린 첫 순간(종목당 120초에 한 번), 판단 시점은 그 순간 하나.
     답 ±2%·60분(주), ±1%·10분(참고). 진입가·목표가·손절, 통과 기준, 합격선은 위와 같다. 기준선·급락 구간은 그 순간 기준(30분 전 ~ 15분 전, 15분 전 ~ 그 순간).
 [정함 — 판정이 비워 둔 것, 녹화 자료를 보기 전]
   순열 500번(씨앗 20261224). 값이 한쪽에 몰려 빈 묶음이 생기면 빈 묶음을 없앤다(1차 연구 정정과 같다).
-  참고로 함께 낸다(통과 기준 아님): 묶음 경계를 종목마다 따로 정한 가리기, 가짜 지표(사건마다 난수·행마다 난수)의 통과율, 종목별·기준선 스프레드 0.25% 이하/초과별 표.
+  참고로 함께 낸다(통과 기준 아님): 전체 자료로 경계를 정한 가리기, 가짜 지표(사건마다 난수·행마다 난수·종목마다 상수)의 통과율, 종목별·기준선 스프레드 0.25% 이하/초과별 표.
+  자료 끝 (12/06 ② 2): 보유 구간 내내 체결 파일의 _meta 줄(하트비트)이 150초 안쪽 간격으로 이어져야 녹화분으로 답을 낸다. 아니면 공식 체결 파일로, 그것도 없으면 뺀다.
 표준 라이브러리 + numpy."""
 import argparse
 import csv
@@ -44,8 +46,9 @@ import ob_features as F  # noqa: E402
 
 UTC = dt.timezone.utc
 FEE, SEED = 0.0010, 20261224
+MIN_COIN_EVENTS = 20          # 탐색 사건이 이보다 적은 종목은 묶음 경계를 정할 수 없어 뺀다(판정 12/06 ② 3)
 # 사건 두 가지. (가) big = 급락 사건 × 판단 시점 61개, 답 ±2%·±3% 240분(둘 다 주). (나) small = 구간 안의 작은 급락(60초에 −1%) × 판단 시점 하나,
-# 답 ±2%·60분(주), ±1%·10분(참고) — 고문 판정 12/06 ① 2.  xs = (이름, X, 보유 분), main = 통과·후보에 쓰는 답의 번호
+# 답 ±2%·60분(주), ±1%·10분(참고) — 고문 판정 12/06 ② 5.  xs = (이름, X, 보유 분), main = 통과·후보에 쓰는 답의 번호
 KINDS = {"big": {"nj": F.J_MAX + 1, "xs": (("x2", 0.02, 240), ("x3", 0.03, 240)), "main": (0, 1), "title": "(가) 급락 사건", "sfx": ""},
          "small": {"nj": 1, "xs": (("x2", 0.02, 60), ("x1", 0.01, 10)), "main": (0,), "title": "(나) 작은 급락 (60초에 −1%)", "sfx": "_small"}}
 CFG = dict(KINDS["big"], kind="big")
@@ -83,22 +86,28 @@ class Trades:
                 for k, v in per.items():
                     a = np.array(sorted(v), dtype=float)
                     arr[k] = (a[:, 0].astype(np.int64), a[:, 2], a[:, 3])
-                self.days[name] = (arr, F.parse(lines, "")[2])
+                pr = F.parse(lines, "")
+                self.days[name] = (arr, pr[2], pr[3])
         return self.days[name]
 
     def window(self, market, a, b):
         """(a, b] 의 체결 (시각, 가격, 그 줄의 매수 1호가). 그 사이 날 파일이 없거나 끊김이 걸치면 None."""
         names = sorted({day_of(a + 1), day_of(b)} | {day_of(t) for t in range(a + 1, b, 86400000)})
-        ts, px, bid = [], [], []
+        ts, px, bid, beats = [], [], [], []
         for nm in names:
             d = self.day(nm)
             if d is None or any(ga < b and gb > a for ga, gb in d[1]):
                 return None
+            beats.append(d[2])
             if market in d[0]:
                 t, p, q = d[0][market]
                 k1, k2 = np.searchsorted(t, a, side="right"), np.searchsorted(t, b, side="right")
                 ts.append(t[k1:k2]); px.append(p[k1:k2]); bid.append(q[k1:k2])
         cat = lambda v: np.concatenate(v) if v else np.zeros(0)
+        hb = np.sort(cat(beats))                          # 보유 구간 내내 하트비트가 150초 안쪽 간격으로 이어져야 한다(자료가 끝난 뒤를 '체결 없음' 으로 읽지 않게)
+        hb = hb[(hb > a - F.HEARTBEAT_MS) & (hb <= b)]
+        if len(hb) == 0 or hb[0] > a + F.HEARTBEAT_MS or hb[-1] <= b - F.HEARTBEAT_MS or (len(hb) > 1 and np.diff(hb).max() > F.HEARTBEAT_MS):
+            return None
         return cat(ts), cat(px), cat(bid)
 
     def official_window(self, market, a, b):
@@ -294,6 +303,9 @@ class Screen:
                     p[g] = g[rng.permutation(len(g))]
             self.perms.append(p)
         self.rowmask = D["ok"]
+        cnt = {m: int((self.mk == m).sum()) for m in np.unique(self.mk)}
+        self.coins = sorted(m for m, c in cnt.items() if c >= MIN_COIN_EVENTS)          # 묶음 경계를 따로 정할 수 있는 종목
+        self.coins_out = {m: c for m, c in cnt.items() if c < MIN_COIN_EVENTS}
 
     def y(self, i):
         return np.nan_to_num(np.where(self.rowmask, self.D["lab"][:, :, i, 0], -9), nan=-9).astype(np.int64)
@@ -302,7 +314,8 @@ class Screen:
         return np.where(self.rowmask, self.D["lab"][:, :, i, 1], np.nan)
 
     def bins(self, x, per_coin=False):
-        """묶음 번호와 묶음 수. per_coin 이면 경계를 종목마다 따로(참고)."""
+        """묶음 번호와 묶음 수. per_coin 이면 경계를 종목마다 그 종목의 자료로 정하고 종목마다 맨 아래(0)·맨 위(1) 묶음만 남긴다 — 통과 기준(판정 12/06 ② 3).
+        per_coin 이 아니면 전체 자료로 정한 경계(참고)."""
         x = np.round(x, 9)                                # 계산 끝자리의 흔들림이 값의 종류를 늘리지 않게 한다(값이 몇 개뿐인 지표)
         if not per_coin:
             spec = bins_for(x[self.rowmask])
@@ -311,18 +324,17 @@ class Screen:
             B, nb, used = assign(x, spec, self.rowmask)
             return (B, nb, spec, used) if nb >= 2 else None
         B = np.full(x.shape, -1, dtype=np.int64)
-        nbs = []
-        for m in np.unique(self.mk):
+        specs = {}
+        for m in self.coins:
             em = (self.mk == m)[:, None] & self.rowmask
             spec = bins_for(x[em])
             if spec is None:
                 continue
-            b, nb, _u = assign(np.where(em, x, np.nan), spec, em)
+            b, nb, used = assign(np.where(em, x, np.nan), spec, em)
             if nb >= 2:
-                top = b == nb - 1
-                B[em & (b == 0)], B[em & top] = 0, 1          # 종목마다 맨 아래·맨 위만 남긴다
-                nbs.append(nb)
-        return (B, 2, ("coin", None), None) if nbs else None
+                B[em & (b == 0)], B[em & (b == nb - 1)] = 0, 1
+                specs[m] = {"kind": spec[0], "edges": spec[1].tolist(), "used": used.tolist(), "nb": nb}
+        return (B, 2, specs, None) if specs else None
 
     def test(self, B, nb, Y, p_only=False):
         d0, r0, n0 = stat(B, Y, nb)
@@ -351,6 +363,17 @@ class Screen:
         days = self.day[ev]
         u, inv = np.unique(days, return_inverse=True)
         return float(g.mean()), len(ev), len(u), float((np.bincount(inv, weights=g) / np.bincount(inv)).mean())
+
+
+def coin_bins(S, x, specs):
+    """탐색 때 종목마다 정한 경계 그대로 묶는다(검증용) → 맨 아래 0, 맨 위 1, 나머지 −1."""
+    x = np.round(x, 9)
+    B = np.full(x.shape, -1, dtype=np.int64)
+    for m, sp in specs.items():
+        em = (S.mk == m)[:, None] & S.rowmask
+        b, nb, _u = assign(np.where(em, x, np.nan), (sp["kind"], np.array(sp["edges"], dtype=float)), used=sp["used"])
+        B[em & (b == 0)], B[em & (b == nb - 1)] = 0, 1
+    return B
 
 
 def pct(v, d=2):
@@ -406,22 +429,22 @@ def explore_kind(args):
     rows, skipped = [], []
     for fi, nm in enumerate(names):
         x = D["X"][:, :, fi]
-        bn = S.bins(x)
-        bc = S.bins(x, per_coin=True)
-        if bn is None:
+        bc = S.bins(x, per_coin=True)                     # 통과 기준: 종목별 경계
+        bn = S.bins(x)                                    # 참고: 전체 경계
+        if bc is None:
             skipped.append(nm)
             continue
-        B, nb, spec, used = bn
+        B, nb, specs, _u = bc
         for i, (xn, _v, _h) in enumerate(XS):
             t = S.test(B, nb, S.y(i))
             if t is None:
                 skipped.append("%s(%s)" % (nm, xn))
                 continue
-            best = nb - 1 if t["d"] > 0 else 0
-            t.update({"main": i in CFG["main"], "name": nm, "x": xn, "nb": nb, "kind": spec[0], "edges": spec[1].tolist(), "used": used.tolist(), "best": best, "family": F.FAMILY[nm],
+            best = 1 if t["d"] > 0 else 0
+            t.update({"main": i in CFG["main"], "name": nm, "x": xn, "coins": specs, "best": best, "family": F.FAMILY[nm],
                       "pass": bool(i in CFG["main"] and t["p"] < 0.01 and t["blocks"][0] >= 5), "once": S.once(B, best, S.g(i))})
-            tc = S.test(bc[0], 2, S.y(i)) if bc is not None else None
-            t["coin"] = (tc["d"], tc["p"], tc["blocks"]) if tc else None
+            tp = S.test(bn[0], bn[1], S.y(i)) if bn is not None else None
+            t["pooled"] = (tp["d"], tp["p"], tp["blocks"]) if tp else None
             rows.append(t)
     passed = sorted((r for r in rows if r["pass"]), key=lambda r: -(r["once"][0] - FEE) if np.isfinite(r["once"][0]) else 1e9)
     cands, fams = [], set()
@@ -429,22 +452,24 @@ def explore_kind(args):
         if r["family"] in fams or not np.isfinite(r["once"][0]) or len(cands) >= 3:
             continue
         fams.add(r["family"])
-        cands.append({k: r[k] for k in ("name", "x", "nb", "kind", "edges", "used", "best", "family")} | {"direction": "클수록 +" if r["d"] > 0 else "작을수록 +",
+        cands.append({k: r[k] for k in ("name", "x", "coins", "best", "family")} | {"direction": "클수록 +" if r["d"] > 0 else "작을수록 +",
                      "explore": {"d": r["d"], "p": r["p"], "blocks": list(r["blocks"]), "once_mean": r["once"][0], "events": r["once"][1], "days": r["once"][2]}})
     with open(os.path.join(args.out, "candidates%s.json" % sfx), "w", encoding="utf-8") as fh:
         json.dump({"kind": CFG["kind"], "period": [args.start, args.end], "candidates": cands}, fh, ensure_ascii=False, indent=1)
     n_main = sum(1 for r in rows if r["main"])
     md = ["# 호가 연구 — 탐색, %s (%s ~ %s)" % (CFG["title"], args.start, args.end), "",
           "- 답: %s." % ", ".join("±%s%% · %d분(%s)" % (xn[1:], h, "주" if i in CFG["main"] else "참고") for i, (xn, _v, h) in enumerate(XS)),
+          "- 묶음 경계는 종목마다 그 종목의 탐색 자료로 정했다(5분위, 값의 종류가 6개 이하면 값 그대로). 종목마다 맨 위 묶음끼리, 맨 아래 묶음끼리 모아 견준다.",
+          "- 탐색 사건이 %d건 미만이라 뺀 종목: %s." % (MIN_COIN_EVENTS, ", ".join("%s(%d건)" % (m[4:], c) for m, c in sorted(S.coins_out.items())) or "없음"),
           "- 지표 %d개 × 주 답 %d개 가운데 검정한 것 %d개. 우연히 탐색을 통과할 기대 수는 많아야 %.1f개(순열 검정이 맞게 보정돼 있을 때 — 아래 가짜 지표 점검)." % (len(names), len(CFG["main"]), n_main, 0.01 * n_main),
           "- 검정하지 못한 것: %s." % (", ".join("`%s`" % s_ for s_ in skipped) or "없음"),
           "- 탐색 통과 %d개. 후보 %d개(같은 갈래에서 하나씩, 최대 3개) → `candidates%s.json`." % (len(passed), len(cands), sfx)]
     md += head_tables(S, D)
-    md += ["", "## 탐색을 통과한 지표", "", "'사건마다 한 번' = 가장 좋은 묶음에 처음 든 판단 시점에 한 번 산 손익(스프레드 포함, 수수료 0.10% 전). 종목별 경계는 참고(통과 기준 아님).", "",
-           "| 지표 | 갈래 | 답 | 방향 | 맨 아래 → 맨 위 '+X 먼저' | p | 토막 | 사건마다 한 번: 사건 평균 / 날짜별 평균 | 사건 / 날 | 종목별 경계: 차이 (p, 토막) | 후보 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    md += ["", "## 탐색을 통과한 지표", "", "'사건마다 한 번' = 가장 좋은 묶음에 처음 든 판단 시점에 한 번 산 손익(스프레드 포함, 수수료 0.10% 전). 전체 경계는 참고(통과 기준 아님).", "",
+           "| 지표 | 갈래 | 답 | 방향 | 맨 아래 → 맨 위 '+X 먼저' | p | 토막 | 사건마다 한 번: 사건 평균 / 날짜별 평균 | 사건 / 날 | 전체 경계(참고): 차이 (p, 토막) | 후보 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     pick = {(c["name"], c["x"]) for c in cands}
     for r in passed:
-        co = r["coin"]
+        co = r["pooled"]
         md.append("| `%s` | %s | ±%s%% | %s | %.1f%% → %.1f%% | %.3f | %d/%d | %s / %s | %d / %d | %s | %s |" % (
             r["name"], r["family"], r["x"][1:], "클수록 +" if r["d"] > 0 else "작을수록 +", 100 * r["r"][0], 100 * r["r"][-1], r["p"], *r["blocks"],
             pct(r["once"][0]), pct(r["once"][3]), r["once"][1], r["once"][2], "%s (%.3f, %d/%d)" % (pct(co[0], 1), co[1], *co[2]) if co else "-",
@@ -456,12 +481,12 @@ def explore_kind(args):
         md += placebo(S, args.placebo)
     with open(os.path.join(args.out, "report%s.md" % sfx), "w", encoding="utf-8") as fh:
         fh.write("\n".join(md) + "\n")
-    full = ["| 지표 | 갈래 | 답 | 묶음 | 묶음별 '+X 먼저' | 위 − 아래 | p | 토막 | 사건마다 한 번 | 종목별 경계 (차이, p) | 통과 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    full = ["| 지표 | 갈래 | 답 | 종목별 경계: 맨 아래 → 맨 위 '+X 먼저' | 위 − 아래 | p | 토막 | 사건마다 한 번 | 전체 경계(참고): 차이, p | 통과 |", "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        co = r["coin"]
-        full.append("| `%s` | %s | ±%s%% | %s | %s | %s | %.3f | %d/%d | %s | %s | %s |" % (
-            r["name"], r["family"], r["x"][1:], "값 그대로" if r["kind"] == "cat" else "5분위(%d)" % r["nb"], " · ".join("%.1f%%" % (100 * v) for v in r["r"]),
-            pct(r["d"], 1), r["p"], *r["blocks"], pct(r["once"][0]), "%s, %.3f" % (pct(co[0], 1), co[1]) if co else "-", "통과" if r["pass"] else ("" if r["main"] else "(참고 답)")))
+        co = r["pooled"]
+        full.append("| `%s` | %s | ±%s%% | %.1f%% → %.1f%% | %s | %.3f | %d/%d | %s | %s | %s |" % (
+            r["name"], r["family"], r["x"][1:], 100 * r["r"][0], 100 * r["r"][-1], pct(r["d"], 1), r["p"], *r["blocks"], pct(r["once"][0]),
+            "%s, %.3f" % (pct(co[0], 1), co[1]) if co else "-", "통과" if r["pass"] else ("" if r["main"] else "(참고 답)")))
     with open(os.path.join(args.out, "screen_full%s.md" % sfx), "w", encoding="utf-8") as fh:
         fh.write("\n".join(full) + "\n")
     print("\n".join(md))
@@ -478,7 +503,7 @@ def placebo(S, reps):
                        ("종목마다 상수 + 행 난수", lambda: np.repeat(np.searchsorted(np.unique(S.mk), S.mk).astype(float)[:, None], NJ, 1) + rng.standard_normal((S.NE, NJ)))):
         n = p01 = ok = 0
         for _ in range(reps):
-            bn = S.bins(make())
+            bn = S.bins(make(), per_coin=True)
             t = S.test(bn[0], bn[1], Y) if bn else None
             if t is None:
                 continue
@@ -506,9 +531,8 @@ def validate(args):
     md += ["", "| 후보 | 답 | 방향 | 맨 아래 → 맨 위 '+X 먼저' | p | 토막 | 사건마다 한 번: 사건 평균 | 사건 / 날 | 판정 |", "|---|---|---|---|---|---|---|---|---|"]
     for c in cands:
         i = [x for x, _v, _h in XS].index(c["x"])
-        x = np.round(D["X"][:, :, F.NAMES.index(c["name"])], 9)
-        B, _nb, _u = assign(x, (c["kind"], np.array(c["edges"], dtype=float)), used=c["used"])       # 탐색 때의 경계와 묶음 그대로
-        t = S.test(B, c["nb"], S.y(i))
+        B = coin_bins(S, D["X"][:, :, F.NAMES.index(c["name"])], c["coins"])          # 탐색 때 종목마다 정한 경계 그대로
+        t = S.test(B, 2, S.y(i))
         sign = 1 if c["direction"].startswith("클") else -1
         once = S.once(B, c["best"], S.g(i))
         ok = bool(t and np.sign(t["d"]) == sign and t["p"] < 0.05 / k and t["blocks"][0] >= 4 and once[1] >= 30 and once[2] >= 5 and once[0] > FEE)

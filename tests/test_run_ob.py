@@ -30,6 +30,16 @@ def tr(ts, code, price, bid, sid):
             "sequential_id": sid, "best_bid_price": bid, "best_ask_price": price, "recv_ts": ts + 5}
 
 
+def beat_lines(a, b):
+    """녹화기의 하트비트(60초마다) — 이 줄이 이어져야 자료가 살아 있는 것으로 본다."""
+    return [{"_meta": "heartbeat", "recv_ts": t} for t in range(a, b + 1, 60000)]
+
+
+def day_beats(day):
+    a = int(dt.datetime.combine(day, dt.time(), tzinfo=UTC).timestamp() * 1000)
+    return beat_lines(a, a + 86400000 - 1)
+
+
 def make_folder(root, first_day, days, gap_day=None):
     """날마다 사건 4건(두 종목 × 02:00·06:00). 절반은 매수 잔량이 세 배이고 그 뒤 오른다, 나머지는 내린다. → 사건 수"""
     idx, n, sid = [], 0, 0
@@ -43,8 +53,9 @@ def make_folder(root, first_day, days, gap_day=None):
                 good = (mi_ + hi + k) % 2 == 0
                 name = "%s_%s.jsonl.gz" % (mk, dt.datetime.fromtimestamp(t0 * 60, tz=UTC).strftime("%Y%m%dT%H%M"))
                 with gzip.open(os.path.join(root, name), "wt", encoding="utf-8") as g:
-                    for t in range(end - 1830000, end + 3600000 + 1, 12000):
-                        g.write(json.dumps(ob(t, mk, 3000.0 if good else 1000.0), separators=(",", ":")) + "\n")
+                    rows = [ob(t, mk, 3000.0 if good else 1000.0) for t in range(end - 1830000, end + 3600000 + 1, 12000)] + beat_lines(end - 1830000, end + 3600000)
+                    for m in sorted(rows, key=lambda x: x["recv_ts"]):
+                        g.write(json.dumps(m, separators=(",", ":")) + "\n")
                 idx.append([mk, dt.datetime.fromtimestamp(t0 * 60, tz=UTC).strftime("%Y-%m-%d %H:%M"), "-0.04", "", "", 0, 0, 0, 0, 0, "", "", "", name])
                 after = end + 3600000 + 1000
                 for price, bid in ((1040.0, 1039.0),) if good else ((975.0, 974.0),):
@@ -56,7 +67,7 @@ def make_folder(root, first_day, days, gap_day=None):
         if gap_day == k:
             tlines += [{"_meta": "disconnect", "recv_ts": tlines[0]["recv_ts"] - 1000}, {"_meta": "connect", "recv_ts": tlines[0]["recv_ts"] - 500, "gap_since_last_disconnect_ms": 500}]
         with gzip.open(os.path.join(root, "trades_%s.jsonl.gz" % day.isoformat()), "wt", encoding="utf-8") as g:
-            for m in sorted(tlines, key=lambda x: x["recv_ts"]):
+            for m in sorted(tlines + day_beats(day), key=lambda x: x["recv_ts"]):
                 g.write(json.dumps(m, separators=(",", ":")) + "\n")
     with open(os.path.join(root, "index.csv"), "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
@@ -79,18 +90,20 @@ def make_small_folder(root, first_day, days, flip=False):
                 name = "%s_%s.jsonl.gz" % (mk, dt.datetime.fromtimestamp(t0 * 60, tz=UTC).strftime("%Y%m%dT%H%M"))
                 drops = [end + 1200000 + i * 150000 for i in range(5)]
                 with gzip.open(os.path.join(root, name), "wt", encoding="utf-8") as g:
+                    rows = beat_lines(end - 1830000, drops[-1] + 60000)
                     for t in range(end - 1830000, drops[-1] + 60000, 12000):
                         lvl = 1000.0 - 12.0 * sum(1 for x in drops if t >= x)
                         u = [{"bid_price": lvl - i, "ask_price": lvl + 1 + i, "bid_size": 3000.0 if good else 1000.0, "ask_size": 1000.0} for i in range(15)]
-                        g.write(json.dumps({"type": "orderbook", "code": mk, "timestamp": t - 5, "total_bid_size": 90000.0, "total_ask_size": 30000.0,
-                                            "orderbook_units": u, "recv_ts": t}, separators=(",", ":")) + "\n")
+                        rows.append({"type": "orderbook", "code": mk, "timestamp": t - 5, "total_bid_size": 90000.0, "total_ask_size": 30000.0, "orderbook_units": u, "recv_ts": t})
+                    for m in sorted(rows, key=lambda x: x["recv_ts"]):
+                        g.write(json.dumps(m, separators=(",", ":")) + "\n")
                 idx.append([mk, dt.datetime.fromtimestamp(t0 * 60, tz=UTC).strftime("%Y-%m-%d %H:%M"), "-0.04", "", "", 0, 0, 0, 0, 0, "", "", "", name])
                 sid += 1
                 up = good != flip
                 tlines.append(tr(drops[-1] + 30000, mk, 1015.0 if up else 900.0, 1014.0 if up else 899.0, sid))
                 n += 1
         with gzip.open(os.path.join(root, "trades_%s.jsonl.gz" % day.isoformat()), "wt", encoding="utf-8") as g:
-            for m in sorted(tlines, key=lambda x: x["recv_ts"]):
+            for m in sorted(tlines + day_beats(day), key=lambda x: x["recv_ts"]):
                 g.write(json.dumps(m, separators=(",", ":")) + "\n")
     with open(os.path.join(root, "index.csv"), "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
@@ -137,6 +150,40 @@ class SmallDrops(unittest.TestCase):
             self.assertIn("**합격**", open(os.path.join(out, "validate_small.md"), encoding="utf-8").read())
             run_ob.main(["validate", vb, os.path.join(tmp, "out2"), "--candidates", os.path.join(out, "candidates_small.json"), "--perm", "200"])
             self.assertNotIn("**합격**", open(os.path.join(tmp, "out2", "validate_small.md"), encoding="utf-8").read())
+
+
+class Rules(unittest.TestCase):
+    def test_bins_are_set_per_coin_so_a_coin_label_cannot_pass(self):
+        # 종목 A 는 절반이 오르고 B·C 는 늘 내린다. 지표는 종목마다 수준만 다르고(A 10 근처, B·C 20 근처) 종목 안에서는 답과 무관하다.
+        rng = np.random.default_rng(3)
+        ne, nj = 60, 61
+        mk = ["KRW-AAA"] * 25 + ["KRW-BBB"] * 25 + ["KRW-CCC"] * 10
+        t0 = [int(dt.datetime(2026, 12, 3, tzinfo=UTC).timestamp() // 60) + 1440 * (i % 20) + i for i in range(ne)]
+        x = np.array([10.0 if m == "KRW-AAA" else 20.0 for m in mk])[:, None] + rng.standard_normal((ne, nj))
+        y = np.array([1.0 if m == "KRW-AAA" else -1.0 for m in mk])[:, None] * np.ones((1, nj))
+        y[:25:2] = -1.0                                    # A 안에서도 절반은 내린다(지표와 무관)
+        lab = np.zeros((ne, nj, 6, 2)); lab[:, :, :, 0] = y[:, :, None]
+        D = {"ev": list(zip(mk, t0)), "ok": np.ones((ne, nj), dtype=bool), "lab": lab, "X": x[:, :, None]}
+        run_ob.use("big")
+        S = run_ob.Screen(D, int(dt.datetime(2026, 12, 3, tzinfo=UTC).timestamp() * 1000), nperm=50)
+        self.assertEqual((S.coins, S.coins_out), (["KRW-AAA", "KRW-BBB"], {"KRW-CCC": 10}))      # 20건 미만인 종목은 뺀다
+        pooled = S.bins(x)
+        coin = S.bins(x, per_coin=True)
+        self.assertLess(S.test(pooled[0], pooled[1], S.y(0))["d"], -0.4)      # 전체 경계: 값이 큰 묶음 = 종목 B → 큰 차이(가짜)
+        self.assertLess(abs(S.test(coin[0], coin[1], S.y(0))["d"]), 0.1)      # 종목별 경계: 차이가 사라진다
+        self.assertEqual(sorted(coin[2]), ["KRW-AAA", "KRW-BBB"])
+
+    def test_the_answer_window_needs_heartbeats_to_its_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            day = dt.date(2026, 12, 3)
+            a = int(dt.datetime.combine(day, dt.time(2), tzinfo=UTC).timestamp() * 1000)
+            lines = [tr(a + 60000, "KRW-AAA", 1000.0, 999.0, 1)] + beat_lines(a - 600000, a + 3600000)     # 녹화가 03:00 에 멈췄다
+            with gzip.open(os.path.join(tmp, "trades_%s.jsonl.gz" % day.isoformat()), "wt", encoding="utf-8") as g:
+                g.write("".join(json.dumps(m, separators=(",", ":")) + "\n" for m in sorted(lines, key=lambda x: x["recv_ts"])))
+            T = run_ob.Trades(tmp)
+            self.assertEqual(len(T.window("KRW-AAA", a, a + 3600000)[0]), 1)             # 하트비트가 끝까지 이어진 구간
+            self.assertIsNone(T.window("KRW-AAA", a, a + 4 * 3600000))                   # 자료가 끝난 뒤까지 걸친 구간 — '체결 없음' 으로 읽지 않는다
+            self.assertIsNone(T.window("KRW-AAA", a - 3600000, a))                       # 녹화가 시작되기 전부터 걸친 구간
 
 
 class Labels(unittest.TestCase):
@@ -187,6 +234,8 @@ class EndToEnd(unittest.TestCase):
             cands = json.load(open(os.path.join(out, "candidates.json"), encoding="utf-8"))["candidates"]
             self.assertTrue(1 <= len(cands) <= 3)
             self.assertEqual(len({c["family"] for c in cands}), len(cands))   # 같은 갈래에서는 하나만
+            self.assertEqual(sorted(cands[0]["coins"]), sorted(MK))           # 묶음 경계는 종목마다 따로 고정된다
+            self.assertIn("전체 경계(참고)", rep)
             top = cands[0]
             self.assertEqual(top["direction"], "클수록 +")
             self.assertGreater(top["explore"]["once_mean"], 0.02)             # 오른 사건만 고르면 목표가(+2% 남짓)에 팔린다
@@ -201,6 +250,8 @@ class EndToEnd(unittest.TestCase):
                 if f.startswith("trades_"):
                     rows = [json.loads(x) for x in gzip.open(os.path.join(va, f), "rt", encoding="utf-8")]
                     for r in rows:
+                        if "_meta" in r:
+                            continue
                         if r["trade_price"] == 1040.0:
                             r["trade_price"], r["best_bid_price"] = 975.0, 974.0
                         elif r["trade_price"] == 975.0:
