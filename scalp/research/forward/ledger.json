@@ -20,7 +20,7 @@
     "surge": false
    }
   ],
-  "updated": "2026-12-05"
+  "updated": "2026-12-06"
  },
  "CR_rebound": {
   "decision": null,
@@ -169,20 +169,457 @@
     "gross": 0.007928642220019766,
     "market": "KRW-XRP",
     "net": 0.005914798779020902
+   },
+   {
+    "drop": -0.049656087848437336,
+    "entry": 63004000.0,
+    "entry_min": 29940425,
+    "exit": 62599000.0,
+    "exit_min": 29940485,
+    "fill": {
+     "buy": 63006864.720931865,
+     "buy_vs_open": 4.54689e-05,
+     "entry_ask_krw": 4913285945,
+     "entry_bid_krw": 1802895390,
+     "exit_ask_krw": 1230157133,
+     "exit_bid_krw": 400614803,
+     "net": -0.0125723059,
+     "order_buy": 63003999.99999999,
+     "order_buy_vs_open": -0.0,
+     "order_krw": 1000000,
+     "order_net": -0.007801786,
+     "order_sell": 62575000.0,
+     "order_sell_vs_open": -0.0003833927,
+     "order_status": "ok",
+     "sell": 62276968.99032364,
+     "sell_vs_open": -0.0051443475,
+     "status": "ok"
+    },
+    "gross": -0.006428163291219646,
+    "market": "KRW-BTC",
+    "net": -0.007818190843325468
+   },
+   {
+    "drop": -0.04458268532918608,
+    "entry": 1844000.0,
+    "entry_min": 29941230,
+    "exit": 1779000.0,
+    "exit_min": 29941290,
+    "fill": {
+     "buy": 1840443.3475956458,
+     "buy_vs_open": -0.0019287703,
+     "entry_ask_krw": 310735565,
+     "entry_bid_krw": 567035300,
+     "exit_ask_krw": 172115840,
+     "exit_bid_krw": 118439085,
+     "net": -0.0344637503,
+     "order_buy": 1843526.736047442,
+     "order_buy_vs_open": -0.0002566507,
+     "order_krw": 1000000,
+     "order_net": -0.0365082026,
+     "order_sell": 1778000.0,
+     "order_sell_vs_open": -0.0005621135,
+     "order_status": "ok",
+     "sell": 1778792.671279456,
+     "sell_vs_open": -0.0001165423,
+     "status": "ok"
+    },
+    "gross": -0.0352494577006508,
+    "market": "KRW-ETH",
+    "net": -0.03659916366569427
+   },
+   {
+    "drop": -0.040436046034378004,
+    "entry": 58422000.0,
+    "entry_min": 29941235,
+    "exit": 57558000.0,
+    "exit_min": 29941295,
+    "fill": {
+     "buy": 58436278.24268909,
+     "buy_vs_open": 0.0002443984,
+     "entry_ask_krw": 400964702,
+     "entry_bid_krw": 400588357,
+     "exit_ask_krw": 353526452,
+     "exit_bid_krw": 336280496,
+     "net": -0.0162680105,
+     "order_buy": 58359000.0,
+     "order_buy_vs_open": -0.0010783609,
+     "order_krw": 1000000,
+     "order_net": -0.0147111711,
+     "order_sell": 57558000.0,
+     "order_sell_vs_open": 0.0,
+     "order_status": "ok",
+     "sell": 57543150.64678476,
+     "sell_vs_open": -0.0002579894,
+     "status": "ok"
+    },
+    "gross": -0.014788949368388593,
+    "market": "KRW-BTC",
+    "net": -0.01616728000782519
+   },
+   {
+    "drop": -0.0416933932007697,
+    "entry": 74800.0,
+    "entry_min": 29941260,
+    "exit": 76050.0,
+    "exit_min": 29941320,
+    "fill": {
+     "buy": 74811.33812997887,
+     "buy_vs_open": 0.0001515793,
+     "entry_ask_krw": 90383715,
+     "entry_bid_krw": 30486402,
+     "exit_ask_krw": 25971139,
+     "exit_bid_krw": 59970524,
+     "net": 0.0143206201,
+     "order_buy": 74798.93430285672,
+     "order_buy_vs_open": -1.42473e-05,
+     "order_krw": 1000000,
+     "order_net": 0.0157094979,
+     "order_sell": 76050.0,
+     "order_sell_vs_open": 0.0,
+     "order_status": "ok",
+     "sell": 75958.60352422604,
+     "sell_vs_open": -0.0012017946,
+     "status": "ok"
+    },
+    "gross": 0.016711229946523964,
+    "market": "KRW-SOL",
+    "net": 0.014679838877699858
+   },
+   {
+    "drop": -0.04239130434782612,
+    "entry": 1762000.0,
+    "entry_min": 29941295,
+    "exit": 1831000.0,
+    "exit_min": 29941355,
+    "fill": {
+     "buy": 1761617.2425042512,
+     "buy_vs_open": -0.000217229,
+     "entry_ask_krw": 294590228,
+     "entry_bid_krw": 128936275,
+     "exit_ask_krw": 188414853,
+     "exit_bid_krw": 102720005,
+     "net": 0.0368159501,
+     "order_buy": 1761967.5820485472,
+     "order_buy_vs_open": -1.83984e-05,
+     "order_krw": 1000000,
+     "order_net": 0.0375735247,
+     "order_sell": 1829999.9999999998,
+     "order_sell_vs_open": -0.0005461496,
+     "order_status": "ok",
+     "sell": 1828300.2415500367,
+     "sell_vs_open": -0.0014744721,
+     "status": "ok"
+    },
+    "gross": 0.03916004540295126,
+    "market": "KRW-ETH",
+    "net": 0.03770623900386649
    }
   ],
-  "updated": "2026-12-05"
+  "updated": "2026-12-06"
  },
  "CR_variants": {
   "CR_drop5": {
    "decision": null,
-   "rows": [],
-   "updated": "2026-12-05"
+   "rows": [
+    {
+     "drop": -0.06379893668438863,
+     "entry": 1938000.0,
+     "entry_min": 29940425,
+     "exit": 1954000.0,
+     "exit_min": 29940485,
+     "fill": {
+      "buy": 1937506.8318218482,
+      "buy_vs_open": -0.0002544727,
+      "entry_ask_krw": 637634226,
+      "entry_bid_krw": 293663398,
+      "exit_ask_krw": 598293852,
+      "exit_bid_krw": 285572904,
+      "net": 0.0055396461,
+      "order_buy": 1937150.0031330069,
+      "order_buy_vs_open": -0.0004385949,
+      "order_krw": 1000000,
+      "order_net": 0.0071744433,
+      "order_sell": 1953000.0,
+      "order_sell_vs_open": -0.0005117707,
+      "order_status": "ok",
+      "sell": 1950189.1485265186,
+      "sell_vs_open": -0.0019502822,
+      "status": "ok"
+     },
+     "gross": 0.008255933952528327,
+     "market": "KRW-ETH",
+     "net": 0.006845363044630348
+    },
+    {
+     "drop": -0.06407185628742518,
+     "entry": 78150.0,
+     "entry_min": 29940425,
+     "exit": 78800.0,
+     "exit_min": 29940485,
+     "fill": {
+      "buy": 78145.53278691057,
+      "buy_vs_open": -5.7162e-05,
+      "entry_ask_krw": 301630646,
+      "entry_bid_krw": 163996893,
+      "exit_ask_krw": 134478309,
+      "exit_bid_krw": 180491211,
+      "net": 0.0040903675,
+      "order_buy": 78150.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0066703692,
+      "order_sell": 78750.0,
+      "order_sell_vs_open": -0.0006345178,
+      "order_status": "ok",
+      "sell": 78543.68116537531,
+      "sell_vs_open": -0.0032527771,
+      "status": "ok"
+     },
+     "gross": 0.008317338451695466,
+     "market": "KRW-SOL",
+     "net": 0.006302718394849194
+    },
+    {
+     "drop": -0.06114769520225771,
+     "entry": 998.0,
+     "entry_min": 29940425,
+     "exit": 1009.0,
+     "exit_min": 29940485,
+     "fill": {
+      "buy": 994.9213884798959,
+      "buy_vs_open": -0.0030847811,
+      "entry_ask_krw": 1481384368,
+      "entry_bid_krw": 662507382,
+      "exit_ask_krw": 688735944,
+      "exit_bid_krw": 300887655,
+      "net": 0.0078088042,
+      "order_buy": 998.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0090105248,
+      "order_sell": 1007.9999999999998,
+      "order_sell_vs_open": -0.0009910803,
+      "order_status": "ok",
+      "sell": 1003.693726907167,
+      "sell_vs_open": -0.0052589426,
+      "status": "ok"
+     },
+     "gross": 0.011022044088176308,
+     "market": "KRW-XRP",
+     "net": 0.009002020024064139
+    },
+    {
+     "drop": -0.09311545592957171,
+     "entry": 60160000.0,
+     "entry_min": 29940430,
+     "exit": 61873000.0,
+     "exit_min": 29940490,
+     "fill": {
+      "buy": 61053957.13337988,
+      "buy_vs_open": 0.0148596598,
+      "entry_ask_krw": 4161340070,
+      "entry_bid_krw": 5349561552,
+      "exit_ask_krw": 743881080,
+      "exit_bid_krw": 821970812,
+      "net": 0.0088033637,
+      "order_buy": 60160000.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0274461091,
+      "order_sell": 61873000.00000001,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 61653059.57001244,
+      "sell_vs_open": -0.0035547077,
+      "status": "ok"
+     },
+     "gross": 0.028474069148936243,
+     "market": "KRW-BTC",
+     "net": 0.027035212651675744
+    },
+    {
+     "drop": -0.05056759545923628,
+     "entry": 1839000.0,
+     "entry_min": 29941235,
+     "exit": 1762000.0,
+     "exit_min": 29941295,
+     "fill": {
+      "buy": 1839453.6661163024,
+      "buy_vs_open": 0.0002466917,
+      "entry_ask_krw": 211986089,
+      "entry_bid_krw": 106041070,
+      "exit_ask_krw": 294590228,
+      "exit_bid_krw": 128936275,
+      "net": -0.0436796036,
+      "order_buy": 1836033.2548139973,
+      "order_buy_vs_open": -0.0016132383,
+      "order_krw": 1000000,
+      "order_net": -0.0412815912,
+      "order_sell": 1762000.0,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 1760867.0462170984,
+      "sell_vs_open": -0.0006429931,
+      "status": "ok"
+     },
+     "gross": -0.041870581837955445,
+     "market": "KRW-ETH",
+     "net": -0.04321102471336957
+    }
+   ],
+   "updated": "2026-12-06"
   },
   "CR_drop6": {
    "decision": null,
-   "rows": [],
-   "updated": "2026-12-05"
+   "rows": [
+    {
+     "drop": -0.06379893668438863,
+     "entry": 1938000.0,
+     "entry_min": 29940425,
+     "exit": 1954000.0,
+     "exit_min": 29940485,
+     "fill": {
+      "buy": 1937506.8318218482,
+      "buy_vs_open": -0.0002544727,
+      "entry_ask_krw": 637634226,
+      "entry_bid_krw": 293663398,
+      "exit_ask_krw": 598293852,
+      "exit_bid_krw": 285572904,
+      "net": 0.0055396461,
+      "order_buy": 1937150.0031330069,
+      "order_buy_vs_open": -0.0004385949,
+      "order_krw": 1000000,
+      "order_net": 0.0071744433,
+      "order_sell": 1953000.0,
+      "order_sell_vs_open": -0.0005117707,
+      "order_status": "ok",
+      "sell": 1950189.1485265186,
+      "sell_vs_open": -0.0019502822,
+      "status": "ok"
+     },
+     "gross": 0.008255933952528327,
+     "market": "KRW-ETH",
+     "net": 0.006845363044630348
+    },
+    {
+     "drop": -0.06407185628742518,
+     "entry": 78150.0,
+     "entry_min": 29940425,
+     "exit": 78800.0,
+     "exit_min": 29940485,
+     "fill": {
+      "buy": 78145.53278691057,
+      "buy_vs_open": -5.7162e-05,
+      "entry_ask_krw": 301630646,
+      "entry_bid_krw": 163996893,
+      "exit_ask_krw": 134478309,
+      "exit_bid_krw": 180491211,
+      "net": 0.0040903675,
+      "order_buy": 78150.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0066703692,
+      "order_sell": 78750.0,
+      "order_sell_vs_open": -0.0006345178,
+      "order_status": "ok",
+      "sell": 78543.68116537531,
+      "sell_vs_open": -0.0032527771,
+      "status": "ok"
+     },
+     "gross": 0.008317338451695466,
+     "market": "KRW-SOL",
+     "net": 0.006302718394849194
+    },
+    {
+     "drop": -0.06114769520225771,
+     "entry": 998.0,
+     "entry_min": 29940425,
+     "exit": 1009.0,
+     "exit_min": 29940485,
+     "fill": {
+      "buy": 994.9213884798959,
+      "buy_vs_open": -0.0030847811,
+      "entry_ask_krw": 1481384368,
+      "entry_bid_krw": 662507382,
+      "exit_ask_krw": 688735944,
+      "exit_bid_krw": 300887655,
+      "net": 0.0078088042,
+      "order_buy": 998.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0090105248,
+      "order_sell": 1007.9999999999998,
+      "order_sell_vs_open": -0.0009910803,
+      "order_status": "ok",
+      "sell": 1003.693726907167,
+      "sell_vs_open": -0.0052589426,
+      "status": "ok"
+     },
+     "gross": 0.011022044088176308,
+     "market": "KRW-XRP",
+     "net": 0.009002020024064139
+    },
+    {
+     "drop": -0.09311545592957171,
+     "entry": 60160000.0,
+     "entry_min": 29940430,
+     "exit": 61873000.0,
+     "exit_min": 29940490,
+     "fill": {
+      "buy": 61053957.13337988,
+      "buy_vs_open": 0.0148596598,
+      "entry_ask_krw": 4161340070,
+      "entry_bid_krw": 5349561552,
+      "exit_ask_krw": 743881080,
+      "exit_bid_krw": 821970812,
+      "net": 0.0088033637,
+      "order_buy": 60160000.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0274461091,
+      "order_sell": 61873000.00000001,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 61653059.57001244,
+      "sell_vs_open": -0.0035547077,
+      "status": "ok"
+     },
+     "gross": 0.028474069148936243,
+     "market": "KRW-BTC",
+     "net": 0.027035212651675744
+    },
+    {
+     "drop": -0.06134320465362242,
+     "entry": 1774000.0,
+     "entry_min": 29941265,
+     "exit": 1797000.0,
+     "exit_min": 29941325,
+     "fill": {
+      "buy": 1770698.2927942255,
+      "buy_vs_open": -0.0018611653,
+      "entry_ask_krw": 1302025273,
+      "entry_bid_krw": 301211252,
+      "exit_ask_krw": 555763244,
+      "exit_bid_krw": 86708368,
+      "net": 0.0108972464,
+      "order_buy": 1774810.2854117565,
+      "order_buy_vs_open": 0.0004567562,
+      "order_krw": 1000000,
+      "order_net": 0.0114905874,
+      "order_sell": 1796999.9999999998,
+      "order_sell_vs_open": -0.0,
+      "order_status": "ok",
+      "sell": 1791784.9178654847,
+      "sell_vs_open": -0.0029021047,
+      "status": "ok"
+     },
+     "gross": 0.012965050732807182,
+     "market": "KRW-ETH",
+     "net": 0.01154789167312309
+    }
+   ],
+   "updated": "2026-12-06"
   },
   "CR_hold4h": {
    "decision": null,
@@ -244,9 +681,212 @@
      "gross": 0.012522361359570633,
      "market": "KRW-ETH",
      "net": 0.011105821631476998
+    },
+    {
+     "drop": -0.04324586977648204,
+     "entry": 1971000.0,
+     "entry_min": 29940415,
+     "exit": 1894000.0,
+     "exit_min": 29940655,
+     "fill": {
+      "buy": 1974291.0743648356,
+      "buy_vs_open": 0.0016697485,
+      "entry_ask_krw": 379474546,
+      "entry_bid_krw": 185236968,
+      "exit_ask_krw": 208417424,
+      "exit_bid_krw": 89851983,
+      "net": -0.0424841047,
+      "order_buy": 1971000.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": -0.040026917,
+      "order_sell": 1894000.0,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 1892306.4464853816,
+      "sell_vs_open": -0.0008941676,
+      "status": "ok"
+     },
+     "gross": -0.039066463723998024,
+     "market": "KRW-ETH",
+     "net": -0.04041082961865816
+    },
+    {
+     "drop": -0.04136690647482011,
+     "entry": 79950.0,
+     "entry_min": 29940415,
+     "exit": 76750.0,
+     "exit_min": 29940655,
+     "fill": {
+      "buy": 80025.3115310616,
+      "buy_vs_open": 0.0009419829,
+      "entry_ask_krw": 529458218,
+      "entry_bid_krw": 97515602,
+      "exit_ask_krw": 12560424,
+      "exit_bid_krw": 39322046,
+      "net": -0.0420922514,
+      "order_buy": 80001.40239806358,
+      "order_buy_vs_open": 0.0006429318,
+      "order_krw": 1000000,
+      "order_net": -0.042272947,
+      "order_sell": 76696.16519174041,
+      "order_sell_vs_open": -0.0007014307,
+      "order_status": "ok",
+      "sell": 76733.56121040622,
+      "sell_vs_open": -0.0002141862,
+      "status": "ok"
+     },
+     "gross": -0.04002501563477179,
+     "market": "KRW-SOL",
+     "net": -0.041943047571565306
+    },
+    {
+     "drop": -0.0417853751187085,
+     "entry": 1009.0,
+     "entry_min": 29940415,
+     "exit": 989.0,
+     "exit_min": 29940655,
+     "fill": {
+      "buy": 1012.7609598704043,
+      "buy_vs_open": 0.0037274132,
+      "entry_ask_krw": 358509428,
+      "entry_bid_krw": 512583726,
+      "exit_ask_krw": 38150524,
+      "exit_bid_krw": 33676718,
+      "net": -0.0243458031,
+      "order_buy": 1009.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": -0.0215096947,
+      "order_sell": 988.284508710375,
+      "order_sell_vs_open": -0.0007234492,
+      "order_status": "ok",
+      "sell": 989.0930797773785,
+      "sell_vs_open": 9.4115e-05,
+      "status": "ok"
+     },
+     "gross": -0.019821605550049526,
+     "market": "KRW-XRP",
+     "net": -0.02178000394055879
+    },
+    {
+     "drop": -0.049656087848437336,
+     "entry": 63004000.0,
+     "entry_min": 29940425,
+     "exit": 60695000.0,
+     "exit_min": 29940665,
+     "fill": {
+      "buy": 63006864.720931865,
+      "buy_vs_open": 4.54689e-05,
+      "entry_ask_krw": 4913285945,
+      "entry_bid_krw": 1802895390,
+      "exit_ask_krw": 427732285,
+      "exit_bid_krw": 138870599,
+      "net": -0.0403499313,
+      "order_buy": 63003999.99999999,
+      "order_buy_vs_open": -0.0,
+      "order_krw": 1000000,
+      "order_net": -0.0375737509,
+      "order_sell": 60697370.43827268,
+      "order_sell_vs_open": 3.90549e-05,
+      "order_status": "ok",
+      "sell": 60525036.849018574,
+      "sell_vs_open": -0.0028002826,
+      "status": "ok"
+     },
+     "gross": -0.03664846676401501,
+     "market": "KRW-BTC",
+     "net": -0.03799621548643961
+    },
+    {
+     "drop": -0.04458268532918608,
+     "entry": 1844000.0,
+     "entry_min": 29941230,
+     "exit": 1780000.0,
+     "exit_min": 29941470,
+     "fill": {
+      "buy": 1840443.3475956458,
+      "buy_vs_open": -0.0019287703,
+      "entry_ask_krw": 310735565,
+      "entry_bid_krw": 567035300,
+      "exit_ask_krw": 42820836,
+      "exit_bid_krw": 89758736,
+      "net": -0.0350429135,
+      "order_buy": 1843526.736047442,
+      "order_buy_vs_open": -0.0002566507,
+      "order_krw": 1000000,
+      "order_net": -0.0365082026,
+      "order_sell": 1777999.9999999998,
+      "order_sell_vs_open": -0.0011235955,
+      "order_status": "ok",
+      "sell": 1777725.687814968,
+      "sell_vs_open": -0.0012777035,
+      "status": "ok"
+     },
+     "gross": -0.03470715835141003,
+     "market": "KRW-ETH",
+     "net": -0.036057623004460915
+    },
+    {
+     "drop": -0.040436046034378004,
+     "entry": 58422000.0,
+     "entry_min": 29941235,
+     "exit": 58537000.0,
+     "exit_min": 29941475,
+     "fill": {
+      "buy": 58436278.24268909,
+      "buy_vs_open": 0.0002443984,
+      "entry_ask_krw": 400964702,
+      "entry_bid_krw": 400588357,
+      "exit_ask_krw": 58320227,
+      "exit_bid_krw": 153846011,
+      "net": -0.0005226428,
+      "order_buy": 58359000.0,
+      "order_buy_vs_open": -0.0010783609,
+      "order_krw": 1000000,
+      "order_net": 0.0023020582,
+      "order_sell": 58551868.42399793,
+      "order_sell_vs_open": 0.0002540004,
+      "order_status": "ok",
+      "sell": 58464171.89731838,
+      "sell_vs_open": -0.0012441379,
+      "status": "ok"
+     },
+     "gross": 0.001968436547875818,
+     "market": "KRW-BTC",
+     "net": 0.0005666619789070904
+    },
+    {
+     "drop": -0.0416933932007697,
+     "entry": 74800.0,
+     "entry_min": 29941260,
+     "exit": 76800.0,
+     "exit_min": 29941500,
+     "fill": {
+      "buy": 74811.33812997887,
+      "buy_vs_open": 0.0001515793,
+      "entry_ask_krw": 90383715,
+      "entry_bid_krw": 30486402,
+      "exit_ask_krw": 17365450,
+      "exit_bid_krw": 25758696,
+      "net": 0.0254929097,
+      "order_buy": 74798.93430285672,
+      "order_buy_vs_open": -1.42473e-05,
+      "order_krw": 1000000,
+      "order_net": 0.0257263569,
+      "order_sell": 76800.0,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 76795.25369539758,
+      "sell_vs_open": -6.18008e-05,
+      "status": "ok"
+     },
+     "gross": 0.02673796791443861,
+     "market": "KRW-SOL",
+     "net": 0.024686543403121153
     }
    ],
-   "updated": "2026-12-05"
+   "updated": "2026-12-06"
   }
  },
  "H2_kimchi": {
@@ -1463,30 +2103,30 @@
   "updated": "2026-11-30"
  },
  "H3_trend": {
-  "as_of": "2026-12-05",
+  "as_of": "2026-12-06",
   "assets": {
    "KRW-BTC": {
-    "benchmark": 0.5767115874751833,
-    "close": 62886000.0,
+    "benchmark": 0.5443480217817074,
+    "close": 59357000.0,
     "equity": 1.0,
-    "gap": -0.34248606889352473,
+    "gap": -0.3727047240807535,
     "on": false,
     "position": false,
-    "sma": 95642080.0,
+    "sma": 94623700.0,
     "trades": []
    },
    "KRW-ETH": {
-    "benchmark": 0.6102648098327336,
-    "close": 1957000.0,
+    "benchmark": 0.5715970344524276,
+    "close": 1833000.0,
     "equity": 1.0,
-    "gap": -0.28848782757918623,
+    "gap": -0.3264991181657848,
     "on": false,
     "position": false,
-    "sma": 2750480.0,
+    "sma": 2721600.0,
     "trades": []
    }
   },
-  "benchmark": 0.5934881986539584,
+  "benchmark": 0.5579725281170675,
   "equity": 1.0
  },
  "candidates": {
@@ -1641,10 +2281,594 @@
       "KRW-BTC": 0.0121867154,
       "KRW-ETH": 0.0239560823
      }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 170.0461763126356,
+      "buy_vs_open": 0.0002716254,
+      "entry_ask_krw": 104324043,
+      "entry_bid_krw": 13435676,
+      "exit_ask_krw": 48818542,
+      "exit_bid_krw": 10679070,
+      "net": -0.0125841867,
+      "order_buy": 170.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": -0.0127524473,
+      "order_sell": 168.0,
+      "order_sell_vs_open": -0.0059171598,
+      "order_status": "ok",
+      "sell": 168.07427376456496,
+      "sell_vs_open": -0.00547767,
+      "status": "ok"
+     },
+     "gross": -0.00588235294117645,
+     "market": "KRW-ADA",
+     "move": -0.05586592178770955,
+     "net": -0.007868601986248946,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 447.0852339122851,
+      "buy_vs_open": 0.0024332599,
+      "entry_ask_krw": 3658560,
+      "entry_bid_krw": 1707200,
+      "exit_ask_krw": 1077545,
+      "exit_bid_krw": 255729,
+      "net": -0.0280332701,
+      "order_buy": 446.9400093707987,
+      "order_buy_vs_open": 0.0021076443,
+      "order_krw": 1000000,
+      "order_net": -0.0276878143,
+      "order_sell": 434.99999999999994,
+      "order_sell_vs_open": -0.0,
+      "order_status": "ok",
+      "sell": 434.9867421525992,
+      "sell_vs_open": -3.04778e-05,
+      "status": "ok"
+     },
+     "gross": -0.024663677130044803,
+     "market": "KRW-APT",
+     "move": -0.07276507276507271,
+     "net": -0.0266124010518628,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 143.0,
+      "buy_vs_open": 0.0,
+      "entry_ask_krw": 2601493,
+      "entry_bid_krw": 2419066,
+      "exit_ask_krw": 62040,
+      "exit_bid_krw": 919320,
+      "net": -0.0149715352,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 141.0,
+      "sell_vs_open": 0.0,
+      "status": "ok"
+     },
+     "gross": -0.013986013986013957,
+     "market": "KRW-ARK",
+     "move": -0.052980132450331174,
+     "net": -0.01595607190012771,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 117857,
+      "entry_bid_krw": 7322119,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 2647526,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.01447178002894356,
+     "market": "KRW-AXS",
+     "move": -0.06998654104979807,
+     "net": -0.016440867381533053,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 0,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": 0.0,
+     "market": "KRW-CELO",
+     "move": -0.05044510385756684,
+     "net": -0.0019980019980019303,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 266906,
+      "entry_bid_krw": 1208942,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 63917,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.03673469387755113,
+     "market": "KRW-CHZ",
+     "move": -0.05961538461538474,
+     "net": -0.03865929988378969,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 66.05144714765991,
+      "buy_vs_open": 0.0038213852,
+      "entry_ask_krw": 22131468,
+      "entry_bid_krw": 56851144,
+      "exit_ask_krw": 15065446,
+      "exit_bid_krw": 12299629,
+      "net": -0.0143150285,
+      "order_buy": 65.9,
+      "order_buy_vs_open": 0.0015197568,
+      "order_krw": 1000000,
+      "order_net": -0.0102527864,
+      "order_sell": 65.28959834427764,
+      "order_sell_vs_open": -0.0001592903,
+      "order_status": "ok",
+      "sell": 65.1710572883129,
+      "sell_vs_open": -0.0019746204,
+      "status": "ok"
+     },
+     "gross": -0.0075987841945288626,
+     "market": "KRW-DOGE",
+     "move": -0.0678925035360678,
+     "net": -0.009581603806527728,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 6201.793139899925,
+      "buy_vs_open": 0.001096552,
+      "entry_ask_krw": 837542,
+      "entry_bid_krw": 5980381,
+      "exit_ask_krw": 448868,
+      "exit_bid_krw": 4129759,
+      "net": -0.0061208195,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 6169.999999999999,
+      "sell_vs_open": -0.0,
+      "status": "ok"
+     },
+     "gross": -0.004035512510088823,
+     "market": "KRW-ETC",
+     "move": -0.05061349693251538,
+     "net": -0.006025451546032623,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 579688,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.0052631578947368585,
+     "market": "KRW-GMT",
+     "move": -0.05950413223140483,
+     "net": -0.0072506440927492255,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 402951,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 1079628,
+      "exit_bid_krw": 2150862,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.007246376811594013,
+     "market": "KRW-IQ",
+     "move": -0.051175656984785545,
+     "net": -0.009229900534248103,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 2727849,
+      "entry_bid_krw": 5113945,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 56038,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.008177570093457764,
+     "market": "KRW-POL",
+     "move": -0.038202247191011285,
+     "net": -0.010159233290074177,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 37.50475445520966,
+      "buy_vs_open": 0.0001267855,
+      "entry_ask_krw": 6128829,
+      "entry_bid_krw": 209796,
+      "exit_ask_krw": 1821590,
+      "exit_bid_krw": 3833709,
+      "net": -0.014708256,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 36.99009653772947,
+      "sell_vs_open": -0.0002676611,
+      "status": "ok"
+     },
+     "gross": -0.013333333333333308,
+     "market": "KRW-SAND",
+     "move": -0.07654320987654328,
+     "net": -0.015304695304695248,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 79215.46450994838,
+      "buy_vs_open": -0.0091874358,
+      "entry_ask_krw": 1475888922,
+      "entry_bid_krw": 211685819,
+      "exit_ask_krw": 101591557,
+      "exit_bid_krw": 88880810,
+      "net": 0.0035482441,
+      "order_buy": 80000.0,
+      "order_buy_vs_open": 0.0006253909,
+      "order_krw": 1000000,
+      "order_net": -0.0041213768,
+      "order_sell": 79750.00000000001,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 79576.07661941559,
+      "sell_vs_open": -0.0021808574,
+      "status": "ok"
+     },
+     "gross": -0.00250156347717323,
+     "market": "KRW-SOL",
+     "move": -0.0338368580060423,
+     "net": -0.004494567346349676,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 198085,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 2803706,
+      "exit_bid_krw": 108371,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.03428571428571425,
+     "market": "KRW-WAVES",
+     "move": -0.05913978494623651,
+     "net": -0.03621521335807032,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 1007.086195505182,
+      "buy_vs_open": -0.0018967339,
+      "entry_ask_krw": 952711800,
+      "entry_bid_krw": 420515123,
+      "exit_ask_krw": 268343196,
+      "exit_bid_krw": 529384645,
+      "net": 0.0102780007,
+      "order_buy": 1008.9999999999999,
+      "order_buy_vs_open": -0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0069212173,
+      "order_sell": 1017.0,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 1018.454974083298,
+      "sell_vs_open": 0.001430653,
+      "status": "ok"
+     },
+     "gross": 0.007928642220019766,
+     "market": "KRW-XRP",
+     "move": -0.03259827420901251,
+     "net": 0.005914798779020902,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996029,
+     "exit_q": 1996033,
+     "fill": {
+      "buy": 61591477.000914246,
+      "buy_vs_open": 0.0031185179,
+      "entry_ask_krw": 821999908,
+      "entry_bid_krw": 993948165,
+      "exit_ask_krw": 563898497,
+      "exit_bid_krw": 592888974,
+      "net": 0.0028492699,
+      "order_buy": 61417000.0,
+      "order_buy_vs_open": 0.000276873,
+      "order_krw": 1000000,
+      "order_net": 0.0055544987,
+      "order_sell": 61819929.67943137,
+      "order_sell_vs_open": -0.000696221,
+      "order_status": "ok",
+      "sell": 61828765.60836146,
+      "sell_vs_open": -0.0005533904,
+      "status": "ok"
+     },
+     "gross": 0.0075407166123777625,
+     "market": "KRW-BTC",
+     "move": -0.037315772969582994,
+     "net": 0.006131146308333335,
+     "pair": {
+      "KRW-BTC": 0.0061311463,
+      "KRW-ETH": -0.0195921559
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996038,
+     "exit_q": 1996042,
+     "fill": {
+      "buy": 130.99999999999997,
+      "buy_vs_open": 0.0076923077,
+      "entry_ask_krw": 18741517,
+      "entry_bid_krw": 16900,
+      "exit_ask_krw": 10115588,
+      "exit_bid_krw": 6249331,
+      "net": 0.051532317,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 137.88855317000738,
+      "sell_vs_open": -0.0008075857,
+      "status": "ok"
+     },
+     "gross": 0.06153846153846154,
+     "market": "KRW-ALGO",
+     "move": -0.051094890510948954,
+     "net": 0.05941750557135195,
+     "pair": {
+      "KRW-BTC": -0.0024825472,
+      "KRW-ETH": 0.0096323421
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "entry_ask_krw": 11728592,
+      "entry_bid_krw": 7523247,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": 0.021582733812949728,
+     "market": "KRW-ALGO",
+     "move": -0.034965034965035,
+     "net": 0.01954160946966721,
+     "pair": {
+      "KRW-BTC": 0.0142652402,
+      "KRW-ETH": -0.0019568983
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "buy": 409.93359203643496,
+      "buy_vs_open": -0.0001619706,
+      "entry_ask_krw": 660298,
+      "entry_bid_krw": 6591946,
+      "exit_ask_krw": 6990100,
+      "exit_bid_krw": 0,
+      "net": 0.0213440254,
+      "order_buy": 410.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0226715892,
+      "order_sell": 419.71485667385406,
+      "order_sell_vs_open": -0.0006789127,
+      "order_status": "ok",
+      "sell": 419.1021177197947,
+      "sell_vs_open": -0.002137815,
+      "status": "ok"
+     },
+     "gross": 0.024390243902439046,
+     "market": "KRW-APT",
+     "move": -0.030732860520094607,
+     "net": 0.022343510148388424,
+     "pair": {
+      "KRW-BTC": 0.0142652402,
+      "KRW-ETH": -0.0019568983
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "buy": 130.0,
+      "buy_vs_open": 0.0,
+      "entry_ask_krw": 0,
+      "entry_bid_krw": 29714,
+      "exit_ask_krw": 10829679,
+      "exit_bid_krw": 4717,
+      "net": 0.006685119,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 131.00000000000003,
+      "sell_vs_open": 0.0,
+      "status": "ok"
+     },
+     "gross": 0.007692307692307665,
+     "market": "KRW-ARK",
+     "move": -0.03007518796992481,
+     "net": 0.005678936448167304,
+     "pair": {
+      "KRW-BTC": 0.0142652402,
+      "KRW-ETH": -0.0019568983
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "buy": 634.0554959235905,
+      "buy_vs_open": 8.7533e-05,
+      "entry_ask_krw": 9995,
+      "entry_bid_krw": 6064731,
+      "exit_ask_krw": 574387,
+      "exit_bid_krw": 0,
+      "net": 0.020971079,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 648.0,
+      "sell_vs_open": 0.0,
+      "status": "ok"
+     },
+     "gross": 0.02208201892744488,
+     "market": "KRW-AXS",
+     "move": -0.030581039755351647,
+     "net": 0.02003989701150588,
+     "pair": {
+      "KRW-BTC": 0.0142652402,
+      "KRW-ETH": -0.0019568983
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "entry_ask_krw": 680617,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.0029239766081872176,
+     "market": "KRW-KAVA",
+     "move": -0.031073446327683607,
+     "net": -0.004916136495083823,
+     "pair": {
+      "KRW-BTC": 0.0142652402,
+      "KRW-ETH": -0.0019568983
+     }
     }
    ],
    "rule": "15분 −3% 이하 급락(거래대금 3배) → 1시간 보유, btc_ret_1h <= -0.01821",
-   "updated": "2026-12-05"
+   "updated": "2026-12-06"
   },
   "A-202611-02": {
    "decision": null,
@@ -1710,9 +2934,106 @@
     ]
    },
    "role": "main",
-   "rows": [],
+   "rows": [
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 170.0461763126356,
+      "buy_vs_open": 0.0002716254,
+      "entry_ask_krw": 104324043,
+      "entry_bid_krw": 13435676,
+      "exit_ask_krw": 48818542,
+      "exit_bid_krw": 10679070,
+      "net": -0.0125841867,
+      "order_buy": 170.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": -0.0127524473,
+      "order_sell": 168.0,
+      "order_sell_vs_open": -0.0059171598,
+      "order_status": "ok",
+      "sell": 168.07427376456496,
+      "sell_vs_open": -0.00547767,
+      "status": "ok"
+     },
+     "gross": -0.00588235294117645,
+     "market": "KRW-ADA",
+     "move": -0.05586592178770955,
+     "net": -0.007868601986248946,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 66.05144714765991,
+      "buy_vs_open": 0.0038213852,
+      "entry_ask_krw": 22131468,
+      "entry_bid_krw": 56851144,
+      "exit_ask_krw": 15065446,
+      "exit_bid_krw": 12299629,
+      "net": -0.0143150285,
+      "order_buy": 65.9,
+      "order_buy_vs_open": 0.0015197568,
+      "order_krw": 1000000,
+      "order_net": -0.0102527864,
+      "order_sell": 65.28959834427764,
+      "order_sell_vs_open": -0.0001592903,
+      "order_status": "ok",
+      "sell": 65.1710572883129,
+      "sell_vs_open": -0.0019746204,
+      "status": "ok"
+     },
+     "gross": -0.0075987841945288626,
+     "market": "KRW-DOGE",
+     "move": -0.0678925035360678,
+     "net": -0.009581603806527728,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 79215.46450994838,
+      "buy_vs_open": -0.0091874358,
+      "entry_ask_krw": 1475888922,
+      "entry_bid_krw": 211685819,
+      "exit_ask_krw": 101591557,
+      "exit_bid_krw": 88880810,
+      "net": 0.0035482441,
+      "order_buy": 80000.0,
+      "order_buy_vs_open": 0.0006253909,
+      "order_krw": 1000000,
+      "order_net": -0.0041213768,
+      "order_sell": 79750.00000000001,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 79576.07661941559,
+      "sell_vs_open": -0.0021808574,
+      "status": "ok"
+     },
+     "gross": -0.00250156347717323,
+     "market": "KRW-SOL",
+     "move": -0.0338368580060423,
+     "net": -0.004494567346349676,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    }
+   ],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, ret_4h <= -0.0592 그리고 btc_ret_1d <= -0.0173 [주 대상: 큰 5종목]",
-   "updated": "2026-12-05"
+   "updated": "2026-12-06"
   },
   "A-202611-02-비교": {
    "decision": null,
@@ -1947,10 +3268,370 @@
      "pair": {
       "KRW-BTC": -0.0059502455
      }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 447.0852339122851,
+      "buy_vs_open": 0.0024332599,
+      "entry_ask_krw": 3658560,
+      "entry_bid_krw": 1707200,
+      "exit_ask_krw": 1077545,
+      "exit_bid_krw": 255729,
+      "net": -0.0280332701,
+      "order_buy": 446.9400093707987,
+      "order_buy_vs_open": 0.0021076443,
+      "order_krw": 1000000,
+      "order_net": -0.0276878143,
+      "order_sell": 434.99999999999994,
+      "order_sell_vs_open": -0.0,
+      "order_status": "ok",
+      "sell": 434.9867421525992,
+      "sell_vs_open": -3.04778e-05,
+      "status": "ok"
+     },
+     "gross": -0.024663677130044803,
+     "market": "KRW-APT",
+     "move": -0.07276507276507271,
+     "net": -0.0266124010518628,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 143.0,
+      "buy_vs_open": 0.0,
+      "entry_ask_krw": 2601493,
+      "entry_bid_krw": 2419066,
+      "exit_ask_krw": 62040,
+      "exit_bid_krw": 919320,
+      "net": -0.0149715352,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 141.0,
+      "sell_vs_open": 0.0,
+      "status": "ok"
+     },
+     "gross": -0.013986013986013957,
+     "market": "KRW-ARK",
+     "move": -0.052980132450331174,
+     "net": -0.01595607190012771,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 117857,
+      "entry_bid_krw": 7322119,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 2647526,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.01447178002894356,
+     "market": "KRW-AXS",
+     "move": -0.06998654104979807,
+     "net": -0.016440867381533053,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 0,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": 0.0,
+     "market": "KRW-CELO",
+     "move": -0.05044510385756684,
+     "net": -0.0019980019980019303,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 266906,
+      "entry_bid_krw": 1208942,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 63917,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.03673469387755113,
+     "market": "KRW-CHZ",
+     "move": -0.05961538461538474,
+     "net": -0.03865929988378969,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 6201.793139899925,
+      "buy_vs_open": 0.001096552,
+      "entry_ask_krw": 837542,
+      "entry_bid_krw": 5980381,
+      "exit_ask_krw": 448868,
+      "exit_bid_krw": 4129759,
+      "net": -0.0061208195,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 6169.999999999999,
+      "sell_vs_open": -0.0,
+      "status": "ok"
+     },
+     "gross": -0.004035512510088823,
+     "market": "KRW-ETC",
+     "move": -0.05061349693251538,
+     "net": -0.006025451546032623,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 579688,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.0052631578947368585,
+     "market": "KRW-GMT",
+     "move": -0.05950413223140483,
+     "net": -0.0072506440927492255,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 402951,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 1079628,
+      "exit_bid_krw": 2150862,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.007246376811594013,
+     "market": "KRW-IQ",
+     "move": -0.051175656984785545,
+     "net": -0.009229900534248103,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 37.50475445520966,
+      "buy_vs_open": 0.0001267855,
+      "entry_ask_krw": 6128829,
+      "entry_bid_krw": 209796,
+      "exit_ask_krw": 1821590,
+      "exit_bid_krw": 3833709,
+      "net": -0.014708256,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 36.99009653772947,
+      "sell_vs_open": -0.0002676611,
+      "status": "ok"
+     },
+     "gross": -0.013333333333333308,
+     "market": "KRW-SAND",
+     "move": -0.07654320987654328,
+     "net": -0.015304695304695248,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "entry_ask_krw": 198085,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 2803706,
+      "exit_bid_krw": 108371,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.03428571428571425,
+     "market": "KRW-WAVES",
+     "move": -0.05913978494623651,
+     "net": -0.03621521335807032,
+     "pair": {
+      "KRW-BTC": -0.0153963439
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996036,
+     "exit_q": 1996040,
+     "fill": {
+      "entry_ask_krw": 20580523,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 2405859,
+      "exit_bid_krw": 569022,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.037267080745341574,
+     "market": "KRW-WAVES",
+     "move": -0.047337278106508895,
+     "net": -0.03919062304155452,
+     "pair": {
+      "KRW-BTC": -0.0174088864
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "buy": 409.93359203643496,
+      "buy_vs_open": -0.0001619706,
+      "entry_ask_krw": 660298,
+      "entry_bid_krw": 6591946,
+      "exit_ask_krw": 6990100,
+      "exit_bid_krw": 0,
+      "net": 0.0213440254,
+      "order_buy": 410.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0226715892,
+      "order_sell": 419.71485667385406,
+      "order_sell_vs_open": -0.0006789127,
+      "order_status": "ok",
+      "sell": 419.1021177197947,
+      "sell_vs_open": -0.002137815,
+      "status": "ok"
+     },
+     "gross": 0.024390243902439046,
+     "market": "KRW-APT",
+     "move": -0.030732860520094607,
+     "net": 0.022343510148388424,
+     "pair": {
+      "KRW-BTC": 0.0142652402
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "buy": 130.0,
+      "buy_vs_open": 0.0,
+      "entry_ask_krw": 0,
+      "entry_bid_krw": 29714,
+      "exit_ask_krw": 10829679,
+      "exit_bid_krw": 4717,
+      "net": 0.006685119,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 131.00000000000003,
+      "sell_vs_open": 0.0,
+      "status": "ok"
+     },
+     "gross": 0.007692307692307665,
+     "market": "KRW-ARK",
+     "move": -0.03007518796992481,
+     "net": 0.005678936448167304,
+     "pair": {
+      "KRW-BTC": 0.0142652402
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "buy": 634.0554959235905,
+      "buy_vs_open": 8.7533e-05,
+      "entry_ask_krw": 9995,
+      "entry_bid_krw": 6064731,
+      "exit_ask_krw": 574387,
+      "exit_bid_krw": 0,
+      "net": 0.020971079,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "sell": 648.0,
+      "sell_vs_open": 0.0,
+      "status": "ok"
+     },
+     "gross": 0.02208201892744488,
+     "market": "KRW-AXS",
+     "move": -0.030581039755351647,
+     "net": 0.02003989701150588,
+     "pair": {
+      "KRW-BTC": 0.0142652402
+     }
+    },
+    {
+     "day": "2026-12-05",
+     "entry_q": 1996084,
+     "exit_q": 1996088,
+     "fill": {
+      "entry_ask_krw": 680617,
+      "entry_bid_krw": 0,
+      "exit_ask_krw": 0,
+      "exit_bid_krw": 0,
+      "order_krw": 1000000,
+      "order_status": "자료 부족",
+      "status": "60초 안 체결 자료 부족"
+     },
+     "gross": -0.0029239766081872176,
+     "market": "KRW-KAVA",
+     "move": -0.031073446327683607,
+     "net": -0.004916136495083823,
+     "pair": {
+      "KRW-BTC": 0.0142652402
+     }
     }
    ],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, ret_4h <= -0.0592 그리고 btc_ret_1d <= -0.0173 [비교용: 나머지 14종목]",
-   "updated": "2026-12-05"
+   "updated": "2026-12-06"
   },
   "A-202611-02-체결": {
    "decision": null,
@@ -1958,14 +3639,143 @@
    "past": [],
    "registered": "2026-11-22",
    "role": "observe",
-   "rows": [],
+   "rows": [
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 170.0461763126356,
+      "buy_vs_open": 0.0002716254,
+      "entry_ask_krw": 104324043,
+      "entry_bid_krw": 13435676,
+      "exit_ask_krw": 48818542,
+      "exit_bid_krw": 10679070,
+      "net": -0.0125841867,
+      "order_buy": 170.0,
+      "order_buy_vs_open": 0.0,
+      "order_krw": 1000000,
+      "order_net": -0.0127524473,
+      "order_sell": 168.0,
+      "order_sell_vs_open": -0.0059171598,
+      "order_status": "ok",
+      "sell": 168.07427376456496,
+      "sell_vs_open": -0.00547767,
+      "status": "ok"
+     },
+     "gross": -0.00588235294117645,
+     "market": "KRW-ADA",
+     "move": -0.05586592178770955,
+     "net": -0.007868601986248946,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 66.05144714765991,
+      "buy_vs_open": 0.0038213852,
+      "entry_ask_krw": 22131468,
+      "entry_bid_krw": 56851144,
+      "exit_ask_krw": 15065446,
+      "exit_bid_krw": 12299629,
+      "net": -0.0143150285,
+      "order_buy": 65.9,
+      "order_buy_vs_open": 0.0015197568,
+      "order_krw": 1000000,
+      "order_net": -0.0102527864,
+      "order_sell": 65.28959834427764,
+      "order_sell_vs_open": -0.0001592903,
+      "order_status": "ok",
+      "sell": 65.1710572883129,
+      "sell_vs_open": -0.0019746204,
+      "status": "ok"
+     },
+     "gross": -0.0075987841945288626,
+     "market": "KRW-DOGE",
+     "move": -0.0678925035360678,
+     "net": -0.009581603806527728,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 79215.46450994838,
+      "buy_vs_open": -0.0091874358,
+      "entry_ask_krw": 1475888922,
+      "entry_bid_krw": 211685819,
+      "exit_ask_krw": 101591557,
+      "exit_bid_krw": 88880810,
+      "net": 0.0035482441,
+      "order_buy": 80000.0,
+      "order_buy_vs_open": 0.0006253909,
+      "order_krw": 1000000,
+      "order_net": -0.0041213768,
+      "order_sell": 79750.00000000001,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 79576.07661941559,
+      "sell_vs_open": -0.0021808574,
+      "status": "ok"
+     },
+     "gross": -0.00250156347717323,
+     "market": "KRW-SOL",
+     "move": -0.0338368580060423,
+     "net": -0.004494567346349676,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    },
+    {
+     "day": "2026-12-04",
+     "entry_q": 1996028,
+     "exit_q": 1996032,
+     "fill": {
+      "buy": 1007.086195505182,
+      "buy_vs_open": -0.0018967339,
+      "entry_ask_krw": 952711800,
+      "entry_bid_krw": 420515123,
+      "exit_ask_krw": 268343196,
+      "exit_bid_krw": 529384645,
+      "net": 0.0102780007,
+      "order_buy": 1008.9999999999999,
+      "order_buy_vs_open": -0.0,
+      "order_krw": 1000000,
+      "order_net": 0.0069212173,
+      "order_sell": 1017.0,
+      "order_sell_vs_open": 0.0,
+      "order_status": "ok",
+      "sell": 1018.454974083298,
+      "sell_vs_open": 0.001430653,
+      "status": "ok"
+     },
+     "gross": 0.007928642220019766,
+     "market": "KRW-XRP",
+     "move": -0.03259827420901251,
+     "net": 0.005914798779020902,
+     "pair": {
+      "KRW-BTC": -0.0153963439,
+      "KRW-ETH": -0.0094971533
+     }
+    }
+   ],
    "rule": "15분 −3% 이하 급락(거래대금 조건 없음) → 1시간 보유, 조건 없음 [체결 관찰: 큰 5종목의 15분 −3% 급락 전부]",
-   "updated": "2026-12-05"
+   "updated": "2026-12-06"
   }
  },
  "conditions": {
-  "added": 24,
-  "events": 76,
+  "added": 13,
+  "events": 89,
   "missing": [],
   "no5m": [],
   "past": {
@@ -2187,7 +3997,7 @@
   "since": "2026-11-21",
   "table": [
    {
-    "days": 5,
+    "days": 6,
     "down": null,
     "key": "1",
     "label": "1번 BTC 직접 (1시간 −1.821% 이하로 처음 내려간 봉)",
@@ -2197,12 +4007,12 @@
      null,
      null
     ],
-    "n": 16,
+    "n": 20,
     "ok": false,
     "up": null
    },
    {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "2",
     "label": "2번 알트 급락 + 그때 BTC 1시간 −1.821% 이하",
@@ -2212,12 +4022,12 @@
      null,
      null
     ],
-    "n": 19,
+    "n": 27,
     "ok": false,
     "up": null
    },
    {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "2x3",
     "label": "2번 + 거래대금 3배 이상",
@@ -2227,12 +4037,12 @@
      null,
      null
     ],
-    "n": 18,
+    "n": 24,
     "ok": false,
     "up": null
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "3",
     "label": "3번 BTC 신호 뒤 15~60분의 알트 급락",
@@ -2242,24 +4052,24 @@
      null,
      null
     ],
-    "n": 5,
+    "n": 12,
     "ok": false,
     "up": null
    },
    {
-    "days": 10,
+    "days": 11,
     "down": -0.036437,
     "key": "4",
     "label": "4번 BTC 조건 없는 알트 급락 (BTC 1시간 > −1.821%)",
     "means": [
-     -0.004839308333333334,
-     -0.005259463888888889,
-     -0.014397847222222222,
-     -0.016222544444444445
+     -0.005751643939393939,
+     -0.004377603535353536,
+     -0.010929224747474747,
+     -0.013173404040404041
     ],
-    "n": 41,
+    "n": 42,
     "ok": true,
-    "up": 0.022059
+    "up": 0.023175
    },
    {
     "days": 10,
@@ -2277,7 +4087,7 @@
     "up": 0.022059
    },
    {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "co",
     "label": "구분: 동반",
@@ -2287,15 +4097,90 @@
      null,
      null
     ],
-    "n": 18,
+    "n": 19,
+    "ok": false,
+    "up": null
+   },
+   {
+    "days": 4,
+    "down": null,
+    "key": "lag",
+    "label": "구분: 후행",
+    "means": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "n": 12,
+    "ok": false,
+    "up": null
+   },
+   {
+    "days": 10,
+    "down": -0.045755000000000004,
+    "key": "alone",
+    "label": "구분: 알트만",
+    "means": [
+     -0.0060728520833333325,
+     -0.0069836291666666665,
+     -0.011469122916666666,
+     -0.012587689583333334
+    ],
+    "n": 38,
+    "ok": true,
+    "up": 0.023774499999999997
+   },
+   {
+    "days": 11,
+    "down": -0.044266,
+    "key": "5a",
+    "label": "5번 알트 급락 전체 — ① 바로 진입",
+    "means": [
+     -0.005412474761904763,
+     -0.0054495043001443,
+     -0.01269642147186147,
+     -0.011531527734487734
+    ],
+    "n": 69,
+    "ok": true,
+    "up": 0.018349
+   },
+   {
+    "days": 11,
+    "down": -0.044266,
+    "key": "5b",
+    "label": "5번 알트 급락 전체 — ② 반등 확인 뒤 진입 (미진입 0건은 0)",
+    "means": [
+     null,
+     null,
+     null,
+     -0.009810406204906207
+    ],
+    "n": 69,
+    "ok": true,
+    "up": 0.018349
+   },
+   {
+    "days": 2,
+    "down": null,
+    "key": "6-2-lo",
+    "label": "6번 2번 중 BTC 보다 가장 더 빠짐 (차 ≤ -2.9%)",
+    "means": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "n": 13,
     "ok": false,
     "up": null
    },
    {
     "days": 3,
     "down": null,
-    "key": "lag",
-    "label": "구분: 후행",
+    "key": "6-2-mid",
+    "label": "6번 2번 중 중간",
     "means": [
      null,
      null,
@@ -2307,82 +4192,7 @@
     "up": null
    },
    {
-    "days": 9,
-    "down": null,
-    "key": "alone",
-    "label": "구분: 알트만",
-    "means": [
-     null,
-     null,
-     null,
-     null
-    ],
-    "n": 37,
-    "ok": false,
-    "up": null
-   },
-   {
-    "days": 10,
-    "down": -0.047917,
-    "key": "5a",
-    "label": "5번 알트 급락 전체 — ① 바로 진입",
-    "means": [
-     -0.004889770238095239,
-     -0.006857678730158729,
-     -0.015427527619047619,
-     -0.014443316507936507
-    ],
-    "n": 60,
-    "ok": true,
-    "up": 0.0161455
-   },
-   {
-    "days": 10,
-    "down": -0.047917,
-    "key": "5b",
-    "label": "5번 알트 급락 전체 — ② 반등 확인 뒤 진입 (미진입 0건은 0)",
-    "means": [
-     null,
-     null,
-     null,
-     -0.011785286825396828
-    ],
-    "n": 60,
-    "ok": true,
-    "up": 0.0161455
-   },
-   {
-    "days": 1,
-    "down": null,
-    "key": "6-2-lo",
-    "label": "6번 2번 중 BTC 보다 가장 더 빠짐 (차 ≤ -2.9%)",
-    "means": [
-     null,
-     null,
-     null,
-     null
-    ],
-    "n": 11,
-    "ok": false,
-    "up": null
-   },
-   {
-    "days": 2,
-    "down": null,
-    "key": "6-2-mid",
-    "label": "6번 2번 중 중간",
-    "means": [
-     null,
-     null,
-     null,
-     null
-    ],
-    "n": 4,
-    "ok": false,
-    "up": null
-   },
-   {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "6-2-hi",
     "label": "6번 2번 중 덜 빠짐 (차 > -1.8%)",
@@ -2392,7 +4202,7 @@
      null,
      null
     ],
-    "n": 4,
+    "n": 9,
     "ok": false,
     "up": null
    },
@@ -2427,7 +4237,7 @@
     "up": null
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "6-4-hi",
     "label": "6번 4번 중 덜 빠짐 (차 > -3.1%)",
@@ -2437,15 +4247,30 @@
      null,
      null
     ],
-    "n": 3,
+    "n": 4,
+    "ok": false,
+    "up": null
+   },
+   {
+    "days": 2,
+    "down": null,
+    "key": "7-2-a",
+    "label": "7번 2번 중 거래대금 1.5배 미만",
+    "means": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "n": 2,
     "ok": false,
     "up": null
    },
    {
     "days": 1,
     "down": null,
-    "key": "7-2-a",
-    "label": "7번 2번 중 거래대금 1.5배 미만",
+    "key": "7-2-b",
+    "label": "7번 2번 중 1.5~3배",
     "means": [
      null,
      null,
@@ -2457,22 +4282,7 @@
     "up": null
    },
    {
-    "days": 0,
-    "down": null,
-    "key": "7-2-b",
-    "label": "7번 2번 중 1.5~3배",
-    "means": [
-     null,
-     null,
-     null,
-     null
-    ],
-    "n": 0,
-    "ok": false,
-    "up": null
-   },
-   {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "7-2-c",
     "label": "7번 2번 중 3~6배",
@@ -2482,12 +4292,12 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 2,
     "ok": false,
     "up": null
    },
    {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "7-2-d",
     "label": "7번 2번 중 6배 이상",
@@ -2497,12 +4307,12 @@
      null,
      null
     ],
-    "n": 18,
+    "n": 22,
     "ok": false,
     "up": null
    },
    {
-    "days": 0,
+    "days": 1,
     "down": null,
     "key": "7-4-a",
     "label": "7번 4번 중 거래대금 1.5배 미만",
@@ -2512,7 +4322,7 @@
      null,
      null
     ],
-    "n": 0,
+    "n": 1,
     "ok": false,
     "up": null
    },
@@ -2577,7 +4387,7 @@
     "up": null
    },
    {
-    "days": 5,
+    "days": 6,
     "down": null,
     "key": "8-1-dn",
     "label": "8번 1번 중 BTC 24시간 수익 ≤ 0",
@@ -2587,7 +4397,7 @@
      null,
      null
     ],
-    "n": 16,
+    "n": 20,
     "ok": false,
     "up": null
    },
@@ -2607,7 +4417,7 @@
     "up": null
    },
    {
-    "days": 2,
+    "days": 3,
     "down": null,
     "key": "8-2-dn",
     "label": "8번 2번 중 BTC 24시간 수익 ≤ 0",
@@ -2617,7 +4427,7 @@
      null,
      null
     ],
-    "n": 19,
+    "n": 27,
     "ok": false,
     "up": null
    },
@@ -2637,7 +4447,7 @@
     "up": null
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "8-3-dn",
     "label": "8번 3번 중 BTC 24시간 수익 ≤ 0",
@@ -2647,7 +4457,7 @@
      null,
      null
     ],
-    "n": 5,
+    "n": 12,
     "ok": false,
     "up": null
    },
@@ -2667,7 +4477,7 @@
     "up": null
    },
    {
-    "days": 7,
+    "days": 8,
     "down": null,
     "key": "8-4-dn",
     "label": "8번 4번 중 BTC 24시간 수익 ≤ 0",
@@ -2677,7 +4487,7 @@
      null,
      null
     ],
-    "n": 29,
+    "n": 30,
     "ok": false,
     "up": null
    },
@@ -2697,22 +4507,22 @@
     "up": null
    },
    {
-    "days": 10,
-    "down": -0.045755000000000004,
+    "days": 11,
+    "down": -0.036437,
     "key": "rest14",
     "label": "나머지 14종목의 급락",
     "means": [
-     -0.004841394480519482,
-     -0.006888224386724385,
-     -0.015511515295815296,
-     -0.014561473881673882
+     -0.005368496800472256,
+     -0.00547727307884035,
+     -0.012772773905286632,
+     -0.011638943528794438
     ],
-    "n": 56,
+    "n": 65,
     "ok": true,
-    "up": 0.017758000000000003
+    "up": 0.020468
    },
    {
-    "days": 3,
+    "days": 4,
     "down": null,
     "key": "combo",
     "label": "4시간 조건 + BTC24 조건 (등록 규칙의 조합)",
@@ -2722,7 +4532,7 @@
      null,
      null
     ],
-    "n": 17,
+    "n": 23,
     "ok": false,
     "up": null
    },
@@ -2757,7 +4567,7 @@
     "up": null
    },
    {
-    "days": 5,
+    "days": 6,
     "down": null,
     "key": "b24-only",
     "label": "BTC24 조건만 (4시간 조건은 못 채움)",
@@ -2767,7 +4577,7 @@
      null,
      null
     ],
-    "n": 22,
+    "n": 25,
     "ok": false,
     "up": null
    },
@@ -2787,22 +4597,22 @@
     "up": null
    },
    {
-    "days": 10,
-    "down": -0.0555455,
+    "days": 11,
+    "down": -0.047475,
     "key": "day-first",
     "label": "그 종목의 그날(UTC) 첫 급락",
     "means": [
-     -0.0017183166666666666,
-     -0.0057285838888888885,
-     -0.013903524444444443,
-     -0.008586816111111109
+     -0.0029846363636363634,
+     -0.004645576262626262,
+     -0.011975363131313128,
+     -0.006715211616161614
     ],
-    "n": 36,
+    "n": 42,
     "ok": true,
-    "up": 0.0148955
+    "up": 0.015629
    },
    {
-    "days": 6,
+    "days": 7,
     "down": null,
     "key": "day-repeat",
     "label": "그 종목의 그날 두 번째 이후 급락",
@@ -2812,19 +4622,26 @@
      null,
      null
     ],
-    "n": 24,
+    "n": 27,
     "ok": false,
     "up": null
    }
   ],
-  "through": "2026-12-05"
+  "through": "2026-12-06"
  },
- "last_ok": "2026-12-05",
- "last_run": "2026-12-05",
+ "last_ok": "2026-12-06",
+ "last_run": "2026-12-06",
  "market_flags": {
   "added": 20,
-  "day": "2026-12-05",
+  "day": "2026-12-06",
   "flagged": [
+   {
+    "caution": [
+     "DEPOSIT_AMOUNT_SOARING"
+    ],
+    "market": "KRW-DOGE",
+    "warning": false
+   },
    {
     "caution": [],
     "market": "KRW-WAVES",
@@ -2832,24 +4649,10 @@
    },
    {
     "caution": [
-     "CONCENTRATION_OF_SMALL_ACCOUNTS"
-    ],
-    "market": "KRW-APT",
-    "warning": false
-   },
-   {
-    "caution": [
      "GLOBAL_PRICE_DIFFERENCES"
     ],
     "market": "KRW-KAVA",
     "warning": true
-   },
-   {
-    "caution": [
-     "DEPOSIT_AMOUNT_SOARING"
-    ],
-    "market": "KRW-ALGO",
-    "warning": false
    }
   ],
   "unlisted": []
@@ -2865,105 +4668,601 @@
   ]
  },
  "new": {
-  "day": "2026-12-05",
+  "day": "2026-12-06",
   "items": [
    {
-    "fill": -0.0089058701,
+    "fill": -0.0125723059,
+    "item": "급락 반등",
+    "market": "BTC",
+    "net": -0.007818190843325468,
+    "order": -0.007801786,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": -0.0344637503,
     "item": "급락 반등",
     "market": "ETH",
-    "net": -0.005958842508873907,
-    "order": -0.0055611464,
-    "when": "12/05 07:55"
+    "net": -0.03659916366569427,
+    "order": -0.0365082026,
+    "when": "12/05 21:30"
    },
    {
-    "fill": -0.0055867995,
+    "fill": -0.0162680105,
+    "item": "급락 반등",
+    "market": "BTC",
+    "net": -0.01616728000782519,
+    "order": -0.0147111711,
+    "when": "12/05 21:35"
+   },
+   {
+    "fill": 0.0143206201,
     "item": "급락 반등",
     "market": "SOL",
-    "net": -0.003870426009262795,
-    "order": -0.0038714068,
+    "net": 0.014679838877699858,
+    "order": 0.0157094979,
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": 0.0368159501,
+    "item": "급락 반등",
+    "market": "ETH",
+    "net": 0.03770623900386649,
+    "order": 0.0375735247,
+    "when": "12/05 22:35"
+   },
+   {
+    "fill": 0.0055396461,
+    "item": "급락 반등 변형 −5%",
+    "market": "ETH",
+    "net": 0.006845363044630348,
+    "order": 0.0071744433,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": 0.0040903675,
+    "item": "급락 반등 변형 −5%",
+    "market": "SOL",
+    "net": 0.006302718394849194,
+    "order": 0.0066703692,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": 0.0078088042,
+    "item": "급락 반등 변형 −5%",
+    "market": "XRP",
+    "net": 0.009002020024064139,
+    "order": 0.0090105248,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": 0.0088033637,
+    "item": "급락 반등 변형 −5%",
+    "market": "BTC",
+    "net": 0.027035212651675744,
+    "order": 0.0274461091,
+    "when": "12/05 08:10"
+   },
+   {
+    "fill": -0.0436796036,
+    "item": "급락 반등 변형 −5%",
+    "market": "ETH",
+    "net": -0.04321102471336957,
+    "order": -0.0412815912,
+    "when": "12/05 21:35"
+   },
+   {
+    "fill": 0.0055396461,
+    "item": "급락 반등 변형 −6%",
+    "market": "ETH",
+    "net": 0.006845363044630348,
+    "order": 0.0071744433,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": 0.0040903675,
+    "item": "급락 반등 변형 −6%",
+    "market": "SOL",
+    "net": 0.006302718394849194,
+    "order": 0.0066703692,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": 0.0078088042,
+    "item": "급락 반등 변형 −6%",
+    "market": "XRP",
+    "net": 0.009002020024064139,
+    "order": 0.0090105248,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": 0.0088033637,
+    "item": "급락 반등 변형 −6%",
+    "market": "BTC",
+    "net": 0.027035212651675744,
+    "order": 0.0274461091,
+    "when": "12/05 08:10"
+   },
+   {
+    "fill": 0.0108972464,
+    "item": "급락 반등 변형 −6%",
+    "market": "ETH",
+    "net": 0.01154789167312309,
+    "order": 0.0114905874,
+    "when": "12/05 22:05"
+   },
+   {
+    "fill": -0.0424841047,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "ETH",
+    "net": -0.04041082961865816,
+    "order": -0.040026917,
     "when": "12/05 07:55"
    },
    {
-    "fill": 0.0006934125,
-    "item": "급락 반등",
+    "fill": -0.0420922514,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "SOL",
+    "net": -0.041943047571565306,
+    "order": -0.042272947,
+    "when": "12/05 07:55"
+   },
+   {
+    "fill": -0.0243458031,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "XRP",
+    "net": -0.02178000394055879,
+    "order": -0.0215096947,
+    "when": "12/05 07:55"
+   },
+   {
+    "fill": -0.0403499313,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "BTC",
+    "net": -0.03799621548643961,
+    "order": -0.0375737509,
+    "when": "12/05 08:05"
+   },
+   {
+    "fill": -0.0350429135,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "ETH",
+    "net": -0.036057623004460915,
+    "order": -0.0365082026,
+    "when": "12/05 21:30"
+   },
+   {
+    "fill": -0.0005226428,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "BTC",
+    "net": 0.0005666619789070904,
+    "order": 0.0023020582,
+    "when": "12/05 21:35"
+   },
+   {
+    "fill": 0.0254929097,
+    "item": "급락 반등 변형 4시간 보유",
+    "market": "SOL",
+    "net": 0.024686543403121153,
+    "order": 0.0257263569,
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": -0.0125841867,
+    "item": "후보 A-202611-01",
+    "market": "ADA",
+    "net": -0.007868601986248946,
+    "order": -0.0127524473,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0280332701,
+    "item": "후보 A-202611-01",
+    "market": "APT",
+    "net": -0.0266124010518628,
+    "order": -0.0276878143,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0149715352,
+    "item": "후보 A-202611-01",
+    "market": "ARK",
+    "net": -0.01595607190012771,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "AXS",
+    "net": -0.016440867381533053,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "CELO",
+    "net": -0.0019980019980019303,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "CHZ",
+    "net": -0.03865929988378969,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0143150285,
+    "item": "후보 A-202611-01",
+    "market": "DOGE",
+    "net": -0.009581603806527728,
+    "order": -0.0102527864,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0061208195,
+    "item": "후보 A-202611-01",
+    "market": "ETC",
+    "net": -0.006025451546032623,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "GMT",
+    "net": -0.0072506440927492255,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "IQ",
+    "net": -0.009229900534248103,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "POL",
+    "net": -0.010159233290074177,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.014708256,
+    "item": "후보 A-202611-01",
+    "market": "SAND",
+    "net": -0.015304695304695248,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": 0.0035482441,
+    "item": "후보 A-202611-01",
+    "market": "SOL",
+    "net": -0.004494567346349676,
+    "order": -0.0041213768,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "WAVES",
+    "net": -0.03621521335807032,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": 0.0102780007,
+    "item": "후보 A-202611-01",
     "market": "XRP",
     "net": 0.005914798779020902,
-    "order": 0.0059311276,
-    "when": "12/05 07:55"
+    "order": 0.0069212173,
+    "when": "12/05 08:00"
    },
    {
-    "fill": 0.0047428734,
-    "item": "후보 A-202611-02-비교",
+    "fill": 0.0028492699,
+    "item": "후보 A-202611-01",
+    "market": "BTC",
+    "net": 0.006131146308333335,
+    "order": 0.0055544987,
+    "when": "12/05 08:15"
+   },
+   {
+    "fill": 0.051532317,
+    "item": "후보 A-202611-01",
     "market": "ALGO",
-    "net": 0.013843299557585453,
+    "net": 0.05941750557135195,
     "order": "자료 부족",
-    "when": "12/05 04:00"
+    "when": "12/05 10:30"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "ALGO",
+    "net": 0.01954160946966721,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": 0.0213440254,
+    "item": "후보 A-202611-01",
+    "market": "APT",
+    "net": 0.022343510148388424,
+    "order": 0.0226715892,
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": 0.006685119,
+    "item": "후보 A-202611-01",
+    "market": "ARK",
+    "net": 0.005678936448167304,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": 0.020971079,
+    "item": "후보 A-202611-01",
+    "market": "AXS",
+    "net": 0.02003989701150588,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-01",
+    "market": "KAVA",
+    "net": -0.004916136495083823,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": -0.0125841867,
+    "item": "후보 A-202611-02",
+    "market": "ADA",
+    "net": -0.007868601986248946,
+    "order": -0.0127524473,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0143150285,
+    "item": "후보 A-202611-02",
+    "market": "DOGE",
+    "net": -0.009581603806527728,
+    "order": -0.0102527864,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": 0.0035482441,
+    "item": "후보 A-202611-02",
+    "market": "SOL",
+    "net": -0.004494567346349676,
+    "order": -0.0041213768,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0280332701,
+    "item": "후보 A-202611-02-비교",
+    "market": "APT",
+    "net": -0.0266124010518628,
+    "order": -0.0276878143,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0149715352,
+    "item": "후보 A-202611-02-비교",
+    "market": "ARK",
+    "net": -0.01595607190012771,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "AXS",
+    "net": -0.016440867381533053,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "CELO",
+    "net": -0.0019980019980019303,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "CHZ",
+    "net": -0.03865929988378969,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0061208195,
+    "item": "후보 A-202611-02-비교",
+    "market": "ETC",
+    "net": -0.006025451546032623,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "GMT",
+    "net": -0.0072506440927492255,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "IQ",
+    "net": -0.009229900534248103,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.014708256,
+    "item": "후보 A-202611-02-비교",
+    "market": "SAND",
+    "net": -0.015304695304695248,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "WAVES",
+    "net": -0.03621521335807032,
+    "order": "자료 부족",
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "WAVES",
+    "net": -0.03919062304155452,
+    "order": "자료 부족",
+    "when": "12/05 10:00"
+   },
+   {
+    "fill": 0.0213440254,
+    "item": "후보 A-202611-02-비교",
+    "market": "APT",
+    "net": 0.022343510148388424,
+    "order": 0.0226715892,
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": 0.006685119,
+    "item": "후보 A-202611-02-비교",
+    "market": "ARK",
+    "net": 0.005678936448167304,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": 0.020971079,
+    "item": "후보 A-202611-02-비교",
+    "market": "AXS",
+    "net": 0.02003989701150588,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": "60초 안 체결 자료 부족",
+    "item": "후보 A-202611-02-비교",
+    "market": "KAVA",
+    "net": -0.004916136495083823,
+    "order": "자료 부족",
+    "when": "12/05 22:00"
+   },
+   {
+    "fill": -0.0125841867,
+    "item": "후보 A-202611-02-체결",
+    "market": "ADA",
+    "net": -0.007868601986248946,
+    "order": -0.0127524473,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": -0.0143150285,
+    "item": "후보 A-202611-02-체결",
+    "market": "DOGE",
+    "net": -0.009581603806527728,
+    "order": -0.0102527864,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": 0.0035482441,
+    "item": "후보 A-202611-02-체결",
+    "market": "SOL",
+    "net": -0.004494567346349676,
+    "order": -0.0041213768,
+    "when": "12/05 08:00"
+   },
+   {
+    "fill": 0.0102780007,
+    "item": "후보 A-202611-02-체결",
+    "market": "XRP",
+    "net": 0.005914798779020902,
+    "order": 0.0069212173,
+    "when": "12/05 08:00"
    }
   ]
  },
  "observation": {
-  "as_of": "2026-12-05",
+  "as_of": "2026-12-06",
   "events": {
    "BREAKOUT": {
     "28": [
-     143,
-     -0.010023409500068622
+     145,
+     -0.009570501877093787
     ],
     "7": [
-     35,
-     -0.011097369849450426
+     36,
+     -0.007184714013341731
     ]
    },
    "CRASH": {
     "28": [
-     58,
-     -0.014677919739770002
+     80,
+     -0.01153705788932025
     ],
     "7": [
-     12,
-     -0.009227297843008936
+     31,
+     -0.0044234158301856945
     ]
    },
    "SURGE": {
     "28": [
-     67,
-     -0.018933493633294926
+     71,
+     -0.017322011392401887
     ],
     "7": [
-     15,
-     -0.023894964316650384
+     17,
+     -0.010365583278746463
     ]
    }
   },
   "events0": {
    "BREAKOUT": {
     "28": [
-     203,
-     -0.007744885334457271
+     204,
+     -0.0075748326123267
     ],
     "7": [
-     48,
-     -0.008800685164626225
+     50,
+     -0.006347090264811053
     ]
    },
    "CRASH": {
     "28": [
-     64,
-     -0.013736840077071249
+     88,
+     -0.010865174056834358
     ],
     "7": [
-     14,
-     -0.008708077992502243
+     35,
+     -0.004389819266988131
     ]
    },
    "SURGE": {
     "28": [
-     70,
-     -0.018331944117069416
+     76,
+     -0.016474810660619527
     ],
     "7": [
-     16,
-     -0.02388569520800196
+     20,
+     -0.010374618044970845
     ]
    }
   },
