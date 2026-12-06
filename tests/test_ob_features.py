@@ -42,7 +42,7 @@ class ObFeatures(unittest.TestCase):
     def test_steady_book(self):
         r = row(ob_features.features(steady(), M, [T0]), 0)
         self.assertEqual(r["ok"], 1)
-        self.assertEqual(len(ob_features.NAMES), 88)
+        self.assertEqual(len(ob_features.NAMES), 106)
         self.assertAlmostEqual(r["spr_now"], 1 / 1000.5 * 1e4, places=6)      # 스프레드 1원, 중간가 1000.5
         self.assertAlmostEqual(r["spr_ticks"], 1.0)                           # 한 칸
         self.assertAlmostEqual(r["spr_1m_rel"], 1.0)                          # 기준선과 같다
@@ -126,6 +126,41 @@ class ObFeatures(unittest.TestCase):
         r = row(ob_features.features(still, M, [T0]), 0)                                  # 회복하지 못한 경우
         self.assertEqual((r["bid15_recovered"], round(r["bid15_back"], 9), round(r["bid15_left"], 9)), (0.0, 0.0, 0.2))
         self.assertAlmostEqual(r["obi15_chg"], 0.0, places=9)                             # 6분 전부터 같은 상태 → 변화 없음
+
+    def test_deep_levels_and_walls(self):
+        t = END - 30000
+        base = [x for x in steady() if x["recv_ts"] < t]
+        # (1) 6 ~ 15단 매수 잔량이 체결 없이 절반으로 — 뒤쪽 호가가 빠졌다
+        L = base + [ob(x, sizes_b=[10.0] * 5 + [5.0] * 10) for x in range(t, END + 1, 1000)]
+        r = row(ob_features.features(L, M, [T0]), 0)
+        deep = sum((1000 - i) * 10.0 for i in range(5, 15))
+        self.assertAlmostEqual(r["deep_bid_chg"], -0.25, places=3)             # 1분 평균은 75%, 그 앞 5분은 100%
+        self.assertAlmostEqual(r["net_deep_bid"], -0.5, places=9)              # 추가 0 − 취소(절반)
+        self.assertAlmostEqual(r["net_bid"], 0.0)                              # 1 ~ 5단은 그대로
+        self.assertAlmostEqual(r["deep_ask_chg"], 0.0)
+        self.assertAlmostEqual(r["obi_deep_now"], (deep / 2 - sum((1001 + i) * 10.0 for i in range(5, 15))) / (deep / 2 + sum((1001 + i) * 10.0 for i in range(5, 15))), places=9)
+        self.assertAlmostEqual(r["far_bid_chg"], (150 * 0.5 + 100 * 0.5) / 150 - 1, places=3)   # total − 15단 합도 같이 줄었다(수량)
+        # (2) 매수 8단의 벽(500개)이 체결 없이 50개로 — 가짜 벽이 빠진 것
+        wall = [10.0] * 7 + [500.0] + [10.0] * 7
+        Lw = [ob(x["recv_ts"], sizes_b=wall) for x in base] + [ob(x, sizes_b=[10.0] * 7 + [50.0] + [10.0] * 7) for x in range(t, END + 1, 1000)]
+        r = row(ob_features.features(Lw, M, [T0]), 0)
+        bv15 = sum((1000 - i) * q for i, q in enumerate(wall))
+        self.assertEqual(r["wall_bid_pulled"], 1.0)                            # 줄어든 것이 모두 취소
+        self.assertAlmostEqual(r["wall_bid_cxl_rel"], 450 * 993.0 / bv15, places=9)
+        self.assertAlmostEqual(r["wall_bid_age"], (END - (BASE_A - 60000)) / 1000.0, places=6)   # 벽은 같은 가격에 계속 있었다(줄어도 아직 가장 큰 단)
+        self.assertEqual(r["wall_bid_step_5m"], 0.0)
+        self.assertEqual(r["wall_ask_age"], 0.0)                               # 매도 쪽에는 벽이 없다
+        # (3) 같은 벽이 체결로 깎인 경우 — 진짜로 받아낸 것
+        Lh = [ob(x["recv_ts"], sizes_b=wall) for x in base] + [tr(t - 300, 993.0, 450.0, -1, 1), ob(t, sizes_b=[10.0] * 7 + [50.0] + [10.0] * 7, lag=100)]
+        Lh += [ob(x, sizes_b=[10.0] * 7 + [50.0] + [10.0] * 7) for x in range(t + 1000, END + 1, 1000)]
+        r = row(ob_features.features(Lh, M, [T0]), 0)
+        self.assertEqual(r["wall_bid_pulled"], 0.0)
+        # (4) 벽이 한 칸 아래로 옮겨 감
+        moved = [10.0] * 8 + [500.0] + [10.0] * 6
+        Lm = [ob(x["recv_ts"], sizes_b=wall) for x in base] + [ob(x, sizes_b=moved) for x in range(t, END + 1, 1000)]
+        r = row(ob_features.features(Lm, M, [T0]), 0)
+        self.assertEqual(r["wall_bid_step_5m"], -1.0)
+        self.assertAlmostEqual(r["wall_bid_age"], 30.0, places=6)              # 새 가격의 벽은 30초 됐다
 
     def test_gap_marks_rows_but_keeps_them(self):
         L = steady(until_j=4)

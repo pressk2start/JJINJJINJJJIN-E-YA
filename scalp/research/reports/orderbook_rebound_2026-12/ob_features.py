@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """호가 지표 — 고문 판정 2026-12-05 ②·③. 녹화 줄(ws_recorder.py 형식)과 사건 시작 분 t0 를 받아 판단 시점마다 지표를 낸다.
 
-지표 88개의 뜻은 plan.md 의 표와 같다(이름표 FINAL: 이름, 갈래, 판정 12/05 ② 목록의 번호). 여기서는 계산 규칙만 적는다.
+지표 106개의 뜻은 plan.md 의 표와 같다(이름표 FINAL: 이름, 갈래, 판정 12/05 ② 목록의 번호). 여기서는 계산 규칙만 적는다.
 
 시각 [정함, 녹화 자료를 보기 전]
   판단 시각 d = 판단 시점 분의 끝(밀리초). 수신 시각 recv_ts ≤ d 인 줄만 쓴다. 창 W10·W60·W300 = (d − 10초·60초·300초, d].
@@ -60,6 +60,12 @@ FINAL = (
     ("buy_share_near_low", "체결과 호가", "D12"),
     ("swept", "급락 전체", "E1"), ("ask_above_min", "급락 전체", "E3"), ("ask_above_cov", "급락 전체", "E4"),
     ("combo_spread_depth", "급락 전체", "E7"), ("combo_impact_low", "급락 전체", "E8"),
+    # 깊은 호가와 벽의 움직임 — 사용자 지시 2026-12-06 (1호가만 보지 말고 뒤쪽 호가의 변화와 가짜 벽까지). 녹화 자료를 보기 전에 더했다.
+    ("obi_deep_now", "깊은 호가·벽", ""), ("obi_deep_chg", "깊은 호가·벽", ""), ("deep_bid_chg", "깊은 호가·벽", ""), ("deep_ask_chg", "깊은 호가·벽", ""),
+    ("far_bid_chg", "깊은 호가·벽", ""), ("far_ask_chg", "깊은 호가·벽", ""),
+    ("cxl_deep_bid_rel", "깊은 호가·벽", ""), ("cxl_deep_ask_rel", "깊은 호가·벽", ""), ("net_deep_bid", "깊은 호가·벽", ""), ("net_deep_ask", "깊은 호가·벽", ""),
+    ("wall_bid_age", "깊은 호가·벽", ""), ("wall_ask_age", "깊은 호가·벽", ""), ("wall_bid_step_5m", "깊은 호가·벽", ""), ("wall_ask_step_5m", "깊은 호가·벽", ""),
+    ("wall_bid_pulled", "깊은 호가·벽", ""), ("wall_ask_pulled", "깊은 호가·벽", ""), ("wall_bid_cxl_rel", "깊은 호가·벽", ""), ("wall_ask_cxl_rel", "깊은 호가·벽", ""),
 )
 NAMES = [x[0] for x in FINAL]
 FAMILY = {x[0]: x[1] for x in FINAL}
@@ -203,6 +209,8 @@ def _prepare(O, T):
         sb, sa = bv[:, :k].sum(1), av[:, :k].sum(1)
         S.add("obi%d" % k, _div(sb - sa, sb + sa))
     S.add("bv15", bv.sum(1)); S.add("av15", av.sum(1)); S.add("bv5", bv[:, :5].sum(1)); S.add("av5", av[:, :5].sum(1))
+    bvd, avd = bv[:, 5:].sum(1), av[:, 5:].sum(1)                        # 6 ~ 15단
+    S.add("bvd", bvd); S.add("avd", avd); S.add("obid", _div(bvd - avd, bvd + avd))
     S.add("bv1", bv[:, 0]); S.add("av1", av[:, 0])
     for x, tag in ((0.005, "05"), (0.01, "1")):
         inb, ina = bp >= (mid * (1 - x))[:, None], ap <= (mid * (1 + x))[:, None]
@@ -212,6 +220,7 @@ def _prepare(O, T):
         S.add("covb" + tag, (bp[:, -1] <= mid * (1 - x)).astype(float)); S.add("cova" + tag, (ap[:, -1] >= mid * (1 + x)).astype(float))
     fb, fa = O["tb"] - bs.sum(1), O["ta"] - as_.sum(1)                    # 16 ~ 30단, 수량
     S.add("obi_far", _div(fb - fa, fb + fa))
+    S.add("farb", fb); S.add("fara", fa)
     S.add("tb", O["tb"]); S.add("ta", O["ta"])
     S.add("micro1", _div(a1 * bs[:, 0] + b1 * as_[:, 0], bs[:, 0] + as_[:, 0]) / mid * 1e4 - 1e4)
     qb5, qa5 = bs[:, :5].sum(1), as_[:, :5].sum(1)
@@ -225,6 +234,17 @@ def _prepare(O, T):
     ib, ia = bv.argmax(1), av.argmax(1)
     S.add("bigb", _div(bv[r, ib], bv.sum(1))); S.add("bigbd", (mid - bp[r, ib]) / mid * 1e4)
     S.add("biga", _div(av[r, ia], av.sum(1))); S.add("bigad", (ap[r, ia] - mid) / mid * 1e4)
+    # 벽 = 15단 가운데 가장 큰 단이 그쪽 단들의 중앙값의 3배 이상일 때 그 단. 벽이 같은 가격에 이어진 시작 시각도 둔다.
+    wall = {}
+    for key, px_, val_, imax in (("b", bp, bv, ib), ("a", ap, av, ia)):
+        on = val_[r, imax] >= 3 * np.median(val_, axis=1)
+        wpx = np.where(on, px_[r, imax], np.nan)
+        st = rt.astype(float).copy()
+        for i in range(1, n):
+            if wpx[i] == wpx[i - 1]:
+                st[i] = st[i - 1]
+        wall[key] = (wpx, st)
+    S.wall = wall
     S.add("gapb", 1 - NL / (np.round((b1 - bp[:, -1]) / tick_of(bp[:, -1])) + 1)); S.add("gapa", 1 - NL / (np.round((ap[:, -1] - a1) / tick_of(a1)) + 1))
     # ---- 줄 사이 변화: OFI (Cont·Kukanov·Stoikov, 원화), 단마다 같은 식
     ev = {"rt": rt[1:]}
@@ -234,13 +254,18 @@ def _prepare(O, T):
         ev["ofi1"], ev["ofi5"], ev["ofi15"] = e[:, 0], e[:, :5].sum(1), e.sum(1)
         ev["bup"], ev["bdn"] = (b1[1:] > b1[:-1]).astype(float), (b1[1:] < b1[:-1]).astype(float)
         ev["aup"], ev["adn"] = (a1[1:] > a1[:-1]).astype(float), (a1[1:] < a1[:-1]).astype(float)
+        for key in ("b", "a"):                            # 벽 가격이 위·아래로 옮겨 간 횟수(앞뒤 줄 모두 벽이 있을 때)
+            w = wall[key][0]
+            with np.errstate(invalid="ignore"):
+                ev["w%sup" % key], ev["w%sdn" % key] = (w[1:] > w[:-1]).astype(float), (w[1:] < w[:-1]).astype(float)
     else:
-        for k in ("ofi1", "ofi5", "ofi15", "bup", "bdn", "aup", "adn"):
+        for k in ("ofi1", "ofi5", "ofi15", "bup", "bdn", "aup", "adn", "wbup", "wbdn", "waup", "wadn"):
             ev[k] = np.zeros(0)
     # ---- 취소·추가 추정(1 ~ 5단, 원화): 줄 사이에 가격마다 줄어든 잔량에서 그 가격의 체결량을 뺀 것 = 취소, 늘어난 잔량 = 추가.
     #      체결은 거래소 시각으로 맞추되, 그 줄을 받을 때까지 받은 체결만 쓴다(미래 값 금지). 15단 밖에서 들어오거나 밀려난 가격은 세지 않는다.
     m_ = max(n - 1, 0)
     cxb, cxa, adb, ada = np.zeros(m_), np.zeros(m_), np.zeros(m_), np.zeros(m_)
+    deep = {k: np.zeros(m_) for k in ("cxdb", "cxda", "addb", "adda", "wcxb", "wcxa", "whitb", "whita")}   # 6 ~ 15단의 취소·추가, 벽에서 취소된 금액·체결된 금액
     xt, tx = O["xt"], T["xt"]
     lo_i = np.searchsorted(tx, xt[:-1], side="right") if n > 1 else np.zeros(0, dtype=int)
     hi_i = np.searchsorted(tx, xt[1:], side="right") if n > 1 else np.zeros(0, dtype=int)
@@ -260,11 +285,20 @@ def _prepare(O, T):
             out0 = (lambda p: p < P0[-1]) if side_ == 0 else (lambda p: p > P0[-1])
             c = sum(max(0.0, q - now.get(p, 0.0) - done.get(p, 0.0)) * p for p, q in zip(P0[:5], Q0[:5]) if not out1(p))
             a = sum(max(0.0, q - was.get(p, 0.0)) * p for p, q in zip(P1[:5], Q1[:5]) if not out0(p))
+            sfx = "b" if side_ == 0 else "a"
+            deep["cxd" + sfx][i] = sum(max(0.0, q - now.get(p, 0.0) - done.get(p, 0.0)) * p for p, q in zip(P0[5:], Q0[5:]) if not out1(p))
+            deep["add" + sfx][i] = sum(max(0.0, q - was.get(p, 0.0)) * p for p, q in zip(P1[5:], Q1[5:]) if not out0(p))
+            pw = wall[sfx][0][i]
+            if pw == pw and not out1(pw):                 # 앞 줄의 벽: 줄어든 양 가운데 체결분과 취소분
+                qw = was[pw]
+                hit_ = min(done.get(pw, 0.0), qw)
+                deep["wcx" + sfx][i], deep["whit" + sfx][i] = max(0.0, qw - now.get(pw, 0.0) - hit_) * pw, hit_ * pw
             if side_ == 0:
                 cxb[i], adb[i] = c, a
             else:
                 cxa[i], ada[i] = c, a
     ev["cxb"], ev["cxa"], ev["adb"], ev["ada"] = cxb, cxa, adb, ada
+    ev.update(deep)
     ev["cum"] = {k: np.concatenate(([0.0], np.cumsum(v))) for k, v in ev.items() if k not in ("rt", "cum")}
     # ---- 체결 묶음: 같은 거래소 시각·같은 방향으로 이어진 체결 = 한 주문
     m = len(T["rt"])
@@ -355,11 +389,11 @@ def features(lines, market, t0_list):
         kb = (np.searchsorted(rt, base_a, side="right"), np.searchsorted(rt, base_b, side="right"))
         base_ok = kb[1] - kb[0] >= MIN_BASE
         med = lambda name: float(np.nanmedian(S.grid(name, base_a, base_b))) if base_ok else nan
-        B = {k: med(k) for k in ("spr", "bvb1", "tb", "ta", "bv15", "av15", "bv5", "av5", "slb", "sla")}
+        B = {k: med(k) for k in ("spr", "bvb1", "tb", "ta", "bv15", "av15", "bv5", "av5", "bvd", "avd", "slb", "sla")}
         B["l1"] = (med("bv1") + med("av1")) / 2             # 1단 평균 잔량(원화) — OFI 를 나눈다
         B["l15"] = (med("bv15") + med("av15")) / 2
         B["rate"] = (kb[1] - kb[0]) / 900.0 if base_ok else nan
-        B["cxb"], B["cxa"] = (evsum(k, base_a, base_b) / 15.0 if base_ok else nan for k in ("cxb", "cxa"))      # 분당 평균 취소
+        B["cxb"], B["cxa"], B["cxdb"], B["cxda"] = (evsum(k, base_a, base_b) / 15.0 if base_ok else nan for k in ("cxb", "cxa", "cxdb", "cxda"))   # 분당 평균 취소
         gm = S.grid("mid", base_a, base_b, 10000)
         with np.errstate(all="ignore"):
             B["vol"] = float(np.nanstd(np.diff(np.log(gm)))) if base_ok else nan
@@ -507,6 +541,23 @@ def features(lines, market, t0_list):
             f["combo_spread_depth"] = float(a4 <= 1.2 and b7 >= 0.8) if math.isfinite(a4) and math.isfinite(b7) else nan
             d7, c18 = f["impact_decay"], f["sec_since_low"]
             f["combo_impact_low"] = float(d7 <= 0.5 and c18 >= 60) if math.isfinite(d7) and math.isfinite(c18) else nan
+            # ---- 깊은 호가(6 ~ 15단, 16 ~ 30단)와 벽의 움직임
+            prev = d - 360000                                 # W60 앞의 5분
+            f["obi_deep_now"], f["obi_deep_chg"] = twa("obid"), twa("obid", w60) - S.twa("obid", prev, w60)
+            f["deep_bid_chg"] = ratio(twa("bvd", w60) - S.twa("bvd", prev, w60), B["bvd"])
+            f["deep_ask_chg"] = ratio(twa("avd", w60) - S.twa("avd", prev, w60), B["avd"])
+            f["far_bid_chg"], f["far_ask_chg"] = ratio(twa("farb", w60), S.twa("farb", prev, w60)) - 1, ratio(twa("fara", w60), S.twa("fara", prev, w60)) - 1
+            cdb, cda, adb_, ada_ = (evsum(k, w60, d) for k in ("cxdb", "cxda", "addb", "adda"))
+            f["cxl_deep_bid_rel"], f["cxl_deep_ask_rel"] = ratio(cdb, B["cxdb"]), ratio(cda, B["cxda"])
+            f["net_deep_bid"] = (adb_ - cdb) / B["bvd"] if base_ok and B["bvd"] > 0 else nan
+            f["net_deep_ask"] = (ada_ - cda) / B["avd"] if base_ok and B["avd"] > 0 else nan
+            for key, side_nm, base_dep in (("b", "bid", B["bv15"]), ("a", "ask", B["av15"])):
+                wpx, wst = S.wall[key]
+                f["wall_%s_age" % side_nm] = (d - wst[kd]) / 1000.0 if wpx[kd] == wpx[kd] else 0.0
+                f["wall_%s_step_5m" % side_nm] = evsum("w%sup" % key, w300, d) - evsum("w%sdn" % key, w300, d)
+                wc, wh = evsum("wcx" + key, w300, d), evsum("whit" + key, w300, d)
+                f["wall_%s_pulled" % side_nm] = wc / (wc + wh) if wc + wh > 0 else nan
+                f["wall_%s_cxl_rel" % side_nm] = ratio(wc, base_dep)
     return rows
 
 
