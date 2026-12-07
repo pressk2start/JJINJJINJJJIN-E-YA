@@ -162,7 +162,7 @@ class Rules(unittest.TestCase):
         x = np.array([10.0 if m == "KRW-AAA" else 20.0 for m in mk])[:, None] + rng.standard_normal((ne, nj))
         y = np.array([1.0 if m == "KRW-AAA" else -1.0 for m in mk])[:, None] * np.ones((1, nj))
         y[:25:2] = -1.0                                    # A 안에서도 절반은 내린다(지표와 무관)
-        lab = np.zeros((ne, nj, 6, 2)); lab[:, :, :, 0] = y[:, :, None]
+        lab = np.zeros((ne, nj, 8, 2)); lab[:, :, :, 0] = y[:, :, None]
         D = {"ev": list(zip(mk, t0)), "ok": np.ones((ne, nj), dtype=bool), "lab": lab, "X": x[:, :, None]}
         run_ob.use("big")
         S = run_ob.Screen(D, int(dt.datetime(2026, 12, 3, tzinfo=UTC).timestamp() * 1000), nperm=50)
@@ -200,6 +200,43 @@ class TradeFile(unittest.TestCase):
             self.assertEqual(arr["KRW-AAA"][1].tolist(), [100.0, 101.0])
             self.assertEqual(arr["KRW-BBB"][1].tolist(), [200.0, 201.0])
             self.assertEqual(arr["KRW-BBB"][2].tolist(), [199.0, 200.0])
+
+
+class OneSecondLater(unittest.TestCase):
+    def test_reference_answer_buys_from_the_book_one_second_later(self):
+        """판단 0.2초 뒤 +2% 를 넘는 체결, 0.5초 뒤 호가가 1% 위로 옮겨 감, 그 뒤 내림. 주 답은 +2% 먼저, '1초 뒤 진입' 은 더 비싸게 사서 손절."""
+        with tempfile.TemporaryDirectory() as tmp:
+            day = dt.date(2026, 12, 3)
+            t0 = int(dt.datetime.combine(day, dt.time(2), tzinfo=UTC).timestamp() // 60)
+            d = (t0 + 1) * 60000
+            book = lambda t, lvl: {"type": "orderbook", "code": "KRW-AAA", "timestamp": t - 5, "total_bid_size": 30000.0, "total_ask_size": 30000.0, "recv_ts": t,
+                                   "orderbook_units": [{"bid_price": lvl - i, "ask_price": lvl + 1 + i, "bid_size": 1000.0, "ask_size": 1000.0} for i in range(15)]}
+            rows = [book(t, 1000.0) for t in range(d - 1830000, d + 1, 12000)] + [book(t, 1010.0) for t in range(d + 500, d + 600000, 12000)]
+            name = "KRW-AAA_20261203T0200.jsonl.gz"
+            with gzip.open(os.path.join(tmp, name), "wt", encoding="utf-8") as g:
+                g.write("".join(json.dumps(m, separators=(",", ":")) + "\n" for m in sorted(rows + beat_lines(d - 1830000, d + 600000), key=lambda x: x["recv_ts"])))
+            trades = [tr(d + 200, "KRW-AAA", 1023.0, 1022.0, 1), tr(d + 5000, "KRW-AAA", 990.0, 989.0, 2)]
+            with gzip.open(os.path.join(tmp, "trades_%s.jsonl.gz" % day.isoformat()), "wt", encoding="utf-8") as g:
+                g.write("".join(json.dumps(m, separators=(",", ":")) + "\n" for m in sorted(trades + day_beats(day), key=lambda x: x["recv_ts"])))
+            with open(os.path.join(tmp, "index.csv"), "w", encoding="utf-8", newline="") as fh:
+                w = csv.writer(fh, lineterminator="\n")
+                w.writerow(["market", "events_t0_utc", "events_r15", "start_utc", "end_utc", "lines", "trade", "orderbook", "meta", "disconnects", "first_recv_utc", "last_recv_utc", "missing_hour_files", "file"])
+                w.writerow(["KRW-AAA", "2026-12-03 02:00", "-0.04", "", "", 0, 0, 0, 0, 0, "", "", "", name])
+            run_ob.use("big")
+            D = run_ob.build(tmp, os.path.join(tmp, "out"), run_ob.ms_of("2026-12-03"), run_ob.ms_of("2026-12-24"), log=lambda m: None)
+            self.assertTrue(D["ok"][0, 0])
+            lab = D["lab"][0, 0]
+            self.assertEqual(lab.shape, (8, 2))
+            self.assertEqual((int(lab[0, 0]), round(float(lab[0, 1]), 9)), (1, round(1022.0 / 1001.0 - 1, 9)))      # 주 답: 1001 에 사서 목표가 1022 에 팔림
+            self.assertEqual((int(lab[6, 0]), round(float(lab[6, 1]), 9)), (-1, round(989.0 / 1011.0 - 1, 9)))     # 1초 뒤: 1011 에 사고, 그 뒤 체결만 봐서 손절
+            # 예전 열 구성으로 저장해 둔 지표 파일은 다시 계산한다
+            cache = os.path.join(tmp, "out", "feat", name + ".npz")
+            z = dict(np.load(cache, allow_pickle=True))
+            z["X"] = z["X"][:, :-1]
+            np.savez(cache, **z)
+            D2 = run_ob.build(tmp, os.path.join(tmp, "out"), run_ob.ms_of("2026-12-03"), run_ob.ms_of("2026-12-24"), log=lambda m: None)
+            self.assertEqual(D2["X"].shape, D["X"].shape)
+            np.testing.assert_array_equal(D2["lab"], D["lab"])
 
 
 class Labels(unittest.TestCase):

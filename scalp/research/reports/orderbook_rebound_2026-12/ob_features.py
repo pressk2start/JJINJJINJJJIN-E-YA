@@ -74,7 +74,8 @@ FINAL = (
 NAMES = [x[0] for x in FINAL]
 FAMILY = {x[0]: x[1] for x in FINAL}
 # 지표가 아닌 열: 진입가(판정 12/05 ③ Q5 — 판단 시각 호가에서 시장가 매수 100만 원의 평균 체결가)와 그때의 호가, 기준선 스프레드, 덮임, 500만 원 충격
-AUX = ["entry_px", "bid1", "ask1", "tick", "spr_bp_d", "base_spr_bp", "impact_buy_5m", "impact_sell_5m", "cov_bid_05", "cov_ask_05", "cov_bid_1", "cov_ask_1", "ask_above_width"]
+AUX = ["entry_px", "bid1", "ask1", "tick", "spr_bp_d", "base_spr_bp", "impact_buy_5m", "impact_sell_5m", "cov_bid_05", "cov_ask_05", "cov_bid_1", "cov_ask_1", "ask_above_width",
+       "entry_px_1s"]                                    # 참고 답용: 판단 시각 1초 뒤의 호가에서 산 값(주문이 닿는 시간, 판정 12/06 ② 4)
 
 
 def tick_of(p):
@@ -464,6 +465,7 @@ def features(lines, market, t0_list, small=False):
             k1, k2 = np.searchsorted(rt, crash_a, side="right"), kd + 1
             # ---- 진입가와 그때의 호가 (지표 아님)
             f["entry_px"], f["bid1"], f["ask1"] = float(S.x["entry"][kd]), float(O["bp"][kd, 0]), float(O["ap"][kd, 0])
+            f["entry_px_1s"] = float(S.x["entry"][np.searchsorted(rt, d + 1000, side="right") - 1])       # 1초 뒤까지 받은 마지막 호가(새 호가가 없으면 판단 시각의 것)
             f["tick"], f["spr_bp_d"], f["base_spr_bp"] = tick_at(d), float(S.x["spr"][kd]), B["spr"]
             # ---- 스프레드
             f["spr_now"], f["spr_ticks"] = twa("spr"), twa("sprt", w60)
