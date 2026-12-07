@@ -107,6 +107,14 @@ class ObFeatures(unittest.TestCase):
         self.assertAlmostEqual(r["wall_bid_dist"], (1000.5 - 995) / 1000.5 * 1e4, places=6)
         self.assertTrue(math.isnan(r["impact_sell"]))                          # 매수 15단으로는 100만 원을 다 못 받는다
 
+    def test_entry_one_second_later_uses_the_book_as_of_then(self):
+        """참고 값(판정 12/06 ② 4): 판단 시각 1초 뒤까지 받은 마지막 호가에서 산 값. 그 사이 새 호가가 없으면 판단 시각의 값과 같다."""
+        r = row(feat(steady(asz=1000.0), M, [T0]), 0)
+        self.assertEqual((r["entry_px"], r["entry_px_1s"]), (1001.0, 1001.0))
+        moved = [x for x in steady(asz=1000.0) if x["recv_ts"] <= END] + [ob(t, bid=1010.0, ask=1011.0, asz=1000.0) for t in range(END + 500, END + 240000, 1000)]
+        r = row(feat(moved, M, [T0]), 0)
+        self.assertEqual((r["entry_px"], r["entry_px_1s"]), (1001.0, 1011.0))  # 0.5초 뒤에 호가가 1% 올랐다
+
     def test_trades_sweeps_cancels(self):
         L = steady(bsz=10.0)
         t = END - 30000

@@ -203,8 +203,10 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=None, log=None):
             continue
         seen.update((r["market"], t) for t in t0s)
         cache = os.path.join(out, "feat", r["file"] + ".npz")
-        if os.path.exists(cache) and "kind" in np.load(cache).files and sorted(np.load(cache)["t0s"].tolist()) == sorted(t0s):
-            z = np.load(cache, allow_pickle=True)
+        z = np.load(cache, allow_pickle=True) if os.path.exists(cache) else None
+        if z is not None and ("kind" not in z.files or sorted(z["t0s"].tolist()) != sorted(t0s) or z["X"].ndim != 2 or z["X"].shape[1] != len(cols)):
+            z = None                                      # 다른 사건 목록이나 예전 열 구성으로 저장한 것 — 다시 계산한다
+        if z is not None:
             rows_x, rows_ok, rows_why, rows_t0, rows_d, rows_k = z["X"], z["ok"], z["why"], z["t0"], z["d_ms"], z["kind"]
         else:
             with gzip.open(os.path.join(clips, r["file"]), "rt", encoding="utf-8") as fh:
@@ -213,7 +215,7 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=None, log=None):
             rows_ok, rows_why = np.array([q["ok"] for q in R]), np.array([q["why"] for q in R])
             rows_t0, rows_d, rows_k = np.array([q["t0"] for q in R]), np.array([q["d_ms"] for q in R]), np.array([q["kind"] for q in R])
             np.savez(cache, X=rows_x, ok=rows_ok, why=rows_why, t0=rows_t0, d_ms=rows_d, kind=rows_k, t0s=np.array(t0s))
-        ie, ib, isp = cols.index("entry_px"), cols.index("bid1"), cols.index("spr_bp_d")
+        ie, ie1, isp = cols.index("entry_px"), cols.index("entry_px_1s"), cols.index("spr_bp_d")
         if kind == "big":
             groups = [(t0, (rows_k == "big") & (rows_t0 == t0)) for t0 in t0s]
         else:                                             # 작은 급락은 순간마다 사건 하나(그 순간이 기간 안이고 처음 본 것)
@@ -221,7 +223,7 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=None, log=None):
                       if a_ms <= dm < b_ms and (r["market"], "s", int(dm)) not in seen and not seen.add((r["market"], "s", int(dm)))]
         for t0, m in groups:
             x, ok, why, dms = rows_x[m], rows_ok[m].copy(), rows_why[m].astype(object), rows_d[m]
-            lab = np.full((NJ, 6, 2), np.nan)              # [j, (주 x2, 주 x3, 닿으면 x2, 닿으면 x3, 원래 식 x2, 원래 식 x3), (답, 손익)]
+            lab = np.full((NJ, 8, 2), np.nan)              # [j, (주 x2, 주 x3, 닿으면 x2, 닿으면 x3, 원래 식 x2, 원래 식 x3, 1초 뒤 x2, 1초 뒤 x3), (답, 손익)]
             lab[:, :, 0] = -9
             for j in range(NJ):
                 if not ok[j]:
@@ -247,6 +249,8 @@ def build(clips, out, a_ms, b_ms, official=None, horizon=None, log=None):
                     lab[j, i] = label(P, px[cut], bid[cut], Xv)
                     lab[j, 2 + i] = label(P, px[cut], bid[cut], Xv, touch=True)
                     lab[j, 4 + i] = label_first_print(px[cut], Xv, x[j, isp] / 1e4 + FEE) if len(first5) else (-9, float("nan"))
+                    late = cut & (ts > d + 1000)          # 참고: 1초 뒤의 호가에서 사고, 그 뒤의 체결만 본다(보유 구간의 끝은 같다)
+                    lab[j, 6 + i] = label(x[j, ie1], px[late], bid[late], Xv)
             EV.append((r["market"], t0)); X.append(x); OK.append(ok); WHY.append(why); LAB.append(lab)
         if n_ % 20 == 0:
             log("  구간 %d / %d, 사건 %d건" % (n_ + 1, len(idx), len(EV)))
@@ -401,7 +405,8 @@ def head_tables(S, D):
         md.append("| %s | %d |" % (w or "(이유 없음)", int((why == w).sum())))
     note = D["why"][D["ok"]]
     md += ["", "답을 공식 체결 파일로 낸 판단 시점: %d개." % int((note == "답을 공식 체결 파일로 냄").sum()), "",
-           "| 묶음 | 사건 | 판단 시점 | 답 | +X 먼저 | −X 먼저 | 미도달 | 닿은 것 중 +X 먼저 | 손익 평균(수수료 전) | '닿으면 체결' 손익 | 원래 식 손익(비용 뒤) |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| 묶음 | 사건 | 판단 시점 | 답 | +X 먼저 | −X 먼저 | 미도달 | 닿은 것 중 +X 먼저 | 손익 평균(수수료 전) | '닿으면 체결' 손익 | 원래 식 손익(비용 뒤) | 1초 뒤 진입 손익(수수료 전) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     ispr = D["cols"].index("base_spr_bp")
     with np.errstate(all="ignore"):
         ev_spr = np.nanmedian(np.where(D["ok"], D["X"][:, :, ispr], np.nan), axis=1)
@@ -414,9 +419,11 @@ def head_tables(S, D):
                 continue
             y = S.y(i)[m]
             res = (y == 1).sum() + (y == -1).sum()
-            md.append("| %s | %d | %d | ±%s%% · %d분 | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %s | %s | %s |" % (
+            with np.errstate(all="ignore"):
+                late = float(np.nanmean(S.g(6 + i)[m])) if np.isfinite(S.g(6 + i)[m]).any() else float("nan")
+            md.append("| %s | %d | %d | ±%s%% · %d분 | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %s | %s | %s | %s |" % (
                 name, int(em.sum()), int(m.sum()), xn[1:], hor, 100 * (y == 1).mean(), 100 * (y == -1).mean(), 100 * (y == 0).mean(), 100 * (y == 1).sum() / max(1, res),
-                pct(np.nanmean(S.g(i)[m])), pct(np.nanmean(S.g(2 + i)[m])), pct(np.nanmean(S.g(4 + i)[m]))))
+                pct(np.nanmean(S.g(i)[m])), pct(np.nanmean(S.g(2 + i)[m])), pct(np.nanmean(S.g(4 + i)[m])), pct(late)))
     return md
 
 
