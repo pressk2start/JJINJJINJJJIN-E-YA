@@ -170,7 +170,7 @@ python3 $D/build_report.py WORK/out WORK/tk
 
 BLUR 2026-05 는 공식 파일이 지워져 `fetch.py WORK/data fromrest <받아 둔 jsonl.gz> KRW-BLUR` 로 채웠다(재현하는 쪽에 그 파일이 없으면 BLUR 가 빠진다).
 `events.csv`·`labels*.npz`·`features.npz` 는 작업 폴더에만 생기고 저장소에는 올리지 않는다.
-- 코드 sha256 앞 16자: `fetch.py` dec5501f1a786e32 · `grid.py` de6a1c6ca0cd3ee7 · `events.py` a85fad72c7c466e7 · `check.py` 8778f85e19fc27bf · `labels_trade.py` d915da86385f60ff · `baseline.py` 01355d900610189b · `features.py` 6f3d8554587bb805 · `screen.py` c013414109928d90 · `combine.py` 84641ea35e63ce97 · `candidate.py` 44d98378980350e3 · `placebo.py` 0fa53c4b6bcdba10 · `entry_side.py` 31c307cb8fac8ee3 · `trade_only.py` 523e88157c86ba4a
+- 코드 sha256 앞 16자: `fetch.py` dec5501f1a786e32 · `grid.py` de6a1c6ca0cd3ee7 · `events.py` a85fad72c7c466e7 · `check.py` 8778f85e19fc27bf · `labels_trade.py` d915da86385f60ff · `baseline.py` 01355d900610189b · `features.py` 6f3d8554587bb805 · `screen.py` c013414109928d90 · `combine.py` 84641ea35e63ce97 · `candidate.py` 44d98378980350e3 · `placebo.py` 0fa53c4b6bcdba10 · `entry_side.py` 31c307cb8fac8ee3 · `trade_only.py` 6183d142214fa04b
 
 ## 체결로 낸 답과 1분봉 답의 차이 (판정 ② 2)
 

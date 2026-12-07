@@ -24,7 +24,6 @@ from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 UTC = dt.timezone.utc
 NAMES = ("tk_sweep_sell", "tk_sweep_buy", "tk_sweep_diff", "tk_buy_share_near_low")
@@ -70,6 +69,7 @@ def compute(ts, px, val, bid, crash_a, d_ms):
 
 
 def one_event(job):
+    import pandas as pd                                   # 체결 파일을 읽을 때만 필요하다(계산과 검사는 numpy 만 쓴다)
     files, crash_a, d_ms = job
     parts = []
     for f in files:
