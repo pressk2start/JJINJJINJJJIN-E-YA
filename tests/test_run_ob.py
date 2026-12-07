@@ -186,6 +186,22 @@ class Rules(unittest.TestCase):
             self.assertIsNone(T.window("KRW-AAA", a - 3600000, a))                       # 녹화가 시작되기 전부터 걸친 구간
 
 
+class TradeFile(unittest.TestCase):
+    def test_the_same_trade_number_in_two_coins_is_two_trades(self):
+        """체결 번호는 종목마다 따로다. 같은 종목에서 같은 번호가 다시 오면(재접속) 처음 것만, 다른 종목이면 둘 다 둔다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            a = int(dt.datetime(2026, 12, 5, tzinfo=UTC).timestamp() * 1000)
+            rows = [tr(a + 1000, "KRW-AAA", 100.0, 99.0, 7), tr(a + 1000, "KRW-BBB", 200.0, 199.0, 7),     # 번호가 같은 다른 종목
+                    tr(a + 2000, "KRW-AAA", 101.0, 100.0, 8), tr(a + 2000, "KRW-AAA", 555.0, 554.0, 8),    # 같은 종목·같은 번호: 처음 것만
+                    tr(a + 3000, "KRW-BBB", 201.0, 200.0, 9)]
+            with gzip.open(os.path.join(tmp, "trades_2026-12-05.jsonl.gz"), "wt", encoding="utf-8") as g:
+                g.write("".join(json.dumps(m) + "\n" for m in rows + day_beats(dt.date(2026, 12, 5))))
+            arr = run_ob.Trades(tmp).day("2026-12-05")[0]
+            self.assertEqual(arr["KRW-AAA"][1].tolist(), [100.0, 101.0])
+            self.assertEqual(arr["KRW-BBB"][1].tolist(), [200.0, 201.0])
+            self.assertEqual(arr["KRW-BBB"][2].tolist(), [199.0, 200.0])
+
+
 class Labels(unittest.TestCase):
     def test_target_sits_on_the_tick_grid_at_or_above_the_raw_target(self):
         self.assertEqual(run_ob.target_price(1000.0, 0.02), 1020.0)

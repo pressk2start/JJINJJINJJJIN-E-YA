@@ -75,24 +75,28 @@ class Trades:
             if not os.path.exists(path):
                 self.days[name] = None
             else:
-                per, seen, metas = {}, set(), []
+                per, metas = {}, []
                 with gzip.open(path, "rt", encoding="utf-8") as fh:
                     for line in fh:
                         m = json.loads(line)
                         if "_meta" in m:
                             metas.append(m)
                             continue
-                        if m.get("type") != "trade" or m.get("sequential_id") in seen:
+                        if m.get("type") != "trade":
                             continue
-                        seen.add(m.get("sequential_id"))
                         a = per.setdefault(m["code"], (array("q"), array("q"), array("d"), array("d")))
                         a[0].append(m.get("trade_timestamp", m["timestamp"])); a[1].append(m.get("sequential_id") or 0)
                         a[2].append(m["trade_price"]); a[3].append(m.get("best_bid_price", float("nan")))
                 arr = {}
                 for k, (t_, q_, p_, b_) in per.items():
-                    t_, q_ = np.array(t_, dtype=np.int64), np.array(q_, dtype=np.int64)
+                    t_, q_, p_, b_ = np.array(t_, dtype=np.int64), np.array(q_, dtype=np.int64), np.array(p_), np.array(b_)
+                    # 같은 체결이 두 번 온 것(재접속 때)은 처음 것만 둔다. 체결 번호는 종목마다 따로 매겨지므로 종목 안에서만 견준다
+                    # (종목을 가리지 않고 견주면 번호가 우연히 같은 다른 종목의 체결이 빠진다 — 실제 표본에서 체결의 0.46%). 번호 없는 줄은 그대로 둔다.
+                    keep = q_ == 0
+                    keep[np.unique(q_, return_index=True)[1]] = True
+                    t_, q_, p_, b_ = t_[keep], q_[keep], p_[keep], b_[keep]
                     o = np.lexsort((q_, t_))               # 거래소 시각, 같은 시각이면 체결 순번
-                    arr[k] = (t_[o], np.array(p_)[o], np.array(b_)[o])
+                    arr[k] = (t_[o], p_[o], b_[o])
                 pr = F.parse(metas, "")
                 self.days[name] = (arr, pr[2], pr[3])
         return self.days[name]

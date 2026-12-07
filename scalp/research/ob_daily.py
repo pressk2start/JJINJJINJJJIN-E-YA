@@ -52,6 +52,7 @@ EXPLORE = ("2026-12-03", "2026-12-24")          # 탐색 구간. 이 뒤(검증 
 MIN_FREE_GB = 3.0
 KEEP_DAYS = 2                                    # 메모리에 두는 체결 날 수(답은 사건 날과 그다음 날만 본다)
 SKIPPED = []                                     # 메모리 상한 때문에 지표를 내지 못한 구간(이번 실행)
+CACHE_VER = "v3"                                 # 체결을 읽는 방식이 바뀌면 올린다(저장해 둔 배열을 다시 만든다)
 R_MIN = [20]                                     # 종목마다 필요한 사건 수(run_ob.MIN_COIN_EVENTS 를 읽어 넣는다)
 CODE_DIRS = (HERE, os.path.join(HERE, "reports", "orderbook_rebound_2026-12"))
 
@@ -151,7 +152,7 @@ def patch_trades(R):
         for i, m in enumerate(mk):
             blob["t%d" % i], blob["p%d" % i], blob["b%d" % i] = d[0][m]
         tmp = cache + ".tmp.npz"
-        np.savez(tmp, **blob)
+        np.savez_compressed(tmp, **blob)                  # 하루 20MB쯤 되는 것을 줄여 둔다
         os.replace(tmp, cache)                            # 다 쓴 뒤에 이름을 바꾼다(중간에 멈춰도 반쪽 파일이 남지 않게)
 
     class RawTrades(base):
@@ -171,7 +172,7 @@ def patch_trades(R):
             path = os.path.join(self.clips, "trades_%s.jsonl.gz" % name)
             if os.path.exists(path):
                 st = os.stat(path)
-                key = "%d-%d" % (st.st_size, st.st_mtime_ns)
+                key = "%s-%d-%d" % (CACHE_VER, st.st_size, st.st_mtime_ns)
                 cache = os.path.join(OUT, "trades_cache", name + ".npz")
                 d = load_cache(cache, key) if os.path.exists(cache) else None
                 if d is None:
