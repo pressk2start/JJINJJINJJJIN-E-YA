@@ -26,6 +26,7 @@ import gzip
 import json
 import math
 import sys
+from array import array
 
 import numpy as np
 
@@ -92,8 +93,8 @@ def _div(a, b):
 
 def parse(lines, market):
     """녹화 줄 → (호가 dict, 체결 dict, 끊김 구간 목록, _meta 줄의 시각들). 다른 종목 줄은 버린다."""
-    ob = {k: [] for k in ("rt", "xt", "bp", "bs", "ap", "as", "tb", "ta")}
-    tr = {k: [] for k in ("rt", "xt", "px", "vol", "side", "seq")}
+    ob = {k: array("q" if k in ("rt", "xt") else "d") for k in ("rt", "xt", "bp", "bs", "ap", "as", "tb", "ta")}     # 숫자 버퍼(메모리 절약)
+    tr = {k: array("q" if k in ("rt", "xt", "seq") else "d") for k in ("rt", "xt", "px", "vol", "side", "seq")}
     meta, seen = [], set()
     for line in lines:
         m = json.loads(line) if isinstance(line, (str, bytes)) else line
@@ -110,8 +111,8 @@ def parse(lines, market):
             if u[0]["bid_price"] >= u[0]["ask_price"]:
                 continue
             ob["rt"].append(m["recv_ts"]); ob["xt"].append(m["timestamp"])
-            ob["bp"].append([x["bid_price"] for x in u]); ob["bs"].append([x["bid_size"] for x in u])
-            ob["ap"].append([x["ask_price"] for x in u]); ob["as"].append([x["ask_size"] for x in u])
+            ob["bp"].extend([x["bid_price"] for x in u]); ob["bs"].extend([x["bid_size"] for x in u])
+            ob["ap"].extend([x["ask_price"] for x in u]); ob["as"].extend([x["ask_size"] for x in u])
             ob["tb"].append(m.get("total_bid_size", float("nan"))); ob["ta"].append(m.get("total_ask_size", float("nan")))
         elif m.get("type") == "trade":
             sid = m.get("sequential_id")
@@ -122,9 +123,10 @@ def parse(lines, market):
             tr["px"].append(m["trade_price"]); tr["vol"].append(m["trade_volume"])
             tr["side"].append(1 if m["ask_bid"] == "BID" else -1); tr["seq"].append(sid or 0)
     O = {k: np.array(v, dtype=np.int64 if k in ("rt", "xt") else float) for k, v in ob.items()}
-    if len(O["rt"]) == 0:
-        O.update({k: np.zeros((0, NL)) for k in ("bp", "bs", "ap", "as")})
+    for k in ("bp", "bs", "ap", "as"):
+        O[k] = O[k].reshape(-1, NL)
     T = {k: np.array(v, dtype=np.int64 if k in ("rt", "xt", "seq") else float) for k, v in tr.items()}
+    del ob, tr
     if len(O["rt"]):
         o = np.argsort(O["rt"], kind="stable")
         O = {k: v[o] for k, v in O.items()}
@@ -155,33 +157,30 @@ def alive(metas, d):
 
 
 class _Series:
-    """수신 시각 rt 에서 값이 바뀌는 계단 함수들. 시간가중 평균·시점값·1초 격자 읽기."""
+    """수신 시각 rt 에서 값이 바뀌는 계단 함수들. 시간가중 평균·시점값·1초 격자 읽기.
+    시간가중 평균은 창 안의 줄만 꺼내 바로 더한다(누적합 배열을 두지 않아 긴 구간에서도 메모리가 늘지 않는다)."""
 
     def __init__(self, rt):
         self.rt = rt
-        self.dt = np.diff(rt).astype(float) if len(rt) > 1 else np.zeros(0)
-        self.cv, self.cw, self.x = {}, {}, {}
+        self.x = {}
 
     def add(self, name, x):
-        x = np.asarray(x, dtype=float)
-        fin = np.isfinite(x)
-        self.x[name] = x
-        self.cv[name] = np.concatenate(([0.0], np.cumsum(np.where(fin[:-1], x[:-1], 0.0) * self.dt)))
-        self.cw[name] = np.concatenate(([0.0], np.cumsum(fin[:-1] * self.dt)))
-
-    def _int(self, name, t):
-        k = np.searchsorted(self.rt, t, side="right") - 1
-        if k < 0:
-            return 0.0, 0.0
-        x = self.x[name][k]
-        ext = float(t - self.rt[k])
-        f = math.isfinite(x)
-        return self.cv[name][k] + (x * ext if f else 0.0), self.cw[name][k] + (ext if f else 0.0)
+        self.x[name] = np.asarray(x, dtype=float)
 
     def twa(self, name, a, b):
-        va, wa = self._int(name, a)
-        vb, wb = self._int(name, b)
-        return (vb - va) / (wb - wa) if wb - wa > 0 else float("nan")
+        """(a, b] 에서 값이 유지된 시간으로 가중한 평균. 첫 줄 앞(상태를 모르는 때)과 값이 없는 줄은 뺀다."""
+        rt = self.rt
+        kb = np.searchsorted(rt, b, side="right") - 1
+        if kb < 0 or b <= a:
+            return float("nan")
+        ka = max(np.searchsorted(rt, a, side="right") - 1, 0)
+        t = rt[ka:kb + 1].astype(float)
+        t[0] = max(t[0], float(a))
+        dur = np.diff(np.append(t, float(b)))
+        x = self.x[name][ka:kb + 1]
+        fin = np.isfinite(x)
+        w = dur[fin].sum()
+        return float((x[fin] * dur[fin]).sum() / w) if w > 0 else float("nan")
 
     def at(self, name, t):
         k = np.searchsorted(self.rt, t, side="right") - 1

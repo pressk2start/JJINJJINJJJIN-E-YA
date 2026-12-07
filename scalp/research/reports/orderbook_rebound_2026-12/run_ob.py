@@ -32,6 +32,7 @@
 표준 라이브러리 + numpy."""
 import argparse
 import csv
+from array import array
 import datetime as dt
 import gzip
 import json
@@ -74,19 +75,29 @@ class Trades:
             if not os.path.exists(path):
                 self.days[name] = None
             else:
+                per, metas = {}, []
                 with gzip.open(path, "rt", encoding="utf-8") as fh:
-                    lines = [json.loads(x) for x in fh]
-                per, seen = {}, set()
-                for m in lines:
-                    if m.get("type") != "trade" or m.get("sequential_id") in seen:
-                        continue
-                    seen.add(m.get("sequential_id"))
-                    per.setdefault(m["code"], []).append((m.get("trade_timestamp", m["timestamp"]), m.get("sequential_id") or 0, m["trade_price"], m.get("best_bid_price", float("nan"))))
+                    for line in fh:
+                        m = json.loads(line)
+                        if "_meta" in m:
+                            metas.append(m)
+                            continue
+                        if m.get("type") != "trade":
+                            continue
+                        a = per.setdefault(m["code"], (array("q"), array("q"), array("d"), array("d")))
+                        a[0].append(m.get("trade_timestamp", m["timestamp"])); a[1].append(m.get("sequential_id") or 0)
+                        a[2].append(m["trade_price"]); a[3].append(m.get("best_bid_price", float("nan")))
                 arr = {}
-                for k, v in per.items():
-                    a = np.array(sorted(v), dtype=float)
-                    arr[k] = (a[:, 0].astype(np.int64), a[:, 2], a[:, 3])
-                pr = F.parse(lines, "")
+                for k, (t_, q_, p_, b_) in per.items():
+                    t_, q_, p_, b_ = np.array(t_, dtype=np.int64), np.array(q_, dtype=np.int64), np.array(p_), np.array(b_)
+                    # 같은 체결이 두 번 온 것(재접속 때)은 처음 것만 둔다. 체결 번호는 종목마다 따로 매겨지므로 종목 안에서만 견준다
+                    # (종목을 가리지 않고 견주면 번호가 우연히 같은 다른 종목의 체결이 빠진다 — 실제 표본에서 체결의 0.46%). 번호 없는 줄은 그대로 둔다.
+                    keep = q_ == 0
+                    keep[np.unique(q_, return_index=True)[1]] = True
+                    t_, q_, p_, b_ = t_[keep], q_[keep], p_[keep], b_[keep]
+                    o = np.lexsort((q_, t_))               # 거래소 시각, 같은 시각이면 체결 순번
+                    arr[k] = (t_[o], p_[o], b_[o])
+                pr = F.parse(metas, "")
                 self.days[name] = (arr, pr[2], pr[3])
         return self.days[name]
 
@@ -490,6 +501,7 @@ def explore_kind(args):
     with open(os.path.join(args.out, "screen_full%s.md" % sfx), "w", encoding="utf-8") as fh:
         fh.write("\n".join(full) + "\n")
     print("\n".join(md))
+    return {"S": S, "D": D, "rows": rows, "passed": passed, "cands": cands, "skipped": skipped}
 
 
 def placebo(S, reps):
