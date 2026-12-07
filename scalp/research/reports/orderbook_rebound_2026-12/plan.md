@@ -239,6 +239,21 @@
 정의를 손본 것: 16 ~ 30단과 total 은 수량 기준(가격을 모른다). 기울기는 기준선 대비(원화 금액 그대로는 종목끼리 견줄 수 없다).
 `eff_spread` 는 체결 직전 호가 줄을 쓴다(체결 줄의 best 호가는 체결 뒤 상태다). 같은 값 되채움은 횟수가 아니라 비율.
 
+## 매일 중간 점검 (판정 12/07 ②)
+
+12/24 전에도 탐색 구간(12/03 ~ 12/23)의 누적 결과를 하루 한 번 본다. 서버의 `scalp/research/ob_daily.py` 가 잘라 둔 구간으로 계산해 텔레그램 한 통으로 보낸다.
+
+- 본 것 때문에 지표·기준·규칙을 바꾸지 않는다. 정식 판정은 12/24 에 3주치 전부로 한 번이다. 매일 봤다는 사실은 여기 적어 둔다.
+- 12/24 00:00 UTC 이후 사건(검증 구간)은 답을 계산하지 않고 수만 센다(그 사건만 든 구간은 지표도 계산하지 않는다). 그 손익은 1/14 검증에서 한 번 연다.
+- 계산은 `run_ob.py` 의 `explore_kind` 를 그대로 부른다. `ob_daily.py` 는 그 결과를 15줄 이내로 줄일 뿐이고 새 지표·새 규칙이 없다.
+  보내는 것: 누적 사건·날 수, 조건 없는 기준선(±2%·240분, 보고서 머리 표의 '전체' 줄), 종목별 경계에서 p 가 가장 작은 지표 3개(차이·p·토막·사건마다 한 번 산 손익),
+  통과 수, 작은 급락 한 줄, 검증 구간의 사건 수, 녹화 상태.
+- 서버 메모리에 맞추려고 `ob_features.py` 의 읽기(`parse`)와 시간가중 평균(`_Series`), `run_ob.py` 의 체결 파일 읽기(`Trades.day`)를 메모리를 덜 쓰게 고쳤다.
+  계산 규칙은 그대로다. 실제 형식 표본 10개 구간을 20일치로 늘린 폴더(구간 200개)에서 고친 코드와 고정본(2acf458)의 결과 파일 6개
+  (`report*.md`, `screen_full*.md`, `candidates*.json`)가 바이트 단위로 같았다. 지표 값 하나하나는 상대 오차 4.5e-12 안에서 같다(누적합의 차 대신 구간 합을 쓴 차이).
+- 서버에서 지키는 것: 읽기만 한다(쓰는 곳은 `data/ob_daily/` 뿐), 디스크 여유 3GB 아래면 쓰지 않는다, 시간 상한 20분, 메모리 상한(넘는 구간은 그 구간만 건너뛰고 수를 적는다),
+  텔레그램 토큰을 로그에 찍지 않는다.
+
 ## 알고 읽을 것
 
 - **종목이 섞인다 → 종목별 경계로 가린다.** 종목이 10개뿐이고 종목마다 반등 비율과 스프레드가 다르다. `spr_now`·`upd_1m`·`impact_buy` 처럼 종목의 생김새를 담는 지표는
@@ -271,10 +286,12 @@
 ## 재현
 
 ```
-python3 -m unittest tests.test_ob_features tests.test_run_ob tests.test_ws_crash_clip
+python3 -m unittest tests.test_ob_features tests.test_run_ob tests.test_ws_crash_clip tests.test_ob_daily
 python3 run_ob.py explore  CLIPS OUT                                          # 12/24: 지표 → 답 → 가리기 → 후보 → OUT/report.md, candidates.json (+ 작은 급락은 _small)
 python3 run_ob.py validate CLIPS OUT --candidates OUT/candidates.json         # 1/14: 새 녹화분으로 검증 → OUT/validate.md
 python3 prestudy.py DATA && python3 power.py DATA                             # 위 표
+python3 ../../ob_daily.py --check                                             # 서버의 매일 중간 점검: 준비 상태(numpy, 코드 지문, 텔레그램, 디스크)
+python3 ../../ob_daily.py [--no-send]                                         # 탐색 구간 누적 결과를 텔레그램 한 통으로(검증 구간의 답은 내지 않는다)
 ```
 
 CLIPS = 자르기 도구가 만든 폴더(`index.csv`, 구간 파일, `trades_<날짜>.jsonl.gz`). `--official DIR` 로 공식 일별 체결 파일 폴더를 주면 녹화가 끊긴 구간의 답을 거기서 낸다.

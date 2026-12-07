@@ -32,6 +32,7 @@
 표준 라이브러리 + numpy."""
 import argparse
 import csv
+from array import array
 import datetime as dt
 import gzip
 import json
@@ -74,19 +75,25 @@ class Trades:
             if not os.path.exists(path):
                 self.days[name] = None
             else:
+                per, seen, metas = {}, set(), []
                 with gzip.open(path, "rt", encoding="utf-8") as fh:
-                    lines = [json.loads(x) for x in fh]
-                per, seen = {}, set()
-                for m in lines:
-                    if m.get("type") != "trade" or m.get("sequential_id") in seen:
-                        continue
-                    seen.add(m.get("sequential_id"))
-                    per.setdefault(m["code"], []).append((m.get("trade_timestamp", m["timestamp"]), m.get("sequential_id") or 0, m["trade_price"], m.get("best_bid_price", float("nan"))))
+                    for line in fh:
+                        m = json.loads(line)
+                        if "_meta" in m:
+                            metas.append(m)
+                            continue
+                        if m.get("type") != "trade" or m.get("sequential_id") in seen:
+                            continue
+                        seen.add(m.get("sequential_id"))
+                        a = per.setdefault(m["code"], (array("q"), array("q"), array("d"), array("d")))
+                        a[0].append(m.get("trade_timestamp", m["timestamp"])); a[1].append(m.get("sequential_id") or 0)
+                        a[2].append(m["trade_price"]); a[3].append(m.get("best_bid_price", float("nan")))
                 arr = {}
-                for k, v in per.items():
-                    a = np.array(sorted(v), dtype=float)
-                    arr[k] = (a[:, 0].astype(np.int64), a[:, 2], a[:, 3])
-                pr = F.parse(lines, "")
+                for k, (t_, q_, p_, b_) in per.items():
+                    t_, q_ = np.array(t_, dtype=np.int64), np.array(q_, dtype=np.int64)
+                    o = np.lexsort((q_, t_))               # 거래소 시각, 같은 시각이면 체결 순번
+                    arr[k] = (t_[o], np.array(p_)[o], np.array(b_)[o])
+                pr = F.parse(metas, "")
                 self.days[name] = (arr, pr[2], pr[3])
         return self.days[name]
 
@@ -490,6 +497,7 @@ def explore_kind(args):
     with open(os.path.join(args.out, "screen_full%s.md" % sfx), "w", encoding="utf-8") as fh:
         fh.write("\n".join(full) + "\n")
     print("\n".join(md))
+    return {"S": S, "D": D, "rows": rows, "passed": passed, "cands": cands, "skipped": skipped}
 
 
 def placebo(S, reps):
