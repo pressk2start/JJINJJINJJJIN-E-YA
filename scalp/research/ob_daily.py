@@ -18,6 +18,8 @@
 답에 쓰는 체결
     그날의 체결 보관 파일(data/ws_clips/trades_<날짜>.jsonl.gz)을 쓴다. 아직 그 파일이 없는 날(오늘)은 녹화 원본(data/ws/<날짜>/<시>.jsonl.gz)에서
     체결 줄과 _meta 줄만 골라 읽는다. 보유 구간이 아직 다 녹화되지 않은 판단 시점은 빠졌다가(이유 '답 없음') 다음 날 채워진다.
+    녹화 원본에는 이 연구 밖의 종목(2026-12-09 부터 함께 녹화하는 9종목)도 들어 있다. 원본에서는 구간 목록(index.csv)에 있는 종목의 체결만 읽는다
+    (고문 판정 12/09 ⑨ B). 답은 사건이 난 종목의 체결만 쓰므로 숫자는 달라지지 않는다 — 읽는 양과 메모리만 준다.
 사용 (설치 명령은 고문이 준다)
     python3 ob_daily.py                 계산하고 텔레그램으로 보낸다
     python3 ob_daily.py --no-send       보내지 않고 화면에만
@@ -107,18 +109,30 @@ def send_message(title, body, send=None):
     return ok
 
 
-def raw_trades_file(day, dest):
-    """녹화 원본(data/ws/<날짜>/<시>.jsonl.gz)에서 체결 줄과 _meta 줄만 골라 dest 에 쓴다 → 쓴 줄 수(폴더가 없으면 None)."""
+def study_markets():
+    """이 연구의 종목 = 자르기 도구가 구간을 잘라 둔 종목(index.csv 의 market 열). 자르기 도구는 급락 연구의 10종목만 다루므로 그 밖의 종목은 여기 없다.
+    답은 사건이 난 종목의 체결만 쓰므로 이 종목들이면 충분하다. 목록을 읽지 못하면 빈 집합(체결을 하나도 읽지 않는다)."""
+    try:
+        with open(os.path.join(CLIPS, "index.csv"), encoding="utf-8") as fh:
+            return {(r.get("market") or "").strip() for r in csv.DictReader(fh)} - {""}
+    except OSError:
+        return set()
+
+
+def raw_trades_file(day, dest, markets):
+    """녹화 원본(data/ws/<날짜>/<시>.jsonl.gz)에서 markets 종목의 체결 줄과 _meta 줄만 골라 dest 에 쓴다 → 쓴 줄 수(폴더가 없으면 None).
+    종목은 자르기 도구(ws_crash_clip.keep_trades)와 같은 방법('"code":"<종목>"' 이 줄에 있는지)으로 가린다 — 다음 날 생기는 체결 보관 파일과 같은 줄이 남는다."""
     files = sorted(glob.glob(os.path.join(WS, day, "*.jsonl.gz")))
     if not files:
         return None
+    codes = tuple('"code":"%s"' % m for m in sorted(markets))
     n = 0
     with gzip.open(dest, "wt", encoding="utf-8", compresslevel=1) as w:
         for f in files:
             try:
                 with gzip.open(f, "rt", encoding="utf-8", errors="replace") as g:
                     for line in g:
-                        if line.startswith('{"_meta"') or '"type":"trade"' in line:
+                        if line.startswith('{"_meta"') or ('"type":"trade"' in line and any(c in line for c in codes)):
                             w.write(line if line.endswith("\n") else line + "\n")
                             n += 1
             except (EOFError, OSError):                   # 지금 쓰고 있는 시 파일의 잘린 꼬리 — 읽힌 데까지
@@ -128,7 +142,7 @@ def raw_trades_file(day, dest):
 
 def patch_trades(R):
     """run_ob.Trades 를 감싼다(답을 내는 규칙은 그대로다).
-    - 체결 보관 파일이 아직 없는 날은 녹화 원본에서 체결 줄과 _meta 줄을 골라 읽는다(한 번 돌 때 한 번만).
+    - 체결 보관 파일이 아직 없는 날은 녹화 원본에서 이 연구 종목의 체결 줄과 _meta 줄을 골라 읽는다(한 번 돌 때 한 번만).
     - 한 번 읽은 체결 보관 파일은 숫자 배열로 data/ob_daily/trades_cache/ 에 두고 다음 날부터 그것을 읽는다(파일 크기·수정 시각이 같을 때만).
     - 메모리에는 최근에 쓴 KEEP_DAYS 일만 둔다."""
     import numpy as np
@@ -186,7 +200,7 @@ def patch_trades(R):
             os.makedirs(tmp_dir, exist_ok=True)
             dest = os.path.join(tmp_dir, "trades_%s.jsonl.gz" % name)
             try:
-                if raw_trades_file(name, dest) is None:
+                if raw_trades_file(name, dest, study_markets()) is None:
                     RawTrades.raw[name] = None
                 else:
                     one = base(tmp_dir)
