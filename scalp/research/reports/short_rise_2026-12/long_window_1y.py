@@ -40,7 +40,7 @@
   · 종목·달마다 24시간 ① 이 0 을 넘는 칸의 비율(덧붙임 3)은 분포로 줄여 적는다.
   훑는 칸: 상태 (9 + 4) × 창 4(절대 기준은 1) × 뒤 3 × 5가지, 사건 전 10 × 4 × 폭 2 × (급등·급락). 표만 남긴다(체결 원자료·가공자료는 넣지 않는다).
 사용: long_window_1y.py orders DATA OUT    주문 금액 분포와 큰 주문의 분 단위 금액 → OUT/big_min.npz (OUT/ticks_min.npz 는 accum_ticks_1y.py minute 가 만든다)
-      long_window_1y.py run DATA OUT       → OUT/long_window_1y.md"""
+      long_window_1y.py run DATA OUT [창 이름들]   → OUT/long_window_1y.md. 창 이름을 주면(예: 7일,14일) 그 창만 보고 파일 이름 끝에 붙인다"""
 import io
 import json
 import math
@@ -56,7 +56,8 @@ from accum_ticks_1y import SPLIT, day_iso, mi, needed_days, rolling_ext, sample_
 
 BLK = 15
 PER_DAY = 1440 // BLK
-WINDOWS = (("6시간", 24), ("24시간", 96), ("72시간", 288), ("7일", 672))
+ALL_WINDOWS = (("6시간", 24), ("24시간", 96), ("72시간", 288), ("7일", 672), ("14일", 1344))
+WINDOWS = ALL_WINDOWS[:4]                                 # 고문 판정 12/09 ⑦ 의 네 창. run 의 넷째 인자로 바꿀 수 있다(예: 7일,14일 — 판정 12/09 ⑧ 순서 가)
 HORIZONS = (("1시간", 4), ("6시간", 24), ("24시간", 96))
 MEAS = (("net", "① 순매수 비율"), ("ret", "② 가격 변화"), ("rng", "③ 움직인 폭"), ("absorb", "④ 받아냄"), ("dn_eff", "⑤ 하락 효율"), ("up_eff", "⑥ 상승 효율"),
         ("low_rise", "⑦ 저점 상승"), ("rel", "⑧ 상대강도(BTC 대비)"), ("big", "⑨ 큰 주문 차이"), ("val_rng", "⑩ 거래대금 ÷ 움직인 폭"))
@@ -289,8 +290,12 @@ class Acc:
         return "| %s | %s | %s | %s |" % (name, format(self.n["6시간"], ","), format(len(self.cd), ","), " | ".join(cells))
 
 
-def step_run(DATA, OUT):
+def step_run(DATA, OUT, names=None):
+    global WINDOWS
     from accum_1y import starts
+    if names:
+        WINDOWS = tuple(w for w in ALL_WINDOWS if w[0] in names)
+    has24 = any(w[0] == "24시간" for w in WINDOWS)
     z, zb, u = np.load(OUT / "ticks_min.npz"), np.load(OUT / "big_min.npz"), np.load(DATA / "grid_up.npz")
     coins, d0 = [str(c) for c in z["coins"]], int(z["day0"])
     BUY, SELL, HAVE, BIGB, BIGS = z["buy"], z["sell"], z["have"], zb["bigb"], zb["bigs"]
@@ -383,7 +388,7 @@ def step_run(DATA, OUT):
                             v = trailing_pct(fr[(mname, wn)], qe) if mname != "absorb" else (100.0 * fr[(mname, wn)][qe] if np.isfinite(fr[(mname, wn)][qe]) else float("nan"))
                             if np.isfinite(v):
                                 EVP[(x, up, hf)][(mname, wn)].append(v)
-                    if x == 0.05 and np.isfinite(fr[("pos", "24시간")][qe]):
+                    if x == 0.05 and has24 and np.isfinite(fr[("pos", "24시간")][qe]):
                         R11[(up, hf)].append(float(fr[("pos", "24시간")][qe]))
         if k % 25 == 0:
             print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
@@ -435,16 +440,17 @@ def step_run(DATA, OUT):
         md.append("")
     md = [x.replace("%%", "%") for x in md]
     # R11 과 사건 전 표
-    md += ["### [재현] R11 — ±5% 사건이 시작되기 전 24시간의 가격 위치 (0 = 창의 맨 아래, 1 = 맨 위. 앞 절반 / 뒤 절반)", "",
-           "| | 건수 | 가격 위치 평균 |", "|---|---|---|"]
-    for up, nm in ((True, "+5% 급등 전"), (False, "−5% 급락 전")):
-        a, b = R11[(up, 0)], R11[(up, 1)]
-        md.append("| %s | %d / %d | %.2f / %.2f |" % (nm, len(a), len(b), np.mean(a) if a else float("nan"), np.mean(b) if b else float("nan")))
-    md.append("")
+    if has24:
+        md += ["### [재현] R11 — ±5% 사건이 시작되기 전 24시간의 가격 위치 (0 = 창의 맨 아래, 1 = 맨 위. 앞 절반 / 뒤 절반)", "",
+               "| | 건수 | 가격 위치 평균 |", "|---|---|---|"]
+        for up, nm in ((True, "+5% 급등 전"), (False, "−5% 급락 전")):
+            a, b = R11[(up, 0)], R11[(up, 1)]
+            md.append("| %s | %d / %d | %.2f / %.2f |" % (nm, len(a), len(b), np.mean(a) if a else float("nan"), np.mean(b) if b else float("nan")))
+        md.append("")
     for x in (0.05, 0.10):
         md += ["### [탐색] ±%d%% 사건이 시작되기 전 — 재는 것 10가지의 백분위(그 종목의 직전 30일 안에서, 50 = 평소. ④ 는 켜진 비율 %%). 칸은 앞 절반 / 뒤 절반" % round(100 * x), "",
-               "건수: 급등 %d / %d, 급락 %d / %d" % (len(EVP[(x, True, 0)][("ret", "24시간")]), len(EVP[(x, True, 1)][("ret", "24시간")]),
-                                               len(EVP[(x, False, 0)][("ret", "24시간")]), len(EVP[(x, False, 1)][("ret", "24시간")])), "",
+               "건수: 급등 %d / %d, 급락 %d / %d" % (len(EVP[(x, True, 0)][("ret", WINDOWS[0][0])]), len(EVP[(x, True, 1)][("ret", WINDOWS[0][0])]),
+                                               len(EVP[(x, False, 0)][("ret", WINDOWS[0][0])]), len(EVP[(x, False, 1)][("ret", WINDOWS[0][0])])), "",
                "| 재는 것 | 창 | 급등 전 | 급락 전 | 급등 − 급락 |", "|---|---|---|---|---|"]
         mean = lambda v: float(np.mean(v)) if len(v) else float("nan")
         for mname, lab in MEAS:
@@ -454,13 +460,17 @@ def step_run(DATA, OUT):
                 md.append("| %s | %s | %.0f / %.0f | %.0f / %.0f | %+.0f / %+.0f |" % (lab, wn, a1, a2, d1, d2, a1 - d1, a2 - d2))
         md.append("")
     NP = np.array(NPOS)
-    md += ["### 24시간 순매수 비율이 0 을 넘는 칸의 비율 (종목·달 %d개)" % len(NP), "",
-           "- 중앙값 %.0f%%, 4분위 %.0f%% ~ %.0f%%. 한 번도 넘지 않은 종목·달 %.0f%%, 절반 넘게 넘은 종목·달 %.0f%%." % (
-               100 * np.median(NP), 100 * np.percentile(NP, 25), 100 * np.percentile(NP, 75), 100 * (NP == 0).mean(), 100 * (NP > 0.5).mean()), ""]
-    (OUT / "long_window_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    if len(NP):
+        md += ["### 24시간 순매수 비율이 0 을 넘는 칸의 비율 (종목·달 %d개)" % len(NP), "",
+               "- 중앙값 %.0f%%, 4분위 %.0f%% ~ %.0f%%. 한 번도 넘지 않은 종목·달 %.0f%%, 절반 넘게 넘은 종목·달 %.0f%%." % (
+                   100 * np.median(NP), 100 * np.percentile(NP, 25), 100 * np.percentile(NP, 75), 100 * (NP == 0).mean(), 100 * (NP > 0.5).mean()), ""]
+    (OUT / ("long_window_1y.md" if not names else "long_window_1y_%s.md" % "_".join(w[0] for w in WINDOWS))).write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
 
 
 if __name__ == "__main__":
     step, DATA, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
-    (step_orders if step == "orders" else step_run)(DATA, OUT)
+    if step == "orders":
+        step_orders(DATA, OUT)
+    else:
+        step_run(DATA, OUT, sys.argv[4].split(",") if len(sys.argv) > 4 else None)

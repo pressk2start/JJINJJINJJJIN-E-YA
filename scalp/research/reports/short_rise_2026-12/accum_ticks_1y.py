@@ -33,8 +33,8 @@
     참 순매수·조용 = net > 0 그리고 rng ≤ 30번째.
     참 순매수 = net > 0.
   훑는 칸이 72 더 늘어난다.
-사용: accum_ticks_1y.py fetch DATA          체결 파일 받기(DATA/uptrade/)
-      accum_ticks_1y.py minute DATA OUT     종목마다 분 단위 매수·매도 주도 금액 → OUT/ticks_min.npz
+사용: accum_ticks_1y.py fetch DATA [앞 날 수]          체결 파일 받기(DATA/uptrade/). 앞 날 수는 기본 33, 14일 창을 보려면 47
+      accum_ticks_1y.py minute DATA OUT [앞 날 수]     종목마다 분 단위 매수·매도 주도 금액 → OUT/ticks_min.npz
       accum_ticks_1y.py run DATA OUT        → OUT/accum_ticks_1y.md"""
 import datetime as dt
 import hashlib
@@ -180,23 +180,23 @@ def _get(url, tries=6):
     raise RuntimeError("받기 실패 " + url)
 
 
-def needed_days(bk, listing):
-    """판단에 쓰는 날 + 그 앞 33일(창 72시간과 문턱 30일) + 뒤 1일. 상장 전은 뺀다."""
+def needed_days(bk, listing, back=33):
+    """판단에 쓰는 날 + 그 앞 back 일(창과 문턱 30일. 72시간 창이면 33, 14일 창이면 47) + 뒤 1일. 상장 전은 뺀다."""
     out = {}
     for m, ds in sample_days(bk).items():
         first = mi(listing.get(m) or "2000-01-01") // 1440
         need = set()
         for d in ds:
-            need.update(range(d - 33, d + 2))
+            need.update(range(d - back, d + 2))
         out[m] = sorted(x for x in need if x >= first and x < mi(END) // 1440 + 1)
     return out
 
 
-def step_fetch(DATA):
+def step_fetch(DATA, back=33):
     bk = json.loads((DATA / "baskets.json").read_text(encoding="utf-8"))
     listing = json.loads((DATA / "listing.json").read_text(encoding="utf-8"))
     (DATA / "uptrade").mkdir(exist_ok=True)
-    jobs = [(m, day_iso(d).replace("-", "")) for m, ds in needed_days(bk, listing).items() for d in ds]
+    jobs = [(m, day_iso(d).replace("-", "")) for m, ds in needed_days(bk, listing, back).items() for d in ds]
     jobs = [j for j in jobs if not (DATA / "uptrade" / ("%s_%s.zip" % j)).exists()]
     print("받을 파일 %d개" % len(jobs), flush=True)
     cnt = {"ok": 0, "none": 0, "bad": 0}
@@ -239,11 +239,11 @@ def _minute_job(job):
     return (np.bincount(mn[ok], weights=val * bid, minlength=1440).astype(np.float32), np.bincount(mn[ok], weights=val * ~bid, minlength=1440).astype(np.float32))
 
 
-def step_minute(DATA, OUT):
+def step_minute(DATA, OUT, back=33):
     from multiprocessing import Pool
     bk = json.loads((DATA / "baskets.json").read_text(encoding="utf-8"))
     listing = json.loads((DATA / "listing.json").read_text(encoding="utf-8"))
-    need = needed_days(bk, listing)
+    need = needed_days(bk, listing, back)
     coins = sorted(need)
     d0, d1 = min(min(v) for v in need.values()), max(max(v) for v in need.values()) + 1
     nd = d1 - d0
@@ -393,8 +393,8 @@ def step_run(DATA, OUT):
 if __name__ == "__main__":
     step, DATA = sys.argv[1], Path(sys.argv[2])
     if step == "fetch":
-        step_fetch(DATA)
+        step_fetch(DATA, int(sys.argv[3]) if len(sys.argv) > 3 else 33)
     elif step == "minute":
-        step_minute(DATA, Path(sys.argv[3]))
+        step_minute(DATA, Path(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else 33)
     else:
         step_run(DATA, Path(sys.argv[3]))
