@@ -18,7 +18,8 @@
     bn_buy         바이낸스 현물의 taker 매수 거래대금 ÷ 전체 — 해외에서 사는 쪽이 우세했나(바이낸스에 있는 종목만)
     prem_chg       창 동안 (업비트 가격 ÷ 바이낸스 가격 × 원달러) 의 변화 — 업비트만 비싸졌나
   읽는 법: 종목 안 백분위(그 종목의 1년 15분 칸 전부에서의 순위, 50 = 평소). 급등 직전·급락 직전의 평균 백분위를 앞 절반(~ 2026-05-31)과 뒤 절반으로 나눠 적는다.
-  켜졌을 때: 앞 절반에서 급등 직전 평균이 50 보다 높으면 '상위 20%', 낮으면 '하위 20%' 를 켜짐으로 한다(문턱은 그 종목의 앞 절반 값으로 정한다).
+  켜졌을 때: 앞 절반에서 급등 직전 평균이 50 보다 높으면 '상위 20%', 낮으면 '하위 20%' 를 켜짐으로 한다(문턱도 방향도 그 종목의 앞 절반 값만으로 정한다.
+            처음에는 방향을 1년 전체에서의 순위로 정했다 — 뒤 절반의 값이 섞인다는 제3세션의 지적으로 2026-12-09 에 고쳤다. 표 1 의 백분위는 묘사용이라 1년 전체에서의 순위 그대로다).
             뒤 절반의 15분 칸마다, 켜졌을 때 그 뒤 15 ~ 75분에 급등이 시작된 비율과 급락이 시작된 비율을 평소와 견준다.
   훑는 칸: 28 × X 2개 × (급등·급락), 켜짐 28.
 사용: accum_1y.py DATA OUT   → OUT/accum_1y.md"""
@@ -113,7 +114,7 @@ if __name__ == "__main__":
     # 사건마다 백분위, 켜짐 채점용 집계
     PCT = {(x, up): {k: [] for k in keys} for x in XS for up in (True, False)}
     EVT = {(x, up): [] for x in XS for up in (True, False)}                    # (종목, 분)
-    ON = {k: {"dir": [], "on": 0, "on_up": 0, "on_dn": 0, "n": 0, "up": 0, "dn": 0} for k in keys}
+    DIR = {k: [] for k in keys}                                                 # 앞 절반 +5% 급등 직전의 백분위(앞 절반 값 안에서의 순위)
     per_coin = []
     for k, m in enumerate(coins):
         if m.startswith("KRW-USD"):
@@ -159,6 +160,10 @@ if __name__ == "__main__":
             b1 = arr[first & np.isfinite(arr)]
             if len(b1) < 500:
                 continue
+            s1 = np.sort(b1)                                # 켜짐의 방향을 정할 때는 앞 절반의 값만 쓴다(뒤 절반의 값이 순위에 섞이지 않게)
+            t5 = ev[(0.05, True)]
+            v5 = arr[(t5[t5 < S] - LOOK) // BLK]
+            DIR[key] += (100.0 * np.searchsorted(s1, v5[np.isfinite(v5)], side="right") / len(s1)).tolist()
             per_coin.append((key, k, np.quantile(b1, 0.2), np.quantile(b1, 0.8), arr, second, y_up, y_dn))
     # ---- 표 1: 급등 직전·급락 직전의 평균 백분위
     ARR = {ev_key: {key: (np.array([p for p, _f in v]), np.array([f for _p, f in v], dtype=bool)) for key, v in d.items()} for ev_key, d in PCT.items()}
@@ -168,7 +173,7 @@ if __name__ == "__main__":
         return p[f == h] if len(p) else p
 
     mean = lambda a: float(a.mean()) if len(a) else float("nan")
-    HI = {key: mean(pick(0.05, True, key, True)) >= 50 for key in keys}      # 켜짐의 방향은 앞 절반에서 정한다
+    HI = {key: (float(np.mean(DIR[key])) if DIR[key] else 50.0) >= 50 for key in keys}   # 켜짐의 방향은 앞 절반의 값만으로 정한다
     md = ["## 급등 몇 시간·며칠 전 — 1년치 1분봉으로 훑어본 것 (2026-12-09, 탐색용)", "",
           "호가가 아니라 가격·거래대금이다. 기준은 결과를 보기 전에 `accum_1y.py` 머리에 적었다. 숫자는 종목 안 백분위(50 = 그 종목의 평소)이고, 칸은 **앞 절반 / 뒤 절반**이다.",
           "창의 끝은 급등 시작보다 15 ~ 29분 앞이다.", ""]
