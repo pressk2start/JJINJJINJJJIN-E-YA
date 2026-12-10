@@ -37,6 +37,7 @@
   · 점검은 1 ~ 30 무리, 24시간 창(토막 8시간), 뒤 24시간 끝 가격의 같은 날 그 무리 평균과의 차이로 한다.
   훑는 칸: 무리 3 × 창 3 × 모습 8 × (닿음 3 × 뒤 2 + 네 숫자 2 + 끝 2), 첫 활성화 3, ② 무리 3 × 창 3 × 6. 표만 남긴다(원자료·가공자료는 올리지 않는다).
 [더함 — 2026-12-10, 첫 결과를 본 뒤. 정의는 그대로 두고 '고른 모습' 에 점검 표를 붙였다]
+  · (2026-12-10 뒤에 고침) 점검 표의 '달' 을 30.44일씩이 아니라 달력의 달로 센다. 준비 부분을 prepare() 로 떼었다(계산은 그대로).
   · 그 밖 무리의 '가격 위치 위' 에서 맞대칭 청산 어림이 비용 전에 0 을 넘었다. 그것이 비용·몇 종목·몇 달에 기댄 것인지 보려고, 앞 절반에서 고른 모습마다
     건당 손익(+15% 먼저면 +15%, −15% 먼저면 −15%, 안 닿으면 끝 가격)의 평균을 비용 전·뒤, 묶음의 첫 칸만, 달마다(0 을 넘은 달 수), 종목 쏠림(+15% 먼저 칸 가운데 상위 5종목의 몫)으로 적는다.
     비용 = 수수료 0.10% + 살 때 호가 한 칸 + (+15% 지정가로 판 것이 아니면) 팔 때 호가 한 칸.
@@ -214,7 +215,8 @@ def four(first, end, x=X):
     return up, dn, no, en, x * (up - dn) + no * en
 
 
-def main(DIR, OUT):
+def prepare(DIR):
+    """1시간봉을 읽어 판단 칸마다의 값들을 만든다(wide2_1y.py 도 이것을 쓴다). → dict"""
     files = sorted(p for p in DIR.glob("KRW-*.json"))
     names = [p.stem for p in files if p.stem[4:] not in PEGGED]
     rows = [json.loads((DIR / (m + ".json")).read_text()) for m in names]
@@ -245,6 +247,14 @@ def main(DIR, OUT):
     ok &= OC["72시간"]["first"] != -9
     act, fa = act & ok, fa & ok
     SH = {wn: shapes(H, L, C, cumV, cumC, C[kb], med, t, wh) for wn, wh in WINDOWS}
+    return {"names": names, "H": H, "L": L, "C": C, "kb": kb, "t": t, "day": day, "half": half, "cumV": cumV, "cumC": cumC, "P": P, "med": med, "ok": ok, "G": G,
+            "m24": m24, "act": act, "fa": fa, "OC": OC, "SH": SH}
+
+
+def main(DIR, OUT):
+    d = prepare(DIR)
+    names, H, L, C, kb, t, day, half, cumV, cumC, P, med, ok, G, act, fa, OC, SH = (d[k] for k in (
+        "names", "H", "L", "C", "kb", "t", "day", "half", "cumV", "cumC", "P", "med", "ok", "G", "act", "fa", "OC", "SH"))
     e24, e72 = OC["24시간"]["end"], OC["72시간"]["end"]
     print("  값 계산 끝: 종목 %d, 칸 %d" % (len(names), len(t)), flush=True)
 
@@ -329,7 +339,7 @@ def main(DIR, OUT):
     pay = np.where(f72a == 1, X, np.where(f72a == -1, -X, e72))
     with np.errstate(all="ignore"):
         cost = 0.001 + tk * np.where(f72a == 1, 1.0, 2.0)
-    mon = (day // 30.44).astype(int)
+    mon = day.astype("datetime64[D]").astype("datetime64[M]").astype(int)              # 달력의 달(처음에는 30.44일씩 끊었다 — 제3세션 지적으로 고침)
     md += ["### 고른 모습의 점검 (첫 결과를 본 뒤 더한 것) — 건당 손익 = +15% 먼저면 +15%, −15% 먼저면 −15%, 안 닿으면 뒤 72시간 끝 가격", "",
            "| 무리 | 모습 | 비용 전: 앞 절반 / 뒤 절반 | 비용 뒤: 앞 절반 / 뒤 절반 | 묶음 첫 칸만(비용 뒤, 전체 기간) | 비용 뒤 0 을 넘은 달 | +15% 먼저 칸 가운데 상위 5종목의 몫 | 호가 한 칸 ÷ 가격(중앙) |", "|---|---|---|---|---|---|---|---|"]
     for g, top, _f0, _f1 in picks:
