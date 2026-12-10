@@ -85,5 +85,32 @@ class States(unittest.TestCase):
         self.assertTrue((m4[:96 * 30] == -1).all())                                # 앞 30일의 값이 차기 전에는 묶음이 없다
 
 
+class Added(unittest.TestCase):
+    """고문 판정 12/10 ④ C-1 로 더한 것."""
+
+    def test_same_minute_is_counted_apart_with_two_estimates(self):
+        ft = np.array([1.0] * 40 + [-1.0] * 30 + [-1.0] * 10 + [0.0] * 20)          # 가운데 10개는 같은 분(−1 로 들어 있다)
+        tie = np.array([0.0] * 70 + [1.0] * 10 + [0.0] * 20)
+        end = np.concatenate((np.zeros(80), np.full(20, 0.004)))
+        up, dn, both, no, e, est_up, est_dn = RL.four_tie(ft, tie, end, 0.01)
+        self.assertEqual((up, dn, both, no), (0.4, 0.3, 0.1, 0.2))
+        self.assertAlmostEqual(e, 0.004)
+        self.assertAlmostEqual(est_up, 0.01 * (0.4 + 0.1 - 0.3) + 0.2 * 0.004)       # 같은 분을 모두 오름 먼저로
+        self.assertAlmostEqual(est_dn, 0.01 * (0.4 - 0.3 - 0.1) + 0.2 * 0.004)       # 모두 내림 먼저로
+
+    def test_market_state_of_the_hour_containing_the_event(self):
+        ms = {"hours": np.arange(1000, 1005), "btc7": np.array([0.01, -0.02, 0.0, 0.03, np.nan]), "med7": np.array([-0.01, 0.02, 0.01, -0.03, 0.01])}
+        b, a = RL.state_at_minute(ms, np.array([1001 * 60, 1001 * 60 + 59, 1002 * 60, 999 * 60, 1004 * 60, 1010 * 60]))
+        self.assertEqual(b[:3].tolist(), [-0.02, -0.02, 0.0])                       # 같은 시간 안의 분은 같은 값
+        self.assertTrue(np.isnan(b[3]) and np.isnan(b[4]) and np.isnan(b[5]))       # 범위 밖이거나 값이 없다
+        m = RL.state_masks(np.array([0, 0, 0]), np.array([0, 0, 0]), np.array([0, 0, 0]), b[:3], a[:3])
+        self.assertEqual(m["b1"].tolist(), [False, False, False])                   # 0 은 '≤ 0' 쪽이다
+        self.assertEqual(m["b0"].tolist(), [True, True, True])
+        self.assertEqual(m["a1"].tolist(), [True, True, True])
+        nan = np.array([np.nan])
+        m2 = RL.state_masks(np.array([0]), np.array([0]), np.array([0]), nan, nan)
+        self.assertFalse(m2["b1"][0] or m2["b0"][0] or m2["a1"][0] or m2["a0"][0])  # 값이 없으면 어느 쪽에도 들지 않는다
+
+
 if __name__ == "__main__":
     unittest.main()

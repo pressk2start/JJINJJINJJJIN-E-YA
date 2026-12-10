@@ -28,6 +28,9 @@
   · 견줄 것 둘: (가) 그 문턱의 급등이 있었던 종목·날의 매시 정각 24칸. (나) 표본의 모든 종목·날 4시간마다 한 칸 — 전체와 변동폭 묶음별.
   · ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(같은 주의 사건은 서로 닮았다). 앞 절반 / 뒤 절반(경계 2026-06-01, 앞 절반에는 경계 앞 하루를 넣지 않는다).
   훑는 칸: 문턱 3 × 줄 15(급등 전체, 종류 6, 변동폭 3, 견줄 것 5) × (끝 4 + 네 숫자 x 3 × 뒤 2 + 고점·반납 4 + 걸린 분 4). 급등 전체는 네 숫자를 뒤 5·15분에도.
+[고침 — 2026-12-10, 제3세션의 #629 사후 검토를 받아]
+  · 처음에는 뒤 360분의 고점이 15분 저점보다 높지 않은 사건을 통째로 뺐다(반납률의 분모가 0 이하라서). 그러면 닿자마자 크게 꺼진 사건과, 아무 때의 꼼짝하지 않은 칸이 빠진다 —
+    나중에야 아는 값으로 사건을 고른 셈이다. 그런 사건은 반납률만 비우고 나머지에는 넣는다. 고치기 전의 표는 #629 의 rise_path_1y.md 에 있다.
 사용: rise_path_1y.py DATA OUT   (DATA 에 grid_up.npz·baskets.json) → OUT/rise_path_1y.md"""
 import json
 import math
@@ -88,14 +91,14 @@ def paths(C, H, L, O, ts):
         th = t + 1 + im
         L2 = L[th[:, None] + np.arange(1, AFTER_HIGH + 1)[None, :]]
         out["low_up"] = high / low - 1
-        out["gb"] = (high - np.nanmin(L2, axis=1)) / (high - low)
+        out["gb"] = np.where(high > low, (high - np.nanmin(L2, axis=1)) / (high - low), np.nan)   # 고점이 15분 저점보다 높지 않으면 반납률만 비운다
         CA = C[t[:, None] + np.arange(-BLK, last + 1)[None, :]]
         col = np.arange(CA.shape[1])[None, :]
         for k in REACH:
             hit = (CA >= (1 + k) * low[:, None]) & (col > c_low[:, None])
             out["reach_%g" % (100 * k)] = np.where(hit.any(1), hit.argmax(1) - c_low, np.nan).astype(float)
         out["cost"] = 0.001 + tick_of(P) / P
-    ok &= np.isfinite(low) & (high > low)
+    ok &= np.isfinite(low)
     out["ok"] = ok
     return out
 
@@ -260,7 +263,7 @@ def main(DATA, OUT):
                 continue
             md.append("| %s | %.0f / %.0f / %.0f | %.0f%% | %+.2f%% / %+.2f%% | %+.2f%% | %.0f%% / %.0f%% | %.0f%% | %.0f%% |" % (
                 lab[g], q(t["t_high"], 25), q(t["t_high"], 50), q(t["t_high"], 75), 100 * float((t["t_high"] <= 15).mean()), 100 * q(t["high"], 50), 100 * float(t["high"].mean()),
-                100 * q(t["low_up"], 50), 100 * q(t["gb"], 50), 100 * float(np.nanmean(np.clip(t["gb"], 0, 5))), 100 * float((t["gb"] >= 0.5).mean()), 100 * float((t["gb"] >= 1.0).mean())))
+                100 * q(t["low_up"], 50), 100 * q(t["gb"], 50), 100 * float(np.nanmean(np.clip(t["gb"], 0, 5))), 100 * float((t["gb"][np.isfinite(t["gb"])] >= 0.5).mean()), 100 * float((t["gb"][np.isfinite(t["gb"])] >= 1.0).mean())))
         md += ["", "#### 15분 저점에서 +k% 에 닿기까지 걸린 분 (닿은 비율, 닿은 것의 25% / 중앙 / 75%)", "", "| 무리 | +1% | +2% | +3% | +5% |", "|---|---|---|---|---|"]
         for g in ["all"] + [k for k, _ in KINDS] + ["rng0", "rng1", "rng2"]:
             t = T.get(g)
