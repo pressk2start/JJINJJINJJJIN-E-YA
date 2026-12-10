@@ -1,0 +1,362 @@
+# -*- coding: utf-8 -*-
+"""가격대별 누적 거래 — 어느 가격에서 얼마나 거래됐나, 그 가격대를 벗어난 뒤는 어떤가. 업비트 체결 1년치 + 1분봉, 고문 판정 2026-12-10 ③ E 순서 사. [탐색]
+
+지금까지는 '언제 얼마나' 거래됐는지를 봤다. 여기서는 '어느 가격에서' 거래됐는지를 본다 — 며칠 동안 좁은 가격대에서 많은 물량이 손바뀜한 뒤(박스) 그 가격대를 벗어나는 경우다
+(사용자 지시 2026-12-09 '몇 시간·며칠 전부터 매집했을 것', 제3세션 요청). 과거에 거래된 물량은 지금 호가에 남은 물량이 아니다 — 실제 매도 저항은 고문이 녹화 호가로 본다.
+여기서 나온 것을 돈에 바로 쓰지 않는다. 1년(2025-11-21 ~ 2026-11-20)의 가격은 이미 여러 번 본 구간이다.
+
+[정함 — 고문 판정 12/10 ③ E 가 정한 것. 계산 전에 적는다]
+  분마다의 매수·매도 주도 금액을 그 분의 (고가 + 저가 + 종가) ÷ 3 가격에 놓는다(어림). 가격 칸은 0.5% 폭(로그). 창 3·7·14일. 판단은 15분 칸, 판단 시각까지의 자료만.
+  재는 값:
+    P1 위쪽 비중: 창 거래대금 가운데 지금 가격보다 위에서 거래된 비중
+    P2 바로 위 비중(지금 ~ +3%), P2b 바로 아래 비중(−3% ~ 지금)
+    P3 집중도: 가장 많이 거래된 칸(POC) ±1% 안의 비중
+    P4 POC 대비 위치: 지금 가격 ÷ POC − 1
+    P5 POC 이동: 세 토막의 POC 가 줄곧 오름 / 줄곧 내림 / ±0.5% 안
+    P6 체류: 창의 분 가운데 지금 가격 ±1% 안에 있던 분의 비중
+    P7 받아냄: POC ±1% 안 거래 가운데 매도 주도 금액의 비중
+  묶음: 그 종목 앞 30일 값의 30·70번째 백분위(낮음·높음). P5 는 세 가지 그대로.
+  이름 붙인 모습: 박스 매집형 = P3 높음 · P6 높음 · P7 높음 · 창 수익(그 시각 바스켓 안) 가운데 무리.
+  이탈 사건: 창 거래대금의 70% 가 든 가격 범위(POC 에서 양쪽으로 넓혀 감)의 위 끝을 15분 종가가 처음 넘은 칸(위 이탈), 아래 끝을 처음 깬 칸(아래 이탈). 직전 24시간에 같은 쪽 이탈이 없을 때만.
+  그 뒤 6·24·72시간: 끝 가격(같은 날 전체 대비), 네 숫자(x = 2·5%).
+  견줄 것: 박스 매집형에서의 위 이탈과 그 밖의 위 이탈, 이탈하지 않은 박스 매집형. 변동폭 묶음 안에서도.
+  앞 절반 / 뒤 절반, 7일 묶음 ±, 훑은 칸 수를 적는다.
+[정함 — 쓰기 세션이 더한 것, 2026-12-10, 계산 전]
+  · 가격 칸 = floor(ln(가격) ÷ ln(1.005)). 거래가 없던 분은 금액이 0 이라 거래대금에는 들지 않고, P6(체류)에는 그 분의 값(앞 종가)으로 든다.
+  · 창의 모든 분에 체결 파일이 있어야 한다. 지금 가격 = 판단 시각 직전 분의 종가(P). '위' 는 P 가 든 칸보다 위의 칸, '바로 위' 는 그 위 여섯 칸(+3%), '바로 아래' 는 그 아래 여섯 칸.
+    'POC ±1%' 는 POC 칸과 양옆 두 칸씩(다섯 칸, 2.5% 폭), '지금 가격 ±1%' 도 P 의 칸과 양옆 두 칸씩이다. POC 의 가격은 그 칸의 가운데 값이다.
+  · P5: 세 토막(W ÷ 3)마다의 POC 칸이 앞 < 가운데 < 뒤 면 오름, 반대면 내림, 셋의 (최대 − 최소)가 한 칸 이하면 '제자리', 나머지는 '그 밖'(적지 않는다).
+  · 70% 범위: POC 칸에서 시작해 위·아래 이웃 칸 가운데 거래대금이 큰 쪽을 하나씩 더해 70% 를 넘을 때까지. 위 끝 = 범위의 맨 위 칸의 위쪽 가장자리, 아래 끝 = 맨 아래 칸의 아래쪽 가장자리.
+  · 이탈은 **직전 칸에서 잰 범위**와 견준다(이번 15분의 거래가 범위를 넓히기 전의 것). 위 이탈 = P > 직전 칸의 위 끝이고, 앞 24시간(96칸)에 그런 칸이 없었던 것. 아래 이탈도 같다.
+  · 박스 매집형에서의 위 이탈 = 위 이탈이고 직전 칸이 박스 매집형이었던 것. 이탈하지 않은 박스 매집형 = 박스 매집형이고 P 가 직전 칸의 범위 안에 있는 칸.
+  · 창 수익의 무리(그 시각 표본 종목들 사이의 3분의 1씩)와 변동폭 묶음, 뒤를 재는 법(끝 가격의 같은 날 전체와의 차이, 7일 묶음 ±, 절반 경계 앞 사흘 제외, 뒤 72시간의 15분 칸이 5% 넘게 빈 칸 제외),
+    네 숫자는 trend_more_1y.py 의 것 그대로다. 주로 보는 뒤는 24시간이다.
+  · 이탈은 드문 사건이다(하루에 한두 칸). 이탈 줄의 끝 가격 차이는 사건마다 (그 칸의 끝 가격 − 같은 날 전체 평균)을 내어 사건 수로 고르게 평균한다
+    (모습 줄은 trend_1y 와 같이 날마다 칸 4개 이상인 날의 날 평균을 쓴다 — 그 규칙을 드문 사건에 쓰면 이탈이 몰린 날만 남는다). 사건이 30개보다 적으면 적지 않는다.
+  훑는 칸: 창 3 × (P 일곱 × 2 + P5 셋 + 박스 1 + 이탈 2 + 견줄 것 3 + 변동폭 묶음별 9) × (끝 3 + 네 숫자 6). 표만 남긴다(체결 원자료·가공자료는 올리지 않는다).
+사용: price_levels_1y.py feat DATA OUT   종목마다 가격대 값들을 OUT/levels/<종목>.npz 로(3코어로 10분쯤. OUT 에 ticks_min.npz 가 있어야 한다)
+      price_levels_1y.py run DATA OUT    → OUT/price_levels_1y.md"""
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+from accum_ticks_1y import SPLIT, mi, sample_days  # noqa: E402
+from long_window_1y import tercile  # noqa: E402
+from trend_1y import BLK, EDGE_DAYS, HORIZONS, Acc, blocks, first_touch, outcomes, pct  # noqa: E402
+from trend_more_1y import Four, cross_groups, empty_after, vs_base, window_extras  # noqa: E402
+
+LOGW = math.log(1.005)
+WINDOWS = (("3일", 288), ("7일", 672), ("14일", 1344))
+NEAR_BINS, POC_BINS, VA_SHARE, DAY_CELLS = 6, 2, 0.70, 96
+PS = (("P1", "P1 위쪽 비중"), ("P2", "P2 바로 위 비중(지금 ~ +3%)"), ("P2b", "P2b 바로 아래 비중(−3% ~ 지금)"), ("P3", "P3 집중도(POC ±1%)"), ("P4", "P4 POC 대비 위치"),
+      ("P6", "P6 체류(지금 가격 ±1% 에 있던 분)"), ("P7", "P7 받아냄(POC ±1% 의 매도 주도 비중)"))
+P5_LAB = {1: "P5 POC 가 줄곧 오름", -1: "P5 POC 가 줄곧 내림", 0: "P5 POC 제자리(±0.5% 안)"}
+RNG_T = ("덜 흔들림", "가운데", "많이 흔들림")
+G_X = (0.02, 0.05)
+EVENTS = ("ub", "db", "ub_box", "ub_other")
+
+
+def levels(C, H, L, B, S, valid):
+    """분 배열 → 15분 칸 × 가격 칸의 누적합(매수·매도 주도 금액, 분 수). 가격 칸 = floor(ln((고가 + 저가 + 종가) ÷ 3) ÷ ln(1.005))."""
+    nb = len(C) // BLK
+    N = nb * BLK
+    with np.errstate(all="ignore"):
+        tp = (np.asarray(H[:N], dtype=float) + np.asarray(L[:N], dtype=float) + np.asarray(C[:N], dtype=float)) / 3.0
+        ok = np.asarray(valid[:N], dtype=bool) & np.isfinite(tp) & (tp > 0)
+        b = np.where(ok, np.floor(np.log(np.where(ok, tp, 1.0)) / LOGW), 0).astype(np.int64)
+    if not ok.any():
+        return None
+    b0, nbin = int(b[ok].min()), int(b[ok].max() - b[ok].min() + 1)
+    flat = (np.arange(N) // BLK)[ok] * nbin + (b[ok] - b0)
+    mat = lambda w: np.bincount(flat, weights=w, minlength=nb * nbin).reshape(nb, nbin)
+    cum = lambda a: np.concatenate((np.zeros((1, a.shape[1])), np.cumsum(a, axis=0)), axis=0)
+    cV = np.concatenate(([0.0], np.cumsum(np.asarray(valid[:N], dtype=float).reshape(nb, BLK).sum(1))))
+    return {"nb": nb, "nbin": nbin, "b0": b0, "cB": cum(mat(np.nan_to_num(np.asarray(B[:N], dtype=float))[ok])), "cS": cum(mat(np.nan_to_num(np.asarray(S[:N], dtype=float))[ok])),
+            "cM": cum(mat(None)), "cV": cV}
+
+
+def value_area(tot, poc, T, share=VA_SHARE):
+    """줄마다 POC 칸에서 양쪽으로 넓혀 거래대금의 share 를 넘는 칸 범위. → (맨 아래 칸, 맨 위 칸)"""
+    rows, nbin = tot.shape
+    r = np.arange(rows)
+    lo, hi = poc.copy(), poc.copy()
+    acc = tot[r, poc].astype(float)
+    target = share * T
+    active = (T > 0) & (acc < target)
+    while active.any():
+        ra = np.flatnonzero(active)
+        up = np.where(hi[ra] + 1 < nbin, tot[ra, np.minimum(hi[ra] + 1, nbin - 1)], -1.0)
+        dn = np.where(lo[ra] - 1 >= 0, tot[ra, np.maximum(lo[ra] - 1, 0)], -1.0)
+        none = (up < 0) & (dn < 0)
+        go_up = (up >= dn) & ~none
+        go_dn = ~go_up & ~none
+        hi[ra[go_up]] += 1
+        lo[ra[go_dn]] -= 1
+        acc[ra] += np.where(go_up, up, np.where(go_dn, dn, 0.0))
+        active[ra] = (acc[ra] < target[ra]) & ~none
+    return lo, hi
+
+
+def window_feats(lv, P, n):
+    """창 n 칸의 가격대 값들. → dict[이름] = 배열(길이 nb + 1, 칸 q 의 창은 칸 q − n … q − 1). 잴 수 없으면 nan."""
+    nb, nbin, b0 = lv["nb"], lv["nbin"], lv["b0"]
+    out = {k: np.full(nb + 1, np.nan) for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7", "va_hi", "va_lo")}
+    out["P5"] = np.full(nb + 1, -9, dtype=np.int8)
+    if nb < n:
+        return out
+    q = np.arange(n, nb + 1)
+    rows = len(q)
+    r = np.arange(rows)
+    HS = (lv["cS"][n:] - lv["cS"][:-n]).astype(np.float32)
+    tot = (lv["cB"][n:] - lv["cB"][:-n]).astype(np.float32) + HS
+    HM = (lv["cM"][n:] - lv["cM"][:-n]).astype(np.float32)
+    T, MT = tot.sum(1, dtype=np.float64), HM.sum(1, dtype=np.float64)
+    p = np.asarray(P[q], dtype=float)
+    ok = ((lv["cV"][n:] - lv["cV"][:-n]) == n * BLK) & (T > 0) & np.isfinite(p) & (p > 0)
+    with np.errstate(all="ignore"):
+        bnow = np.clip(np.floor(np.log(np.where(ok, p, 1.0)) / LOGW) - b0, 0, nbin - 1).astype(np.int64)
+    z = lambda a: np.concatenate((np.zeros((rows, 1)), np.cumsum(a, axis=1, dtype=np.float64)), axis=1)      # z[:, k] = k 번째 칸 앞까지의 합
+    take = lambda c, lo, hi: c[r, np.clip(hi + 1, 0, nbin)] - c[r, np.clip(lo, 0, nbin)]                     # 칸 lo … hi 의 합
+    ct, cs, cm = z(tot), z(HS), z(HM)
+    poc = tot.argmax(1)
+    with np.errstate(all="ignore"):
+        near = take(ct, poc - POC_BINS, poc + POC_BINS)
+        f = {"P1": take(ct, bnow + 1, np.full(rows, nbin - 1)) / T, "P2": take(ct, bnow + 1, bnow + NEAR_BINS) / T, "P2b": take(ct, bnow - NEAR_BINS, bnow - 1) / T,
+             "P3": near / T, "P4": p / np.exp((poc + b0 + 0.5) * LOGW) - 1, "P6": take(cm, bnow - POC_BINS, bnow + POC_BINS) / MT,
+             "P7": take(cs, poc - POC_BINS, poc + POC_BINS) / near}
+    for k, v in f.items():
+        out[k][n:] = np.where(ok, v, np.nan)
+    del ct, cs, cm, HS, HM
+    lo, hi = value_area(tot, poc, T)
+    out["va_hi"][n:] = np.where(ok, np.exp((hi + b0 + 1) * LOGW), np.nan)
+    out["va_lo"][n:] = np.where(ok, np.exp((lo + b0) * LOGW), np.nan)
+    del tot
+    m = n // 3
+    cT = lambda i: lv["cB"][i] + lv["cS"][i]
+    pk = []
+    for k in range(3):                                                             # 0 = 앞, 1 = 가운데, 2 = 뒤
+        e = q - (2 - k) * m
+        seg = cT(e) - cT(e - m)
+        pk.append(np.where(seg.sum(1) > 0, seg.argmax(1), -10 ** 6))
+        del seg
+    a, b, c = pk
+    have = (a > -10 ** 6) & (b > -10 ** 6) & (c > -10 ** 6) & ok
+    spread = np.maximum(np.maximum(a, b), c) - np.minimum(np.minimum(a, b), c)
+    cat = np.where(spread <= 1, 0, np.where((a < b) & (b < c), 1, np.where((a > b) & (b > c), -1, 2)))
+    out["P5"][n:] = np.where(have, cat, -9).astype(np.int8)
+    return out
+
+
+def breakouts(P, va_hi, va_lo, back=DAY_CELLS):
+    """직전 칸의 범위와 견줘: (위에 있음, 아래에 있음, 위 이탈, 아래 이탈). 이탈 = 그 칸이 밖이고 앞 back 칸에 같은 쪽으로 밖인 칸이 없었던 것."""
+    n = len(P)
+    ph, pl = np.concatenate(([np.nan], va_hi[:-1])), np.concatenate(([np.nan], va_lo[:-1]))
+    with np.errstate(invalid="ignore"):
+        above, below = np.isfinite(ph) & (P > ph), np.isfinite(pl) & (P < pl)
+    def first(x):
+        c = np.concatenate(([0], np.cumsum(x)))
+        j = np.arange(n)
+        return x & ((c[j] - c[np.maximum(j - back, 0)]) == 0)
+    return above, below, first(above), first(below)
+
+
+def ev_vs_base(acc, base, h="24시간", split_day=None, which=None, min_events=30):
+    """드문 사건의 끝 가격 차이: 날마다 (사건의 평균 − 같은 날 전체의 평균)을 사건 수로 무게를 두어 평균하고, 달력 7일씩 묶어 1.96 × 표준오차를 낸다."""
+    rows = [(d, x[1], x[0] / x[1] - base.day[h][d][0] / base.day[h][d][1]) for d, x in acc.day[h].items() if x[1] >= 1 and d in base.day[h] and base.day[h][d][1] >= 4]
+    if which == 0:
+        rows = [r for r in rows if r[0] < split_day - EDGE_DAYS]
+    elif which == 1:
+        rows = [r for r in rows if r[0] >= split_day]
+    n = sum(r[1] for r in rows)
+    if n < min_events:
+        return "-"
+    mean = sum(r[1] * r[2] for r in rows) / n
+    g = {}
+    for d, w, y in rows:
+        g[d // 7] = g.get(d // 7, 0.0) + w * (y - mean)
+    G = len(g)
+    if G < 5:
+        return pct(mean)
+    return "%s ± %.2f" % (pct(mean), 100 * 1.96 * math.sqrt(G / (G - 1.0) * sum(v * v for v in g.values())) / n)
+
+
+def _feat_job(job):
+    name, C, H, L, B, S, valid, P, path = job
+    lv = levels(C, H, L, B, S, valid)
+    if lv is None:
+        return name, False
+    out = {}
+    for wn, n in WINDOWS:
+        fw = window_feats(lv, P, n)
+        ab, be, ub, db = breakouts(P, fw["va_hi"], fw["va_lo"])
+        for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7"):
+            out["%s_%d" % (k, n)] = fw[k].astype(np.float32)
+        out["P5_%d" % n] = fw["P5"]
+        out["in_%d" % n], out["ub_%d" % n], out["db_%d" % n] = np.isfinite(fw["va_hi"]) & ~ab & ~be, ub, db
+    np.savez_compressed(path, **out)
+    return name, True
+
+
+def step_feat(DATA, OUT):
+    from multiprocessing import Pool
+    z, u = np.load(OUT / "ticks_min.npz"), np.load(DATA / "grid_up.npz")
+    coins, d0 = [str(c) for c in z["coins"]], int(z["day0"])
+    BUY, SELL, HAVE = z["buy"], z["sell"], z["have"]
+    ucoins, T0 = [str(c) for c in u["coins"]], int(u["t0"])
+    UC, UH, UL = u["C"], u["H"], u["L"]                                             # npz 는 꺼낼 때마다 통째로 읽으므로 한 번만 꺼낸다
+    off = d0 * 1440 - T0
+    nmin = min(BUY.shape[1], UC.shape[1] - off)
+    nb = nmin // BLK
+    (OUT / "levels").mkdir(exist_ok=True)
+
+    def jobs():
+        for k, m in enumerate(coins):
+            ku = ucoins.index(m)
+            C = np.asarray(UC[ku, off:off + nmin], dtype=float)
+            P = np.concatenate(([np.nan], C[:nb * BLK].reshape(nb, BLK)[:, -1]))
+            yield (m, C, UH[ku, off:off + nmin], UL[ku, off:off + nmin], BUY[k, :nmin], SELL[k, :nmin], np.repeat(HAVE[k], 1440)[:nmin], P, str(OUT / "levels" / (m + ".npz")))
+    with Pool(3) as pool:
+        for i, (name, ok) in enumerate(pool.imap(_feat_job, jobs())):
+            if i % 20 == 0:
+                print("  %d / %d %s %s" % (i, len(coins), name, "" if ok else "(자료 없음)"), flush=True)
+
+
+def main(DATA, OUT):
+    z, zb, u = np.load(OUT / "ticks_min.npz"), np.load(OUT / "big_min.npz"), np.load(DATA / "grid_up.npz")
+    coins, d0 = [str(c) for c in z["coins"]], int(z["day0"])
+    BUY, SELL, HAVE, BIGB, BIGS, THR = z["buy"], z["sell"], z["have"], zb["bigb"], zb["bigs"], zb["thr"]
+    ucoins, T0 = [str(c) for c in u["coins"]], int(u["t0"])
+    UC, UH, UL, UTR = u["C"], u["H"], u["L"], u["TR"]
+    samp = sample_days(json.loads((DATA / "baskets.json").read_text(encoding="utf-8")))
+    off = d0 * 1440 - T0
+    nmin = min(BUY.shape[1], UC.shape[1] - off)
+    nb = nmin // BLK
+    qday = (np.arange(nb + 1) * BLK) // 1440 + d0
+    split_day = mi(SPLIT) // 1440
+    Cbtc = UC[ucoins.index("KRW-BTC"), off:off + nmin]
+    W = dict(WINDOWS)
+
+    def frame(k):
+        ku = ucoins.index(coins[k])
+        bk = blocks(UC[ku, off:off + nmin], UH[ku, off:off + nmin], UL[ku, off:off + nmin], BUY[k, :nmin], SELL[k, :nmin], BIGB[k, :nmin], BIGS[k, :nmin],
+                    np.repeat(HAVE[k], 1440)[:nmin], np.repeat(np.isfinite(THR[k]), 1440)[:nmin], Cbtc)
+        return ku, bk, np.isin(qday, np.fromiter(samp.get(coins[k], ()), dtype=np.int64))
+
+    RET = {w: np.full((len(coins), nb + 1), np.nan, dtype=np.float32) for w in W}
+    KEEP = np.zeros((len(coins), nb + 1), dtype=bool)
+    for k in range(len(coins)):
+        ku, bk, in_s = frame(k)
+        has_after = np.zeros(nb + 1, dtype=bool)
+        last = nb - HORIZONS[-1][1] + 1
+        has_after[:last] = np.isfinite(bk["P"][:last])
+        KEEP[k] = in_s & has_after & ~empty_after(UTR[ku, off:off + nmin], nb)
+        for w, n in W.items():
+            RET[w][k] = window_extras(bk, n)["ret"]
+    G3 = {w: cross_groups(RET[w], KEEP & np.isfinite(RET[w]), 3) for w in W}
+    del RET
+    print("  무리 나눔 끝", flush=True)
+    A = {w: {} for w in W}
+    F4 = {w: {} for w in W}
+    ALL = {w: Acc() for w in W}
+    for k in range(len(coins)):
+        f = OUT / "levels" / (coins[k] + ".npz")
+        if not f.exists():
+            continue
+        lv = np.load(f)
+        ku, bk, in_s = frame(k)
+        oc = outcomes(bk)
+        f2 = {h: first_touch(bk, 0.02, nh) for h, nh in HORIZONS}
+        for w, n in W.items():
+            vt, vok = tercile(window_extras(bk, n)["rng"])
+            T, base = {}, KEEP[k] & vok & (G3[w][k] >= 0)
+            for key, _l in PS:
+                T[key], okk = tercile(lv["%s_%d" % (key, n)].astype(float))
+                base &= okk
+            p5 = lv["P5_%d" % n]
+            base &= p5 != -9
+            ALL[w].add(oc, base, k, qday)
+            box = base & (T["P3"] == 2) & (T["P6"] == 2) & (T["P7"] == 2) & (G3[w][k] == 1)
+            box_prev = np.concatenate(([False], box[:-1]))
+            ub, db, inside = lv["ub_%d" % n], lv["db_%d" % n], lv["in_%d" % n]
+            sig = {}
+            for key, _l in PS:
+                sig[(key, 0)], sig[(key, 2)] = base & (T[key] == 0), base & (T[key] == 2)
+            for c in (1, -1, 0):
+                sig[("P5", c)] = base & (p5 == c)
+            sig[("box", 1)] = box
+            sig[("ub", 1)], sig[("db", 1)] = base & ub, base & db
+            sig[("ub_box", 1)], sig[("ub_other", 1)], sig[("box_in", 1)] = base & ub & box_prev, base & ub & ~box_prev, box & inside
+            for j in range(3):
+                for key in ("ub_box", "ub_other", "box_in"):
+                    sig[(key, "r%d" % j)] = sig[(key, 1)] & (vt == j)
+            for s, m_ in sig.items():
+                A[w].setdefault(s, Acc()).add(oc, m_, k, qday)
+                if s[0] in ("box", "ub", "db", "ub_box", "ub_other", "box_in") or s == ("all", 1):
+                    for x in G_X:
+                        for h, _nh in HORIZONS:
+                            first = f2[h] if x == 0.02 else oc[("f5", h)]
+                            F4[w].setdefault((s, x, h), Four()).add(first, oc[("end", h)], m_)
+            for x in G_X:
+                for h, _nh in HORIZONS:
+                    first = f2[h] if x == 0.02 else oc[("f5", h)]
+                    F4[w].setdefault((("all", 1), x, h), Four()).add(first, oc[("end", h)], base)
+        if k % 25 == 0:
+            print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
+    plab = dict(PS)
+
+    def name(s):
+        key, v = s
+        tail = "" if not isinstance(v, str) else " · " + RNG_T[int(v[1])]
+        if key in plab:
+            return "%s — %s" % (plab[key], "낮음" if v == 0 else "높음")
+        if key == "P5":
+            return P5_LAB[v]
+        return {"box": "박스 매집형 (P3 · P6 · P7 높음, 창 수익 가운데 무리)", "ub": "위 이탈 (전체)", "db": "아래 이탈 (전체)", "ub_box": "박스 매집형에서의 위 이탈", "ub_other": "그 밖의 위 이탈",
+                "box_in": "이탈하지 않은 박스 매집형"}[key] + tail
+
+    n_of = lambda a: format(a.n, ",")
+    md = ["## 가격대별 누적 거래 — 업비트 체결 1년치 (고문 판정 12/10 ③ E 순서 사, 2026-12-10) [탐색]", "",
+          "분마다의 매수·매도 주도 금액을 그 분의 (고가 + 저가 + 종가) ÷ 3 가격의 0.5% 칸에 놓고, 창 3·7·14일 동안 어느 가격에서 얼마나 거래됐는지를 본다. 정의는 고문 판정의 것이고 계산 전에 `price_levels_1y.py` 머리에 적었다.",
+          "낮음·높음은 그 종목 직전 30일 값의 30·70번째 백분위로 나눈 것이다. 값은 끝 가격의 같은 날 전체와의 차이, ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(%p)다.",
+          "네 숫자 = +x 먼저 / −x 먼저 / 둘 다 안 닿음 / 안 닿은 것의 끝 → 맞대칭 청산 어림(비용 전).", ""]
+    for w, n in W.items():
+        base = ALL[w]
+        order = [(k_, t_) for k_, _l in PS for t_ in (0, 2)] + [("P5", 1), ("P5", -1), ("P5", 0), ("box", 1), ("box_in", 1), ("ub", 1), ("ub_box", 1), ("ub_other", 1), ("db", 1)]
+        md += ["### 창 %s" % w, "", "쓸 수 있는 칸 %s개, 종목·날 %s." % (n_of(base), format(len(base.cd), ",")), "",
+               "| 모습 | 켜진 비율 | 칸 | 종목·날 | 뒤 6시간 | 뒤 24시간 | 24시간: 앞 절반 | 24시간: 뒤 절반 | 뒤 72시간 |", "|---|---|---|---|---|---|---|---|---|"]
+        for s in order:
+            a = A[w].get(s)
+            if a is None or not a.n:
+                md.append("| %s | 0%% | 0 | - | - | - | - | - | - |" % name(s))
+                continue
+            vb = ev_vs_base if s[0] in EVENTS else vs_base
+            md.append("| %s | %.2f%% | %s | %s | %s | %s | %s | %s | %s |" % (
+                name(s), 100.0 * a.n / max(1, base.n), n_of(a), format(len(a.cd), ","), vb(a, base, "6시간"), vb(a, base, "24시간"),
+                vb(a, base, "24시간", split_day, 0), vb(a, base, "24시간", split_day, 1), vb(a, base, "72시간")))
+        md += ["", "| 견줄 것 | 네 숫자 ±2%: 뒤 6시간 | ±2%: 뒤 24시간 | ±5%: 뒤 24시간 | ±5%: 뒤 72시간 |", "|---|---|---|---|---|"]
+        for s in [("all", 1), ("box", 1), ("box_in", 1), ("ub", 1), ("ub_box", 1), ("ub_other", 1), ("db", 1)]:
+            g = lambda x, h: F4[w][(s, x, h)].text(x) if (s, x, h) in F4[w] else "-"
+            md.append("| %s | %s | %s | %s | %s |" % ("전체" if s[0] == "all" else name(s), g(0.02, "6시간"), g(0.02, "24시간"), g(0.05, "24시간"), g(0.05, "72시간")))
+        md += ["", "| 변동폭 묶음 안에서 (뒤 24시간, 칸 수) | %s |" % " | ".join(RNG_T), "|---|---|---|---|"]
+        for key in ("ub_box", "ub_other", "box_in"):
+            cells = []
+            for j in range(3):
+                a = A[w].get((key, "r%d" % j))
+                cells.append("-" if a is None or not a.n else "%s (%s)" % ((ev_vs_base if key in EVENTS else vs_base)(a, base, "24시간"), n_of(a)))
+            md.append("| %s | %s |" % (name((key, 1)), " | ".join(cells)))
+        md.append("")
+    md = [x.replace("%%", "%") for x in md]
+    (OUT / "price_levels_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print("\n".join(md))
+
+
+if __name__ == "__main__":
+    step, DATA, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+    if step == "feat":
+        step_feat(DATA, OUT)
+    else:
+        main(DATA, OUT)
