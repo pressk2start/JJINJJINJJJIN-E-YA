@@ -49,7 +49,9 @@ def direct(c, h, l, b, s, t, w, p):
     near = rng_sum(tot, poc - 2, poc + 2)
     return {"P1": sum(v for k, v in tot.items() if k > now) / T, "P2": rng_sum(tot, now + 1, now + 6) / T, "P2b": rng_sum(tot, now - 6, now - 1) / T, "P3": near / T,
             "P4": p / math.exp((poc + 0.5) * PL.LOGW) - 1, "P6": float(((bins >= now - 2) & (bins <= now + 2)).mean()), "P7": rng_sum(sell, poc - 2, poc + 2) / near,
-            "va_hi": math.exp((hi + 1) * PL.LOGW), "va_lo": math.exp(lo * PL.LOGW), "poc": poc}
+            "va_hi": math.exp((hi + 1) * PL.LOGW), "va_lo": math.exp(lo * PL.LOGW), "poc": poc,
+            "P8a": 1 - 2 * rng_sum(sell, now - 6, now - 1) / rng_sum(tot, now - 6, now - 1) if rng_sum(tot, now - 6, now - 1) > 0 else float("nan"),
+            "P8b": 1 - 2 * rng_sum(sell, now + 1, now + 6) / rng_sum(tot, now + 1, now + 6) if rng_sum(tot, now + 1, now + 6) > 0 else float("nan")}
 
 
 class Levels(unittest.TestCase):
@@ -61,8 +63,11 @@ class Levels(unittest.TestCase):
         fw = PL.window_feats(lv, P, 96)                                            # 24시간 창(검사용)
         for q in (96, 150, 233, nb):
             want = direct(c, h, l, b, s, q * 15, 1440, P[q])
-            for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7", "va_hi", "va_lo"):
-                self.assertAlmostEqual(float(fw[k][q]), want[k], places=5, msg="%s q=%d" % (k, q))
+            for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7", "va_hi", "va_lo", "P8a", "P8b"):
+                if math.isnan(want[k]):
+                    self.assertTrue(np.isnan(fw[k][q]), msg="%s q=%d" % (k, q))
+                else:
+                    self.assertAlmostEqual(float(fw[k][q]), want[k], places=5, msg="%s q=%d" % (k, q))
         self.assertTrue(np.isnan(fw["P1"][95]))                                    # 창이 다 차지 않았다
         # 세 토막의 POC
         q = 200
@@ -110,6 +115,20 @@ class Breakouts(unittest.TestCase):
         va_hi2 = np.full(n, 102.0); va_hi2[200] = 110.0
         P2 = np.full(n, 100.0); P2[200] = 103.0                                    # 200번 칸 자신의 범위(110)가 아니라 199번 칸의 범위(102)와 견준다
         self.assertEqual(np.flatnonzero(PL.breakouts(P2, va_hi2, va_lo)[2]).tolist(), [200])
+
+
+class Loose(unittest.TestCase):
+    def test_thresholds_from_a_partly_empty_history(self):
+        x = np.tile(np.arange(96, dtype=float), 20)                                # 20일, 날마다 0 … 95
+        x[96 * 3:96 * 12] = np.nan                                                 # 아흐레는 값이 없다
+        t, ok = PL.tercile_loose(x)
+        self.assertTrue((t[:96 * 19] == -1).all())                                 # 값이 960개(10일치) 모이기 전에는 문턱이 없다 — 18일째까지는 아흐레치뿐
+        day = t[96 * 19:]                                                          # 19일째: 앞에 값 있는 날이 열흘
+        self.assertEqual(int((day == 0).sum()), 29)                                # 30번째 백분위 28 이하: 0 … 28
+        self.assertEqual(int((day == 2).sum()), 29)                                # 70번째 백분위 67 이상: 67 … 95
+        self.assertEqual(int(t[96 * 5]), -1)                                       # 값이 빈 칸
+        t2, _ = PL.tercile_loose(x, min_points=5000)
+        self.assertTrue((t2 == -1).all())
 
 
 class Events(unittest.TestCase):
