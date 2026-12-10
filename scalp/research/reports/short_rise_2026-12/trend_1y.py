@@ -29,6 +29,12 @@
   · 주로 보는 뒤는 24시간이다. 6시간·72시간은 줄여 적는다.
   · 문턱(백분위)은 쓰지 않는다. T 는 크기의 순서만 본다.
   훑는 칸: 신호 (8 × 2 + 겹친 개수 6 + 이름 붙인 둘 2) × 창 4 × 뒤 3 × 재는 것 6가지. 표만 남긴다(체결 원자료·가공자료는 올리지 않는다).
+[고침 — 2026-12-10, 제3세션의 #624 검토를 받아. 정의(T1 ~ T8, 창, 그 뒤)는 그대로이고 세는 법만 고쳤다. 고치기 전의 표는 #624 의 trend_1y.md 에 있다]
+  · 앞 절반 / 뒤 절반: 경계(2026-06-01) 앞 사흘의 칸은 그 뒤 72시간이 뒤 절반에 걸치므로 어느 절반에도 넣지 않는다(EDGE_DAYS). 전체 값에는 그대로 들어간다.
+  · 그 뒤 72시간 안에 거래가 한 번도 없는 시간이 12시간 넘게 이어지면 그 칸은 뺀다(거래 정지·상장 폐지 등으로 가격이 멈춘 것을 '움직이지 않았다' 로 세지 않게. GAP_MIN).
+  · 겹친 개수는 여덟 T 가 모두 있는 칸끼리 견준다(켜진 비율도, 같은 날 전체와의 차이도 그 칸들이 기준이다). 고치기 전에는 기준에 T6·T7 이 빈 칸이 섞여 있었다.
+  · ± 옆에 '7일 묶음 ±' 를 적는다: 날마다의 차이를 달력 7일씩 묶어 낸 1.96 × 표준오차. 뒤 24·72시간은 이웃한 날과 겹치므로 날끼리 무관하다고 본 ± 는 좁게 나온다.
+  · '여섯 번에 한 번' 은 세 토막의 값이 서로 무관하고 같은 분포에서 나올 때의 값이다. 실제 기준은 표의 '켜진 비율' 이다.
 사용: trend_1y.py DATA OUT   (OUT 에 ticks_min.npz·big_min.npz 가 있어야 한다. 14일 창까지 보려면 accum_ticks_1y.py 를 앞 날 수 47 로 돌린 것) → OUT/trend_1y.md"""
 import json
 import math
@@ -47,6 +53,9 @@ HORIZONS = (("6시간", 24), ("24시간", 96), ("72시간", 288))
 TS = (("T1", "매도 압력 감소"), ("T2", "변동폭 수축"), ("T3", "저점 상승"), ("T4", "하락 둔화"), ("T5", "상승 민감"), ("T6", "큰 매도 감소"), ("T7", "큰 매수 증가"),
       ("T8", "시장 대비 강해짐"))
 RISE = {"T1": True, "T2": False, "T3": True, "T4": False, "T5": True, "T6": False, "T7": True, "T8": True}       # 참 = 앞 < 가운데 < 뒤 가 켜짐
+EDGE_DAYS = 3                                             # 절반의 경계 앞 며칠을 어느 절반에도 넣지 않는가(가장 긴 뒤 = 72시간)
+GAP_MIN = 720                                             # 그 뒤 72시간 안에 거래 없는 분이 이만큼 이어지면 그 칸을 뺀다
+WEEK = 7                                                  # 표준오차를 묶는 날 수
 
 
 def blocks(C, H, L, B, S, bigB, bigS, valid, vbig, Cbtc):
@@ -137,6 +146,22 @@ def first_touch(bk, x, n):
     return out
 
 
+def long_gap_after(tr, nb, horizon=HORIZONS[-1][1] * BLK, limit=GAP_MIN):
+    """15분 칸 q(판단 시각 = 분 15q)마다, 그 뒤 horizon 분 가운데 '거래 없는 분이 limit 분째 이어지고 있는' 분이 하나라도 있나. → bool(길이 nb + 1)
+    끊김이 판단 시각 전에 시작됐어도 센다(그런 칸은 사는 값부터 묵은 값이다). 뒤가 자료 밖이면 거짓."""
+    tr = np.asarray(tr, dtype=bool)
+    idx = np.arange(len(tr))
+    run = (idx - np.maximum.accumulate(np.where(tr, idx, -1))).astype(float)        # 이 분까지 이어진 거래 없는 분 수
+    mx = rolling_ext(run, horizon, True)                                           # 끝이 i 인 horizon 분 창의 최대
+    out = np.zeros(nb + 1, dtype=bool)
+    q = np.arange(nb + 1)
+    end = q * BLK + horizon - 1                                                    # 칸 q 의 뒤 = 분 15q … 15q + horizon − 1
+    ok = end < len(tr)
+    with np.errstate(invalid="ignore"):
+        out[ok] = mx[end[ok]] >= limit
+    return out
+
+
 def outcomes(bk):
     """→ dict[(이름, 뒤)]: f5·f3(먼저 닿은 쪽), up·dn(가장 많이 오른·내린 폭), end."""
     nb, P, out = bk["nb"], bk["P"], {}
@@ -192,14 +217,40 @@ def pct(v, d=2):
     return "-" if v is None or not np.isfinite(v) else ("%+." + str(d) + "f%%") % (100 * v)
 
 
-def day_diff(acc, base, h, split_day, which=None):
+def day_values(acc, base, h, split_day=None, which=None):
+    """날마다 (그 신호의 평균 − 같은 날 전체의 평균). which: 0 = 앞 절반(경계 앞 EDGE_DAYS 일은 뺀다), 1 = 뒤 절반, None = 전체. → [(날, 차이)]"""
     v = [(d, x[0] / x[1] - base.day[h][d][0] / base.day[h][d][1]) for d, x in acc.day[h].items() if x[1] >= 4 and d in base.day[h]]
-    if which is not None:
-        v = [(d, y) for d, y in v if (d >= split_day) == bool(which)]
-    v = np.array([y for _d, y in v])
+    if which == 0:
+        v = [(d, y) for d, y in v if d < split_day - EDGE_DAYS]
+    elif which == 1:
+        v = [(d, y) for d, y in v if d >= split_day]
+    return sorted(v)
+
+
+def day_diff(acc, base, h, split_day, which=None):
+    v = np.array([y for _d, y in day_values(acc, base, h, split_day, which)])
     if len(v) < 10:
         return "-"
     return "%s ± %.2f" % (pct(v.mean()), 100 * 1.96 * v.std(ddof=1) / math.sqrt(len(v)))
+
+
+def week_ci(vals, block=WEEK):
+    """[(날, 차이)] → 달력 block 일씩 묶어 낸 1.96 × 표준오차(같은 묶음 안의 날들은 서로 닮았다고 본다). 묶음이 5개보다 적으면 nan."""
+    if len(vals) < 10:
+        return float("nan")
+    y = np.array([b for _a, b in vals])
+    g = np.array([a // block for a, _b in vals])
+    r = y - y.mean()
+    sums = np.array([r[g == k].sum() for k in np.unique(g)])
+    G = len(sums)
+    if G < 5:
+        return float("nan")
+    return 1.96 * math.sqrt(G / (G - 1.0) * float((sums ** 2).sum())) / len(y)
+
+
+def week_pm(acc, base, h):
+    c = week_ci(day_values(acc, base, h))
+    return "-" if not np.isfinite(c) else "± %.2f" % (100 * c)
 
 
 def main(DATA, OUT):
@@ -207,7 +258,7 @@ def main(DATA, OUT):
     coins, d0 = [str(c) for c in z["coins"]], int(z["day0"])
     BUY, SELL, HAVE, BIGB, BIGS, THR = z["buy"], z["sell"], z["have"], zb["bigb"], zb["bigs"], zb["thr"]
     ucoins, T0 = [str(c) for c in u["coins"]], int(u["t0"])
-    UC, UH, UL = u["C"], u["H"], u["L"]
+    UC, UH, UL, UTR = u["C"], u["H"], u["L"], u["TR"]
     samp = sample_days(json.loads((DATA / "baskets.json").read_text(encoding="utf-8")))
     off = d0 * 1440 - T0
     nmin = min(BUY.shape[1], UC.shape[1] - off)
@@ -219,12 +270,17 @@ def main(DATA, OUT):
     A = {(w, s): Acc() for w, _ in WINDOWS for s in sig}
     AF = {(w, s): Acc() for w, _ in WINDOWS for s in sig}                           # 묶음의 첫 칸
     ALL = {w: Acc() for w, _ in WINDOWS}
+    ALL8 = {w: Acc() for w, _ in WINDOWS}                                           # 여덟 T 가 모두 있는 칸(겹친 개수의 기준)
+    n_gap = 0
     for k, m in enumerate(coins):
         ku = ucoins.index(m)
         bk = blocks(UC[ku, off:off + nmin], UH[ku, off:off + nmin], UL[ku, off:off + nmin], BUY[k, :nmin], SELL[k, :nmin], BIGB[k, :nmin], BIGS[k, :nmin],
                     np.repeat(HAVE[k], 1440)[:nmin], np.repeat(np.isfinite(THR[k]), 1440)[:nmin], Cbtc)
         oc = outcomes(bk)
         in_s = np.isin(qday, np.fromiter(samp.get(m, ()), dtype=np.int64))
+        gap = long_gap_after(UTR[ku, off:off + nmin], nb)
+        n_gap += int((in_s & gap & np.isfinite(oc[("end", "72시간")])).sum())
+        in_s &= ~gap
         for wn, n in WINDOWS:
             fl = trend_flags(segments(bk, n))
             core = in_s & np.isfinite(fl["T1"]) & np.isfinite(fl["T2"]) & np.isfinite(fl["T3"]) & np.isfinite(fl["T4"]) & np.isfinite(fl["T5"]) & np.isfinite(fl["T8"])
@@ -234,6 +290,7 @@ def main(DATA, OUT):
                 ok = core & np.isfinite(fl[t])
                 masks[(t, +1)], masks[(t, -1)] = ok & (fl[t] == 1), ok & (fl[t] == -1)
             all8 = core & np.isfinite(fl["T6"]) & np.isfinite(fl["T7"])
+            ALL8[wn].add(oc, all8, k, qday)
             cnt = sum((fl[t] == 1).astype(int) for t, _l in TS)
             for c in range(6):
                 masks[("겹친 개수", c)] = all8 & ((cnt == c) if c < 5 else (cnt >= 5))
@@ -261,29 +318,34 @@ def main(DATA, OUT):
 
     md = ["## 변화의 방향 — 업비트 체결 1년치 (고문 판정 12/09 ⑨ C 순서 가, 2026-12-09) [탐색]", "",
           "창을 세 토막으로 나눠, 잰 값이 앞 → 가운데 → 뒤로 줄곧 같은 쪽이면 켜진 것으로 본다. 정의는 ⑨ 의 것이고 계산 전에 `trend_1y.py` 머리에 적었다.",
-          "아무 뜻이 없어도 여섯 번에 한 번(16.7%)은 켜진다. 칸은 서로 겹치므로 종목·날과 묶음 수를 함께 본다. ± 는 같은 날의 전체 평균과의 차이를 날마다 낸 것의 1.96 × 표준오차(%p)다.", ""]
+          "세 토막의 값이 서로 무관하고 같은 분포에서 나온다면 여섯 번에 한 번(16.7%)은 켜진다. 실제 기준은 표의 '켜진 비율' 이다. 칸은 서로 겹치므로 종목·날과 묶음 수를 함께 본다.",
+          "± 는 같은 날의 전체 평균과의 차이를 날마다 낸 것의 1.96 × 표준오차(%p)이고, '7일 묶음 ±' 는 그 차이를 달력 7일씩 묶어 낸 것이다(이웃한 날끼리 닮은 것을 넣은 값. 이쪽이 더 믿을 만하다).",
+          "겹친 개수는 여덟 T 가 모두 있는 칸끼리 견준 것이다. 앞 절반에는 경계(2026-06-01) 앞 사흘을 넣지 않았다. 그 뒤 72시간에 거래가 12시간 넘게 끊긴 칸 %d개는 뺐다." % n_gap, ""]
     for wn, n in WINDOWS:
         base = ALL[wn]
         md += ["### 창 %s (토막 %s) — 뒤 24시간" % (wn, {96: "8시간", 288: "24시간", 672: "56시간", 1344: "112시간"}[n]), "",
-               "전체: 칸 %s, 종목·날 %s. 뒤 24시간에 먼저 닿은 쪽 +5%% / −5%% = %s, +3%% / −3%% = %s, 끝 가격 변화 %s." % (
-                   format(base.n, ","), format(len(base.cd), ","), share(base, "f5", "24시간"), share(base, "f3", "24시간"), pct(base.s[("end", "24시간")][0] / max(1, base.s[("end", "24시간")][1]))), "",
-               "| 신호 | 켜진 비율 | 칸 | 종목·날 | 묶음 | 먼저 닿은 쪽 +5% / −5% | +3% / −3% | 끝: 같은 날 전체와의 차이 | 앞 절반 | 뒤 절반 | 묶음 첫 칸의 차이 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+               "전체: 칸 %s, 종목·날 %s. 뒤 24시간에 먼저 닿은 쪽 +5%% / −5%% = %s, +3%% / −3%% = %s, 끝 가격 변화 %s. 여덟 T 가 모두 있는 칸 %s(뒤 6시간에 먼저 닿은 쪽 +5%% / −5%% = %s)." % (
+                   format(base.n, ","), format(len(base.cd), ","), share(base, "f5", "24시간"), share(base, "f3", "24시간"), pct(base.s[("end", "24시간")][0] / max(1, base.s[("end", "24시간")][1])),
+                   format(ALL8[wn].n, ","), share(ALL8[wn], "f5", "6시간")), "",
+               "| 신호 | 켜진 비율 | 칸 | 종목·날 | 묶음 | 먼저 닿은 쪽 +5% / −5% | +3% / −3% | 끝: 같은 날 전체와의 차이 | 7일 묶음 ± | 앞 절반 | 뒤 절반 | 묶음 첫 칸의 차이 |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for s in sig:
             a, af = A[(wn, s)], AF[(wn, s)]
+            b = ALL8[wn] if s[0] == "겹친 개수" else base                          # 겹친 개수는 여덟 T 가 모두 있는 칸끼리
             if not a.n:
-                md.append("| %s | 0%% | 0 | - | - | - | - | - | - | - | - |" % name(s))
+                md.append("| %s | 0%% | 0 | - | - | - | - | - | - | - | - | - |" % name(s))
                 continue
-            md.append("| %s | %.1f%% | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
-                name(s), 100 * a.n / max(1, base.n), format(a.n, ","), format(len(a.cd), ","), format(af.n, ","), share(a, "f5", "24시간"), share(a, "f3", "24시간"),
-                day_diff(a, base, "24시간", split_day), day_diff(a, base, "24시간", split_day, 0), day_diff(a, base, "24시간", split_day, 1), day_diff(af, base, "24시간", split_day)))
+            md.append("| %s | %.1f%% | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                name(s), 100 * a.n / max(1, b.n), format(a.n, ","), format(len(a.cd), ","), format(af.n, ","), share(a, "f5", "24시간"), share(a, "f3", "24시간"),
+                day_diff(a, b, "24시간", split_day), week_pm(a, b, "24시간"), day_diff(a, b, "24시간", split_day, 0), day_diff(a, b, "24시간", split_day, 1), day_diff(af, b, "24시간", split_day)))
         md += ["", "| 신호 | 뒤 6시간 끝: 차이 | 뒤 6시간 +5% / −5% 먼저 | 뒤 72시간 끝: 차이 | 뒤 72시간 +5% / −5% 먼저 | 뒤 24시간 가장 많이 오른 / 내린 폭(평균) |", "|---|---|---|---|---|---|"]
         md.append("| 전체 | 기준 | %s | 기준 | %s | %s / %s |" % (share(base, "f5", "6시간"), share(base, "f5", "72시간"),
                                                          pct(base.s[("up", "24시간")][0] / base.n, 1), pct(base.s[("dn", "24시간")][0] / base.n, 1)))
         for s in sig:
             a = A[(wn, s)]
+            b = ALL8[wn] if s[0] == "겹친 개수" else base
             if not a.n:
                 continue
-            md.append("| %s | %s | %s | %s | %s | %s / %s |" % (name(s), day_diff(a, base, "6시간", split_day), share(a, "f5", "6시간"), day_diff(a, base, "72시간", split_day), share(a, "f5", "72시간"),
+            md.append("| %s | %s | %s | %s | %s | %s / %s |" % (name(s), day_diff(a, b, "6시간", split_day), share(a, "f5", "6시간"), day_diff(a, b, "72시간", split_day), share(a, "f5", "72시간"),
                                                                pct(a.s[("up", "24시간")][0] / a.n, 1), pct(a.s[("dn", "24시간")][0] / a.n, 1)))
         md.append("")
     md = [x.replace("%%", "%") for x in md]

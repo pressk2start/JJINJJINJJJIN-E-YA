@@ -91,5 +91,54 @@ class Touch(unittest.TestCase):
         self.assertAlmostEqual(oc[("end", "6시간")][q], 0.0)
 
 
+class Counting(unittest.TestCase):
+    """세는 법(제3세션의 #624 검토, 2026-12-10)."""
+
+    def test_a_long_stretch_without_trades_after_the_cell_is_flagged(self):
+        n = 1440 * 8
+        tr = np.ones(n, dtype=bool)
+        tr[5000:5000 + 800] = False                                               # 800분 동안 거래가 없다
+        tr[9000:9000 + 600] = False                                               # 600분 — 문턱(720분)에 못 미친다
+        nb = n // TR.BLK
+        g = TR.long_gap_after(tr, nb)
+        q = np.arange(nb + 1)
+        a, b = q * TR.BLK, q * TR.BLK + 4320                                      # 칸 q 의 뒤 72시간 = 분 [a, b)
+        first, last = 5000 + 720 - 1, 5000 + 800 - 1                              # 거래 없는 분이 720분째가 되는 분 ~ 끊김의 마지막 분
+        want = (a <= last) & (b > first) & (b <= n)                               # 끊김이 판단 시각 전에 시작됐어도, 뒤 72시간에 그런 분이 하나라도 있으면
+        self.assertEqual(g.tolist(), want.tolist())
+        self.assertFalse(g[-1])                                                   # 뒤가 자료 밖이면 표시하지 않는다(그 칸은 어차피 답이 없다)
+        self.assertFalse(TR.long_gap_after(np.ones(n, dtype=bool), nb).any())
+
+    def test_halves_leave_out_the_days_whose_outcome_crosses_the_boundary(self):
+        base, acc = TR.Acc(), TR.Acc()
+        for d in range(90, 111):
+            base.day["24시간"][d] = [0.0, 10]
+            acc.day["24시간"][d] = [0.01 * 4 if d < 100 else 0.03 * 4, 4]          # 앞 절반의 날은 +1%, 뒤 절반의 날은 +3%
+        acc.day["24시간"][97] = [0.50 * 4, 4]                                      # 경계(100) 앞 사흘 안의 날: 그 뒤가 뒤 절반에 걸친다
+        front = TR.day_values(acc, base, "24시간", 100, 0)
+        back = TR.day_values(acc, base, "24시간", 100, 1)
+        self.assertEqual([d for d, _ in front], list(range(90, 97)))               # 97·98·99 는 어느 절반에도 없다
+        self.assertEqual([d for d, _ in back], list(range(100, 111)))
+        self.assertEqual(len(TR.day_values(acc, base, "24시간")), 21)              # 전체에는 그대로 있다
+        self.assertTrue(all(abs(y - 0.01) < 1e-12 for _, y in front))
+        acc.day["24시간"][95] = [0.9, 3]                                           # 칸이 4개보다 적은 날은 세지 않는다
+        self.assertNotIn(95, [d for d, _ in TR.day_values(acc, base, "24시간")])
+
+    def test_week_blocks_widen_the_error_bar_when_neighbouring_days_move_together(self):
+        days = list(range(700, 770))                                               # 10주
+        alike = [(d, 0.01 if (d // 7) % 2 else -0.01) for d in days]               # 같은 주 안의 날은 값이 같다
+        mixed = [(d, 0.01 if d % 2 else -0.01) for d in days]                      # 날마다 뒤바뀐다
+        y = np.array([v for _, v in alike])
+        plain = 1.96 * y.std(ddof=1) / np.sqrt(len(y))
+        self.assertGreater(TR.week_ci(alike), 2.0 * plain)                         # 이웃한 날이 닮았으면 넓어진다
+        self.assertLess(TR.week_ci(mixed), plain)                                  # 주 안에서 지워지면 좁아진다
+        g = np.array([d // 7 for d in days])
+        sums = np.array([(y - y.mean())[g == k].sum() for k in np.unique(g)])
+        want = 1.96 * np.sqrt(len(sums) / (len(sums) - 1.0) * (sums ** 2).sum()) / len(y)
+        self.assertAlmostEqual(TR.week_ci(alike), want)
+        self.assertTrue(np.isnan(TR.week_ci(alike[:9])))                           # 날이 너무 적으면 내지 않는다
+        self.assertTrue(np.isnan(TR.week_ci([(d, 0.01) for d in range(700, 714)])))  # 묶음이 5개보다 적어도
+
+
 if __name__ == "__main__":
     unittest.main()
