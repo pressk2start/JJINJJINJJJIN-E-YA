@@ -30,6 +30,9 @@ trend_1y.md 에서 켜진 T 가 많을수록 그 뒤가 나빴다. T2·T3·T8 �
   · f: 세 토막의 최고가가 서로 비슷한데(창 폭의 20% 안) 최저가는 줄곧 높아진 것 — 고점은 눌려 있고 저점이 올라오는 모습.
   · g: 같은 15분 칸에 +x 와 −x 를 다 찍고 1분봉으로도 못 가른 것은 내림 먼저로 센다. 뒤가 자료 밖인 칸은 뺀다.
   훑는 칸: a (9 + 5) × 창 4, b 8 × 창 4, d 8 × 창 4, e 9 × 재는 값 4 × 창 2, f 3 × 창 4, g 18 × 4 × 창 4. 표만 남긴다(체결 원자료·가공자료는 올리지 않는다).
+[더함 — 고문 판정 12/10 ③ F-3, 2026-12-10: 'M4 도 같은 네 숫자로 적는다']
+  · g 의 표에 M4(큰 주문의 순매수 비율, 그 창)의 낮음·가운데·높음 줄을 더한다. 묶음은 buy_style_1y 와 같이 그 종목 직전 30일 값의 30·70 백분위. 큰 주문의 문턱이 없는 날이 걸친 칸은 뺀다.
+    그 밖의 계산은 그대로다(다른 표의 숫자는 #630 과 같다). 훑는 칸 +9 × 4 × 창 4.
 사용: trend_more_1y.py DATA OUT   (OUT 에 ticks_min.npz·big_min.npz — trend_1y.py 와 같다) → OUT/trend_more_1y.md"""
 import json
 import math
@@ -231,6 +234,12 @@ def main(DATA, OUT):
             fl = trend_flags(segments(bk, n))
             ex = window_extras(bk, n)
             vt, vok = tercile(ex["rng"])
+            qq = np.arange(nb + 1)
+            aa = np.maximum(qq - n, 0)
+            dd = lambda c: bk[c][qq] - bk[c][aa]
+            with np.errstate(all="ignore"):
+                big = np.where((qq >= n) & (dd("cV") == n * BLK) & (dd("cVb") == n * BLK) & (dd("cbB") + dd("cbS") > 0), (dd("cbB") - dd("cbS")) / (dd("cbB") + dd("cbS")), np.nan)
+            m4t, _m4ok = tercile(big)
             all8 = keep & vok & (G3[w][k] >= 0)
             for t, _l in TS:
                 all8 &= np.isfinite(fl[t])
@@ -292,6 +301,8 @@ def main(DATA, OUT):
                     for h in G_H:
                         first = f2[h] if x == 0.02 else oc[("f5", h)]
                         G[w].setdefault((j, "all", x, h), Four()).add(first, oc[("end", h)], all8 & (vt == j))
+                        for mt in range(3):
+                            G[w].setdefault((j, "m%d" % mt, x, h), Four()).add(first, oc[("end", h)], all8 & (vt == j) & (m4t == mt))
         if k % 25 == 0:
             print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
 
@@ -346,11 +357,12 @@ def main(DATA, OUT):
             a = f[key]
             md.append("| %s | %.1f%% | %s | %s | %s | %s | %s |" % (lab, 100.0 * a.n / max(1, b_.n), n_of(a), format(len(a.cd), ","), vs_base(a, b_), vs_base(a, b_, "24시간", split_day, 0), vs_base(a, b_, "24시간", split_day, 1)))
         md += ["", "#### g. 겹친 개수별 네 숫자 — 변동폭 묶음 안에서 (오름 먼저 / 내림 먼저 / 안 닿음 / 안 닿은 것의 끝 → 맞대칭 청산 어림)", "",
-               "| 변동폭 | 겹친 개수 | ±2%, 뒤 6시간 | ±2%, 뒤 24시간 | ±5%, 뒤 6시간 | ±5%, 뒤 24시간 |", "|---|---|---|---|---|---|"]
+               "| 변동폭 | 겹친 개수 · M4 | ±2%, 뒤 6시간 | ±2%, 뒤 24시간 | ±5%, 뒤 6시간 | ±5%, 뒤 24시간 |", "|---|---|---|---|---|---|"]
         for j in range(3):
-            for c in ["all", 0, 1, 2, 3, 4, 5]:
+            for c in ["all", 0, 1, 2, 3, 4, 5, "m0", "m1", "m2"]:
                 cells = [G[w][(j, c, x, h)].text(x) if (j, c, x, h) in G[w] else "-" for x in G_X for h in G_H]
-                md.append("| %s | %s | %s |" % (RNG_T[j], "전체" if c == "all" else ("%d" % c if c < 5 else "5 이상"), " | ".join(cells)))
+                lab_c = {"all": "전체", "m0": "M4 낮음(큰 주문이 평소보다 많이 팖)", "m1": "M4 가운데", "m2": "M4 높음(큰 주문이 평소보다 많이 삼)"}.get(c) or ("겹친 개수 %d" % c if c < 5 else "겹친 개수 5 이상")
+                md.append("| %s | %s | %s |" % (RNG_T[j], lab_c, " | ".join(cells)))
         md.append("")
     (OUT / "trend_more_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
