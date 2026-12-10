@@ -32,6 +32,8 @@
   · 주로 보는 뒤는 24시간이다. 6시간·72시간은 줄여 적는다.
   · 고름은 흔들림과 얽혀 있을 수 있다. 24시간 창에서는 변동폭 묶음(덜 흔들림 / 가운데 / 많이 흔들림) 안에서 낮음과 높음을 따로 적는다.
   훑는 칸: 신호 (재는 것 7 + 참고 1) × 2 + 이름 붙인 5 = 21, × 창 4 × 뒤 3 × 재는 것 6가지. 24시간 창의 변동폭 묶음별 (7 × 2 + 1) × 3. 표만 남긴다.
+[고침 — 2026-12-10, 제3세션의 #624 검토를 받아 trend_1y.py 와 같이. 정의는 그대로이고 세는 법만 고쳤다. 고치기 전의 표는 #625 의 buy_style_1y.md 에 있다]
+  · 앞 절반에는 경계(2026-06-01) 앞 사흘을 넣지 않는다. 그 뒤 72시간에 거래가 12시간 넘게 끊긴 칸은 뺀다. ± 옆에 '7일 묶음 ±' 를 적는다.
 사용: buy_style_1y.py orders DATA OUT   체결 파일 → OUT/style_blk.npz (15분 칸마다 매수 주문의 수·금액·간격의 합들. 파일 19,147개에 4코어로 6분쯤)
       buy_style_1y.py run DATA OUT      → OUT/buy_style_1y.md   (OUT 에 ticks_min.npz·big_min.npz 가 있어야 한다 — trend_1y.py 와 같다)"""
 import json
@@ -43,7 +45,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from accum_ticks_1y import SPLIT, day_iso, mi, rolling_ext, sample_days  # noqa: E402
 from long_window_1y import tercile  # noqa: E402
-from trend_1y import Acc, BLK, HORIZONS, WINDOWS, blocks, day_diff, outcomes, pct  # noqa: E402
+from trend_1y import Acc, BLK, HORIZONS, WINDOWS, blocks, day_diff, long_gap_after, outcomes, pct, week_pm  # noqa: E402
 
 PER_DAY = 1440 // BLK
 STATS = ("n", "s", "q2", "l1", "l2", "gn", "gs", "gq", "gl1", "gl2")
@@ -204,7 +206,7 @@ def main(DATA, OUT):
     coins, d0 = [str(c) for c in z["coins"]], int(z["day0"])
     BUY, SELL, HAVE, BIGB, BIGS, THR, ST, STOK = z["buy"], z["sell"], z["have"], zb["bigb"], zb["bigs"], zb["thr"], zs["st"], zs["ok"]
     ucoins, T0 = [str(c) for c in u["coins"]], int(u["t0"])
-    UC, UH, UL = u["C"], u["H"], u["L"]
+    UC, UH, UL, UTR = u["C"], u["H"], u["L"], u["TR"]
     samp = sample_days(json.loads((DATA / "baskets.json").read_text(encoding="utf-8")))
     off = d0 * 1440 - T0
     nmin = min(BUY.shape[1], UC.shape[1] - off)
@@ -226,6 +228,7 @@ def main(DATA, OUT):
         add_style(bk, ST[:, k], STOK[k])
         oc = outcomes(bk)
         in_s = np.isin(qday, np.fromiter(samp.get(m, ()), dtype=np.int64))
+        in_s &= ~long_gap_after(UTR[ku, off:off + nmin], nb)                        # 그 뒤 72시간에 거래가 12시간 넘게 끊긴 칸은 뺀다
         for wn, n in WINDOWS:
             ms = measures(bk, n)
             T, OK = {}, {}
@@ -270,7 +273,8 @@ def main(DATA, OUT):
     md = ["## 사는 방식 — 업비트 체결 1년치 (고문 판정 12/09 ⑨ C 순서 나, 2026-12-09) [탐색]", "",
           "창 안의 매수가 여러 시간에 걸쳐 이어졌는지(M1), 매수 주문의 금액(M2)과 간격(M3)이 고른지, 큰 주문과 작은 주문 가운데 어느 쪽이 샀는지(M4·M5)를 재고 그 뒤를 본다.",
           "정의는 ⑨ 의 것과 쓰기 세션이 계산 전에 더한 것이고 `buy_style_1y.py` 머리에 적었다. 낮음·높음은 그 종목의 직전 30일 값의 30번째·70번째 백분위로 나눈 것이다(아무 뜻이 없어도 30% 쯤 켜진다).",
-          "칸은 서로 겹치므로 종목·날과 묶음 수를 함께 본다. ± 는 같은 날의 전체 평균과의 차이를 날마다 낸 것의 1.96 × 표준오차(%p)다.", "",
+          "칸은 서로 겹치므로 종목·날과 묶음 수를 함께 본다. ± 는 같은 날의 전체 평균과의 차이를 날마다 낸 것의 1.96 × 표준오차(%p)이고,",
+          "'7일 묶음 ±' 는 그 차이를 달력 7일씩 묶어 낸 것이다(이웃한 날끼리 닮은 것을 넣은 값. 이쪽이 더 믿을 만하다). 앞 절반에는 경계(2026-06-01) 앞 사흘을 넣지 않았다.", "",
           "### 값의 크기 (종목마다의 중앙값을 다시 중앙값으로)", "", "| 재는 것 | " + " | ".join(w for w, _ in WINDOWS) + " |", "|---|" + "---|" * len(WINDOWS)]
     for mname, l in MEAS:
         md.append("| %s | %s |" % (l, " | ".join("%.2f" % np.median(VALS[(w, mname)]) if VALS[(w, mname)] else "-" for w, _ in WINDOWS)))
@@ -283,15 +287,15 @@ def main(DATA, OUT):
         md += ["### 창 %s — 뒤 24시간" % wn, "",
                "전체: 칸 %s, 종목·날 %s. 뒤 24시간에 먼저 닿은 쪽 +5%% / −5%% = %s, +3%% / −3%% = %s, 끝 가격 변화 %s." % (
                    format(base.n, ","), format(len(base.cd), ","), share(base, "f5", "24시간"), share(base, "f3", "24시간"), pct(base.s[("end", "24시간")][0] / max(1, base.s[("end", "24시간")][1]))), "",
-               "| 신호 | 켜진 비율 | 칸 | 종목·날 | 묶음 | 먼저 닿은 쪽 +5% / −5% | +3% / −3% | 끝: 같은 날 전체와의 차이 | 앞 절반 | 뒤 절반 | 묶음 첫 칸의 차이 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+               "| 신호 | 켜진 비율 | 칸 | 종목·날 | 묶음 | 먼저 닿은 쪽 +5% / −5% | +3% / −3% | 끝: 같은 날 전체와의 차이 | 7일 묶음 ± | 앞 절반 | 뒤 절반 | 묶음 첫 칸의 차이 |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for s in sig:
             a, af = A[(wn, s)], AF[(wn, s)]
             if not a.n:
-                md.append("| %s | 0%% | 0 | - | - | - | - | - | - | - | - |" % name(s))
+                md.append("| %s | 0%% | 0 | - | - | - | - | - | - | - | - | - |" % name(s))
                 continue
-            md.append("| %s | %.1f%% | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            md.append("| %s | %.1f%% | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
                 name(s), 100 * a.n / max(1, base.n), format(a.n, ","), format(len(a.cd), ","), format(af.n, ","), share(a, "f5", "24시간"), share(a, "f3", "24시간"),
-                day_diff(a, base, "24시간", split_day), day_diff(a, base, "24시간", split_day, 0), day_diff(a, base, "24시간", split_day, 1), day_diff(af, base, "24시간", split_day)))
+                day_diff(a, base, "24시간", split_day), week_pm(a, base, "24시간"), day_diff(a, base, "24시간", split_day, 0), day_diff(a, base, "24시간", split_day, 1), day_diff(af, base, "24시간", split_day)))
         md += ["", "| 신호 | 뒤 6시간 끝: 차이 | 뒤 6시간 +5% / −5% 먼저 | 뒤 72시간 끝: 차이 | 뒤 72시간 +5% / −5% 먼저 | 뒤 24시간 가장 많이 오른 / 내린 폭(평균) |", "|---|---|---|---|---|---|"]
         md.append("| 전체 | 기준 | %s | 기준 | %s | %s / %s |" % (share(base, "f5", "6시간"), share(base, "f5", "72시간"),
                                                          pct(base.s[("up", "24시간")][0] / max(1, base.n), 1), pct(base.s[("dn", "24시간")][0] / max(1, base.n), 1)))
@@ -306,7 +310,7 @@ def main(DATA, OUT):
     md += ["### 24시간 창 — 변동폭 묶음 안에서 (뒤 24시간 끝: 같은 날 전체와의 차이. 칸 수)", "",
            "고름이 흔들림을 달리 적은 것에 지나지 않는지 본다. 같은 변동폭 묶음 안에서 낮음과 높음을 견준다.", "",
            "| 재는 것 | " + " | ".join("%s: 낮음 | %s: 높음" % (r, r) for r in RNG_T) + " |", "|---|" + "---|" * 6]
-    cell = lambda a: "%s (%s)" % (day_diff(a, base, "24시간", split_day), format(a.n, ","))
+    cell = lambda a: "%s, 7일 묶음 %s (%s)" % (day_diff(a, base, "24시간", split_day), week_pm(a, base, "24시간"), format(a.n, ","))
     md.append("| 변동폭 묶음 전체 | " + " | ".join("%s | 〃" % cell(VOL[(j, ("all", 1))]) for j in range(3)) + " |")
     for mname, l in MEAS[:7]:
         md.append("| %s | %s |" % (l, " | ".join("%s | %s" % (cell(VOL[(j, (mname, 0))]), cell(VOL[(j, (mname, 2))])) for j in range(3))))
