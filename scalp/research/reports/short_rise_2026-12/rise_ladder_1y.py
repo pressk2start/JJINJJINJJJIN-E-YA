@@ -21,7 +21,12 @@ rise_path_1y.md 는 +2%·+3%·+5% 에 닿은 뒤를 봤다. 여기서는 오르�
   · 견줄 것: 같은 긴 상태의 아무 때(표본의 모든 종목·날 4시간마다 한 칸).
   · ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차. 앞 절반 / 뒤 절반(경계 앞 하루는 뺀다).
   훑는 칸: 문턱 5 × (끝 4 + 네 숫자 2 + 고점·반납 2) + 사다리 5 × 줄 10 × 6 + 긴 상태별 끝 5 × 6. 표만 남긴다.
-사용: rise_ladder_1y.py DATA OUT   (DATA 에 grid_up.npz·baskets.json, OUT 에 ticks_min.npz·big_min.npz) → OUT/rise_ladder_1y.md"""
+[더함 — 고문 판정 12/10 ④ C-1(바-2), 2026-12-10. 계산 전에 적는다]
+  · 같은 분에 +x 와 −x 를 다 찍은 것은 네 숫자에서도 따로 세고, 맞대칭 청산 어림을 두 가지(모두 오름 먼저 / 모두 내림 먼저)로 적는다(사다리는 이미 그렇게 한다).
+  · 반납률은 고점 뒤 60분이 자료 안에 있는 사건만으로 낸다 — 이 계산은 처음부터 뒤 420분이 자료 안에 있는 사건만 쓴다. 고점이 15분 저점보다 높지 않은 사건은 반납률만 비운다(rise_path_1y 의 '고침').
+  · 시장 상태로도 나눈다(고문 판정 12/10 ④ C-2 의 정의): BTC 앞 7일 수익 > 0 / ≤ 0, 전 종목(업비트 KRW, 상장 30일 지난 것) 앞 7일 수익의 중앙값 > 0 / ≤ 0.
+    wide2_1y.py state 가 만든 market_state.npz 를 읽고, 닿은 분이 든 시간의 값(그 앞 시간의 종가까지로 정해진 것)을 쓴다. 훑는 칸 + 문턱 5 × 4줄.
+사용: rise_ladder_1y.py DATA OUT [market_state.npz]   (DATA 에 grid_up.npz·baskets.json, OUT 에 ticks_min.npz·big_min.npz. 시장 상태 파일이 없으면 그 줄은 뺀다) → OUT/rise_ladder_1y.md"""
 import json
 import sys
 from pathlib import Path
@@ -39,6 +44,7 @@ from trend_1y import TS, blocks, segments, trend_flags  # noqa: E402
 BLK, N_AFTER, STOP = 15, 360, 0.01
 LADDER = (0.005, 0.01, 0.02, 0.03, 0.05, 0.08)
 THRESHOLDS = LADDER[:-1]
+MARKET = (("b1", "시장: BTC 앞 7일 > 0"), ("b0", "시장: BTC 앞 7일 ≤ 0"), ("a1", "시장: 전 종목 중앙값 > 0"), ("a0", "시장: 전 종목 중앙값 ≤ 0"))
 STATES = (("all", "전체"), ("c01", "겹친 개수 0 ~ 1"), ("c2", "겹친 개수 2"), ("c3", "겹친 개수 3 이상"), ("m0", "M4 낮음(큰 주문이 평소보다 많이 팖)"), ("m1", "M4 가운데"),
           ("m2", "M4 높음(큰 주문이 평소보다 많이 삼)"), ("r0", "변동폭: 덜 흔들림"), ("r1", "변동폭: 가운데"), ("r2", "변동폭: 많이 흔들림"))
 
@@ -96,10 +102,32 @@ def long_states(bk, n=96):
     return cnt, m4
 
 
-def state_masks(cnt, m4, rng):
-    """사건마다의 겹친 개수·M4 묶음·변동폭 묶음 → dict[상태] = bool 배열."""
+def state_masks(cnt, m4, rng, btc7=None, med7=None):
+    """사건마다의 겹친 개수·M4 묶음·변동폭 묶음(과 시장 상태) → dict[상태] = bool 배열."""
     one = np.ones(len(cnt), dtype=bool)
-    return {"all": one, "c01": (cnt >= 0) & (cnt <= 1), "c2": cnt == 2, "c3": cnt >= 3, "m0": m4 == 0, "m1": m4 == 1, "m2": m4 == 2, "r0": rng == 0, "r1": rng == 1, "r2": rng == 2}
+    out = {"all": one, "c01": (cnt >= 0) & (cnt <= 1), "c2": cnt == 2, "c3": cnt >= 3, "m0": m4 == 0, "m1": m4 == 1, "m2": m4 == 2, "r0": rng == 0, "r1": rng == 1, "r2": rng == 2}
+    if btc7 is not None:
+        with np.errstate(invalid="ignore"):
+            out.update({"b1": btc7 > 0, "b0": btc7 <= 0, "a1": med7 > 0, "a0": med7 <= 0})                  # 값이 없으면(nan) 어느 쪽에도 들지 않는다
+    return out
+
+
+def four_tie(ft, tie, end, x):
+    """먼저 닿은 쪽(같은 분은 −1 로 들어 있다)과 같은 분 표시 → (오름 먼저, 내림 먼저, 같은 분, 안 닿음, 안 닿은 것의 끝 평균, 어림: 같은 분을 오름으로, 어림: 내림으로)."""
+    n = max(1, len(ft))
+    t = tie == 1
+    up, dn, both, no = (ft == 1).sum() / n, ((ft == -1) & ~t).sum() / n, t.sum() / n, (ft == 0).sum() / n
+    e = float(end[ft == 0].mean()) if (ft == 0).any() else 0.0
+    return float(up), float(dn), float(both), float(no), e, float(x * (up + both - dn) + no * e), float(x * (up - dn - both) + no * e)
+
+
+def state_at_minute(ms, t_abs):
+    """market_state.npz 의 값에서, 분 t_abs(1970-01-01 부터의 분)가 든 시간의 (btc7, med7). 범위 밖이면 nan."""
+    h = np.asarray(t_abs) // 60
+    i = h - int(ms["hours"][0])
+    ok = (i >= 0) & (i < len(ms["hours"]))
+    ii = np.clip(i, 0, len(ms["hours"]) - 1)
+    return np.where(ok, ms["btc7"][ii], np.nan), np.where(ok, ms["med7"][ii], np.nan)
 
 
 class Rows:
@@ -114,8 +142,11 @@ class Rows:
         return {k: np.concatenate([p[k] for p in self.parts]) for k in self.parts[0]} if self.parts else None
 
 
-def main(DATA, OUT):
+def main(DATA, OUT, state_file=None):
     u, z, zb = np.load(DATA / "grid_up.npz"), np.load(OUT / "ticks_min.npz"), np.load(OUT / "big_min.npz")
+    state_file = Path(state_file) if state_file else OUT / "market_state.npz"
+    ms = dict(np.load(state_file)) if state_file.exists() else None
+    all_states = STATES + (MARKET if ms is not None else ())
     coins, T0 = [str(c) for c in u["coins"]], int(u["t0"])
     UC, UH, UL, UO, UTR = u["C"], u["H"], u["L"], u["O"], u["TR"]
     tcoins, d0 = [str(c) for c in z["coins"]], int(z["day0"])
@@ -126,8 +157,8 @@ def main(DATA, OUT):
     nb = nmin // BLK
     kb = coins.index("KRW-BTC")
     split = mi(SPLIT) - T0
-    EV = {x: {s: Rows() for s, _ in STATES} for x in THRESHOLDS}
-    ANY = {s: Rows() for s, _ in STATES}
+    EV = {x: {s: Rows() for s, _ in all_states} for x in THRESHOLDS}
+    ANY = {s: Rows() for s, _ in all_states}
     dropped = {x: [0, 0] for x in THRESHOLDS}                                       # [사건 수, 호가 한 칸 때문에 뺀 수]
     for k, m in enumerate(coins):
         if m not in samp or m[4:] in PEGGED:
@@ -148,7 +179,8 @@ def main(DATA, OUT):
             inside = (q >= 0) & (q <= nb)
             qq = np.clip(q, 0, nb)
             rq = np.clip((ts - 15) // BLK, 0, len(tier) - 1)
-            return state_masks(np.where(inside, cnt[qq], -1), np.where(inside, m4[qq], -1), tier[rq])
+            b7, a7 = state_at_minute(ms, ts + T0) if ms is not None else (None, None)
+            return state_masks(np.where(inside, cnt[qq], -1), np.where(inside, m4[qq], -1), tier[rq], b7, a7)
 
         def gather(ts, nxt):
             r = paths(C, H, L, O, ts)
@@ -178,26 +210,26 @@ def main(DATA, OUT):
             ANY[s].add(d, ok & msk)
         if k % 25 == 0:
             print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
-    lab = dict(STATES)
+    lab = dict(all_states)
     med = lambda v: float(np.nanmedian(v)) if len(v) else float("nan")
     md = ["## 급등 뒤의 길 보강 — 문턱 다섯·사다리·긴 상태 (고문 판정 12/10 ③ D, 2026-12-10) [탐색]", "",
           "`rise_path_1y.md` 에 +0.5%·+1% 문턱을 더하고, 문턱에 닿을 때마다 '다음 문턱' 과 '사는 값 대비 −1%' 가운데 먼저 닿는 쪽을 센다. 정의는 계산 전에 `rise_ladder_1y.py` 머리에 적었다.",
           "다음 분 시가에 산다. 호가 한 칸 ÷ 가격이 문턱의 절반을 넘는 사건은 그 문턱에서 뺐다. ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(%p)다.", "",
           "### 문턱마다 — 끝 가격, 네 숫자, 고점", "",
-          "| 문턱 | 건수 (호가 한 칸 때문에 뺀 수) | 뒤 5분 | 뒤 15분 | 뒤 60분 | 뒤 360분 | 360분: 앞 / 뒤 절반 | 네 숫자 ±1% 뒤 60분 → 어림 | 고점까지(중앙) | 고점 뒤 60분 반납률(중앙) |",
+          "| 문턱 | 건수 (호가 한 칸 때문에 뺀 수) | 뒤 5분 | 뒤 15분 | 뒤 60분 | 뒤 360분 | 360분: 앞 / 뒤 절반 | ±1% 뒤 60분: 오름 먼저 / 내림 먼저 / 같은 분 / 안 닿음 / 안 닿은 것의 끝 → 어림(같은 분을 오름으로 / 내림으로) | 고점까지(중앙) | 고점 뒤 60분 반납률(중앙) |",
           "|---|---|---|---|---|---|---|---|---|---|"]
-    T = {x: {s: EV[x][s].table() for s, _ in STATES} for x in THRESHOLDS}
-    A = {s: ANY[s].table() for s, _ in STATES}
+    T = {x: {s: EV[x][s].table() for s, _ in all_states} for x in THRESHOLDS}
+    A = {s: ANY[s].table() for s, _ in all_states}
 
     def row(name, t, extra=""):
         if t is None:
             return "| %s | 0 | - | - | - | - | - | - | - | - |" % name
         h0, h1 = t["half"] == 0, t["half"] == 1
-        f = four(t["ft_1_60"], t["end_60"], 0.01)
-        return "| %s | %s%s | %s | %s / %s | %.0f%% / %.0f%% / %.0f%% / %+.2f%% → %+.2f%% | %.0f분 | %.0f%% |" % (
+        f = four_tie(t["ft_1_60"], t["tie_1_60"], t["end_60"], 0.01)
+        return "| %s | %s%s | %s | %s / %s | %.0f%% / %.0f%% / %.1f%% / %.0f%% / %+.2f%% → %+.2f%% / %+.2f%% | %.0f분 | %.0f%% |" % (
             name, format(len(t["day"]), ","), extra, " | ".join(pm(*cluster_ci(t["end_%d" % h], t["day"])[:2]) for h in (5, 15, 60, 360)),
             pm(*cluster_ci(t["end_360"][h0], t["day"][h0])[:2]), pm(*cluster_ci(t["end_360"][h1], t["day"][h1])[:2]),
-            100 * f[0], 100 * f[1], 100 * f[2], 100 * f[3], 100 * f[4], med(t["t_high"]), 100 * med(t["gb"]))
+            100 * f[0], 100 * f[1], 100 * f[2], 100 * f[3], 100 * f[4], 100 * f[5], 100 * f[6], med(t["t_high"]), 100 * med(t["gb"]))
     md.append(row("아무 때(4시간마다)", A["all"]))
     for x in THRESHOLDS:
         md.append(row("+%g%%" % (100 * x), T[x]["all"], " (%s)" % format(dropped[x][1], ",")))
@@ -220,7 +252,7 @@ def main(DATA, OUT):
             med(t["l_mins"][c == 1]), med(t["l_mins"][c == -1]), 100 * float(np.nanmean(pu[live])), pm(*cluster_ci(pd[live], t["day"][live])[:2]),
             100 * float(np.nanmean((pd - t["cost"])[live])), pm(*cluster_ci(pd[h0], t["day"][h0])[:2]), pm(*cluster_ci(pd[h1], t["day"][h1])[:2]))
     for i, x in enumerate(THRESHOLDS):
-        for s, _l in STATES:
+        for s, _l in all_states:
             md.append(lrow("+%g%% → +%g%%" % (100 * x, 100 * LADDER[i + 1]), lab[s], T[x][s]))
     md.append(lrow("아무 때 → 15분 저점 +1%", "전체", A["all"]))
     md += ["", "### 긴 상태로 나눈 끝 가격 — 뒤 360분 (건수)", "", "| 문턱 | " + " | ".join(l for _s, l in STATES[1:]) + " |", "|---|" + "---|" * (len(STATES) - 1)]
@@ -229,9 +261,15 @@ def main(DATA, OUT):
     for x in THRESHOLDS:
         md.append("| +%g%% | %s |" % (100 * x, " | ".join(cell(T[x][s]) for s, _ in STATES[1:])))
     md.append("")
+    if ms is not None:
+        md += ["### 시장 상태로 나눈 끝 가격 — 뒤 360분 (건수)", "", "| 문턱 | " + " | ".join(l for _s, l in MARKET) + " |", "|---|" + "---|" * len(MARKET)]
+        md.append("| 아무 때(4시간마다) | %s |" % " | ".join(cell(A[s]) for s, _ in MARKET))
+        for x in THRESHOLDS:
+            md.append("| +%g%% | %s |" % (100 * x, " | ".join(cell(T[x][s]) for s, _ in MARKET)))
+        md.append("")
     (OUT / "rise_ladder_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else None)

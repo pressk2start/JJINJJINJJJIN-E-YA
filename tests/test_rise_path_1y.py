@@ -64,6 +64,23 @@ class Paths(unittest.TestCase):
         self.assertTrue(np.isnan(r["reach_5"][0]))                                  # 15분 저점에서 +5% 에는 닿지 못했다
         self.assertFalse(RP.paths(C, H, L, O, np.array([], dtype=np.int64))["ok"].any())
 
+    def test_an_event_whose_later_high_never_clears_the_low_is_kept(self):
+        """뒤 360분의 고점이 15분 저점보다 높지 않아도 사건은 남긴다 — 반납률만 비운다(제3세션 지적, 2026-12-10)."""
+        C, H, L, O = flat()
+        t = 300                                                                    # 값이 꼼짝하지 않았다: 고점 = 15분 저점
+        r = RP.paths(C, H, L, O, np.array([t]))
+        self.assertTrue(r["ok"][0])
+        self.assertTrue(np.isnan(r["gb"][0]))
+        self.assertAlmostEqual(r["end_360"][0], 0.0)
+        C2, H2, L2, O2 = flat()
+        C2[t - 15:t] = 100.0
+        O2[t + 1] = 100.0
+        H2[t + 1:t + 500], L2[t + 1:t + 500], C2[t + 1:t + 500] = 97.0, 96.0, 96.5  # 닿자마자 꺼져서 저점(100) 위로 돌아오지 못했다
+        r2 = RP.paths(C2, H2, L2, O2, np.array([t]))
+        self.assertTrue(r2["ok"][0] and np.isnan(r2["gb"][0]))
+        self.assertAlmostEqual(r2["end_60"][0], -0.035)
+        self.assertEqual(r2["ft_3_60"][0], -1.0)
+
 
 class Numbers(unittest.TestCase):
     def test_four_numbers_and_the_symmetric_estimate(self):
