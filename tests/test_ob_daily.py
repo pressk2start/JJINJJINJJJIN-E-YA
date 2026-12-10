@@ -103,6 +103,43 @@ class Daily(unittest.TestCase):
         self.assertEqual(open(os.path.join(OD.OUT, "last_message.txt"), encoding="utf-8").read(), want)
         self.assertFalse(os.listdir(os.path.join(OD.OUT, "raw_trades")))  # 임시로 쓴 파일은 지운다
 
+    def test_raw_hour_files_give_only_the_study_coins(self):
+        """녹화 원본에는 이 연구 밖의 종목도 있다(12/09 부터 19종목). 원본에서는 구간 목록에 있는 종목의 체결만 읽는다 — 글은 같다."""
+        self.folder(days=10)
+        self.run_daily("--no-send")
+        want = open(os.path.join(OD.OUT, "last_message.txt"), encoding="utf-8").read()
+        last = "2026-12-12"
+        path = os.path.join(OD.CLIPS, "trades_%s.jsonl.gz" % last)
+        rows = [json.loads(x) for x in gzip.open(path, "rt", encoding="utf-8")]
+        os.remove(path)
+        os.makedirs(os.path.join(OD.WS, last))
+        n_other = 0
+        for h in range(24):
+            a = int(dt.datetime(2026, 12, 12, h, tzinfo=UTC).timestamp() * 1000)
+            part = [r for r in rows if a <= r["recv_ts"] < a + 3600000]
+            for k in range(50):                           # 연구 밖 종목의 체결: 체결 번호가 연구 종목과 겹치고, 이름이 연구 종목으로 시작하는 것도 있다
+                for code in ("KRW-BTC", "KRW-AAAX"):
+                    part.append(TR.tr(a + 60000 * k, code, 5.0, 4.0, 1 + k))
+                    n_other += 1
+            with gzip.open(os.path.join(OD.WS, last, "%02d.jsonl.gz" % h), "wt", encoding="utf-8") as g:
+                g.write("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in sorted(part, key=lambda r: r["recv_ts"])))
+        self.assertEqual(OD.study_markets(), set(TR.MK))
+        dest = os.path.join(self.tmp.name, "picked.jsonl.gz")
+        n = OD.raw_trades_file(last, dest, OD.study_markets())
+        got = [json.loads(x) for x in gzip.open(dest, "rt", encoding="utf-8")]
+        self.assertEqual(n, len(rows))                    # 체결 보관 파일에 있던 줄 수 그대로
+        self.assertEqual({r["code"] for r in got if "code" in r}, set(TR.MK))
+        self.assertEqual(OD.raw_trades_file(last, dest, set()), sum(1 for r in rows if "_meta" in r))   # 종목이 없으면 _meta 줄만
+        self.assertGreater(n_other, 2000)
+        shutil.rmtree(OD.OUT)
+        self.run_daily("--no-send")
+        self.assertEqual(open(os.path.join(OD.OUT, "last_message.txt"), encoding="utf-8").read(), want)
+        import run_ob
+        self.assertEqual(set(run_ob.Trades.raw[last][0]), set(TR.MK))     # 메모리에 올린 체결도 연구 종목뿐
+        # 구간 목록이 없으면 체결을 하나도 읽지 않는다
+        os.remove(os.path.join(OD.CLIPS, "index.csv"))
+        self.assertEqual(OD.study_markets(), set())
+
     def test_too_few_events_gives_a_plain_line_instead_of_a_ranking(self):
         self.folder(days=3)                               # 두 종목에 6건씩 — 가리기에는 모자란다
         code, _ = self.run_daily()
