@@ -33,6 +33,12 @@ trend_1y.md 에서 켜진 T 가 많을수록 그 뒤가 나빴다. T2·T3·T8 �
 [더함 — 고문 판정 12/10 ③ F-3, 2026-12-10: 'M4 도 같은 네 숫자로 적는다']
   · g 의 표에 M4(큰 주문의 순매수 비율, 그 창)의 낮음·가운데·높음 줄을 더한다. 묶음은 buy_style_1y 와 같이 그 종목 직전 30일 값의 30·70 백분위. 큰 주문의 문턱이 없는 날이 걸친 칸은 뺀다.
     그 밖의 계산은 그대로다(다른 표의 숫자는 #630 과 같다). 훑는 칸 +9 × 4 × 창 4.
+[고침 — 고문 판정 12/11 ① C 다(제3세션 지적: 미래 참조), 2026-12-11. 다시 돌리기 전에 적는다. 고치기 전의 표는 trend_more_1y_630.md 에 그대로 둔다]
+  · 창 수익 무리(a 의 세 무리, 다섯 무리)를 판단 시각까지의 자료가 있는 모든 칸으로 나눈다 — 그 시각 표본 종목 가운데 창 수익이 있는 것 전부.
+    전에는 뒤 72시간이 온전한 칸만 놓고 나눴다(뒤를 보고 거른 셈). 뒤 자료의 유효성은 성과를 셀 때만 쓴다.
+  · 뒤 자료 규칙을 price_levels_1y·box_money_1y 와 같게 한다: 뒤 72시간에 체결 파일이 없는 날이 걸친 칸과 거래 없는 분이 12시간 넘게 이어진 칸(trend_1y.long_gap_after)만 뺀다.
+    c 의 '15분 칸이 5% 넘게 비면 뺀다' 는 쓰지 않는다(고문 판정 12/10 ④ B-4).
+  · 그 밖의 정의·문턱·표는 그대로다. 주로 본 줄(a 의 아홉 칸, 겹친 개수 (3 이상) − (1 이하), e, g)이 얼마나 달라졌는지 결과 글에 적는다.
 사용: trend_more_1y.py DATA OUT   (OUT 에 ticks_min.npz·big_min.npz — trend_1y.py 와 같다) → OUT/trend_more_1y.md"""
 import json
 import math
@@ -44,7 +50,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from accum_ticks_1y import SPLIT, mi, rolling_ext, sample_days, trailing_quantiles  # noqa: E402
 from long_window_1y import tercile  # noqa: E402
-from trend_1y import BLK, HORIZONS, TS, WINDOWS, Acc, blocks, day_values, first_touch, outcomes, pct, segments, trend_flags, week_ci  # noqa: E402
+from trend_1y import BLK, HORIZONS, TS, WINDOWS, Acc, blocks, day_values, first_touch, long_gap_after, outcomes, pct, segments, trend_flags, week_ci  # noqa: E402
 
 PER_DAY = 1440 // BLK
 EMPTY_SHARE = 0.05
@@ -196,20 +202,24 @@ def main(DATA, OUT):
     # 1번째 돌기: 종목마다의 창 수익과 쓸 수 있는 칸 → 그 시각 종목들 사이의 무리
     RET = {w: np.full((len(coins), nb + 1), np.nan, dtype=np.float32) for w in W}
     USE = {w: np.zeros((len(coins), nb + 1), dtype=bool) for w in W}
-    n_empty = n_before = 0
+    n_before = n_nofile = n_gap = 0
+    qq0 = np.arange(nb + 1)
+    h72 = HORIZONS[-1][1]
     KEEP = np.zeros((len(coins), nb + 1), dtype=bool)
     for k in range(len(coins)):
         ku, bk, in_s = frame(k)
-        emp = empty_after(UTR[ku, off:off + nmin], nb)
+        files_after = (qq0 + h72 <= nb) & ((bk["cV"][np.minimum(qq0 + h72, nb)] - bk["cV"][qq0]) == h72 * BLK)      # 뒤 72시간의 모든 분에 체결 파일이 있다
+        gap = long_gap_after(UTR[ku, off:off + nmin], nb)
         P = bk["P"]
         has_after = np.zeros(nb + 1, dtype=bool)
         has_after[:nb - HORIZONS[-1][1] + 1] = np.isfinite(P[:nb - HORIZONS[-1][1] + 1])
-        n_before += int((in_s & has_after).sum()); n_empty += int((in_s & has_after & emp).sum())
-        KEEP[k] = in_s & has_after & ~emp
+        cand = in_s & has_after
+        n_before += int(cand.sum()); n_nofile += int((cand & ~files_after).sum()); n_gap += int((cand & files_after & gap).sum())
+        KEEP[k] = cand & files_after & ~gap
         for w, n in W.items():
             ex = window_extras(bk, n)
             RET[w][k] = ex["ret"]
-            USE[w][k] = KEEP[k] & np.isfinite(ex["ret"])
+            USE[w][k] = in_s & np.isfinite(ex["ret"])                                   # 무리는 판단 시각까지의 값만으로(뒤 자료는 성과를 셀 때만)
     G3 = {w: cross_groups(RET[w], USE[w], 3) for w in W}
     G5 = {w: cross_groups(RET[w], USE[w], 5) for w in W}
     del RET
@@ -307,11 +317,12 @@ def main(DATA, OUT):
             print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
 
     n_of = lambda a: format(a.n, ",")
-    md = ["## 변화의 방향 보강 — 업비트 체결 1년치 (고문 판정 12/10 ② D 순서 마, 2026-12-10) [탐색]", "",
+    md = ["## 변화의 방향 보강 — 업비트 체결 1년치 (고문 판정 12/10 ② D 순서 마, 12/11 ① C 다 고침, 2026-12-11) [탐색]", "",
           "`trend_1y.md` 의 '켜진 T 가 많을수록 그 뒤가 나쁘다' 를, 지난 수익과 흔들림이 같은 칸끼리 견줘 다시 본다. 정의는 고문 판정의 것이고 계산 전에 `trend_more_1y.py` 머리에 적었다.",
           "값은 뒤 24시간 끝 가격의 차이이고 ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(%p)다. 괄호 안은 칸 수다.",
-          "그 뒤 72시간의 15분 칸 가운데 거래가 없는 칸이 5%% 를 넘는 칸 %s개(%.1f%%)를 뺐다. 세 토막이 서로 무관하다면 T 하나는 여섯 번에 한 번 켜진다 — 실제 기준은 '켜진 비율' 이다." % (
-              format(n_empty, ","), 100.0 * n_empty / max(1, n_before)), ""]
+          "뒤 72시간에 체결 파일이 없는 날이 걸친 칸 %s개와 거래가 12시간 넘게 끊긴 칸 %s개를 뺐다(표본 칸 %s개 가운데). 창 수익의 무리는 판단 시각까지의 값만으로 나눴다." % (
+              format(n_nofile, ","), format(n_gap, ","), format(n_before, ",")),
+          "세 토막이 서로 무관하다면 T 하나는 여섯 번에 한 번 켜진다 — 실제 기준은 '켜진 비율' 이다. 고치기 전(#630·#632)의 표는 `trend_more_1y_630.md` 에 있다.", ""]
     md = [x.replace("%%", "%") for x in md]
     for w, n in W.items():
         base = ALL8[w]
