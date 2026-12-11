@@ -27,10 +27,12 @@ class HourBoxQ3(unittest.TestCase):
         for j in (0, 41, len(t) - 1):
             tj = t[j]
             self.assertAlmostEqual(val[0, j], V[0, tj - w:tj].sum())
-            ends = [tj - w - 4 * i for i in range(1, 181)]                         # 지금 창의 시작(tj − w)보다 앞에서 끝나는 창 180개
+            ends = list(range(tj - 720, tj - w + 1, 4))                            # 창이 시작되기 전 30일(tj − w − 720 … tj − w) 안에 다 드는 창들
+            self.assertEqual(len(ends), (720 - w) // 4 + 1)
             usual = np.median([V[0, e - w:e].sum() for e in ends])
             self.assertAlmostEqual(q3[0, j], V[0, tj - w:tj].sum() / usual)
-            self.assertLess(max(ends), tj - w + 1)
+            self.assertLessEqual(max(ends), tj - w)                                # 지금 창과 겹치지 않는다
+            self.assertGreaterEqual(min(ends) - w, tj - w - 720)
 
 
 if __name__ == "__main__":

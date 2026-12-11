@@ -21,6 +21,10 @@ box_money_1y.py(가)는 상위 30 바스켓의 체결로 매수·매도를 나�
     끝의 같은 날 전 종목과의 차이(뒤 24·72시간, 7일 묶음 ±), 72시간 끝의 앞 절반 / 뒤 절반. Q3 1 미만 줄이 '가장 낮은 Q 칸' 이다.
   · 시장 상태별 표는 뒤 72시간만(박스 전체와 Q3 넷). 칸이 200개보다 적은 줄은 건수만 적는다.
   훑는 칸: 무리 3 × 창 2 × 14줄 × 13 + 시장 상태 4 × 무리 3 × 창 2 × 5줄 × 4 ≈ 1,600. 표만 남긴다(원자료·가공자료는 올리지 않는다).
+[고침 — 고문 판정 12/11 ② C-1·C-3, 2026-12-11. 다시 돌리기 전에 적는다. 고치기 전(#640)의 표는 그 PR 의 box_money_hour_1y.md 에 있다]
+  · 평소 = 창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값: 판단 칸 j 면 끝이 j − 180 … j − (창 시간 ÷ 4) 칸인 창들(3일 창 163개, 7일 창 139개).
+    그 창들이 다 있어야 낸다(지금 창과 겹치지 않는다). #640 은 끝이 지금 창 시작 앞 180칸인 창(더 먼 과거까지)을 썼다.
+  · 그 밖의 정의·문턱·표는 그대로다(박스 · 거래 크기 줄을 새 평소로 다시 낸다).
 사용: box_money_hour_1y.py DIR OUT   (DIR 은 wide_1y.py 와 같다) → OUT/box_money_hour_1y.md"""
 import sys
 from pathlib import Path
@@ -40,7 +44,7 @@ NOTE = "**살아남은 종목만 본 값이다(상장 폐지된 종목은 없다
 
 def hour_box_q3(H, L, C, cumC, cumV, t, w, back=BACK, q=BOX_Q):
     """판단 시각 t 마다 → (box, q3, val). box 는 wide2_1y.hour_box 와 같다. val = 창 w 시간의 거래대금,
-    q3 = val ÷ 평소(같은 길이 창 거래대금 가운데 지금 창과 겹치지 않는 앞 back 칸의 중앙값)."""
+    q3 = val ÷ 평소(창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값, usual_hour)."""
     te = np.arange(w + (t[0] - w) % STEP, t[-1] + 1, STEP)
     first = np.array([np.flatnonzero(np.isfinite(C[i]))[0] if np.isfinite(C[i]).any() else 10 ** 9 for i in range(C.shape[0])])
     with np.errstate(all="ignore"):
@@ -49,14 +53,27 @@ def hour_box_q3(H, L, C, cumC, cumV, t, w, back=BACK, q=BOX_Q):
     inside = (te[None, :] - w) >= first[:, None]
     rng, val = np.where(inside & np.isfinite(rng) & (rng > 0), rng, np.nan), np.where(inside, val, np.nan)
     cut = trailing_cut(rng, back, q)
-    s = w // STEP                                                                     # 지금 창의 시작 = s 칸 앞의 판단 시각
-    shifted = np.concatenate((np.full((val.shape[0], s), np.nan), val[:, :-s]), axis=1)
-    med = trailing_cut(shifted, back, 50)
+    med = usual_hour(val, back, w // STEP)
     pos = (t - te[0]) // STEP
     with np.errstate(all="ignore"):
         box = np.isfinite(cut) & (rng <= cut)
         q3 = np.where(med > 0, val / med, np.nan)
     return box[:, pos], q3[:, pos], val[:, pos]
+
+
+def usual_hour(val, back, s):
+    """val(종목 수 × 판단 칸)의 칸 j 마다, 끝이 j − back … j − s 칸인 창들(창이 시작되기 전 back 칸 안에 다 드는 같은 길이 창)의 중앙값. 다 있어야 낸다."""
+    from numpy.lib.stride_tricks import sliding_window_view
+    L = back - s + 1
+    out = np.full(val.shape, np.nan)
+    if val.shape[1] <= back:
+        return out
+    for i in range(val.shape[0]):
+        win = sliding_window_view(val[i], L)[:val.shape[1] - back]                     # win[k] = val[k … k + L − 1] → 칸 k + back 의 평소
+        fin = np.isfinite(win).all(1)
+        if fin.any():
+            out[i, back:][fin] = np.median(win[fin], axis=1)
+    return out
 
 
 def main(DIR, OUT):
@@ -87,9 +104,9 @@ def main(DIR, OUT):
         return out
     fo = lambda f: "-" if f is None else "%.1f%% / %.1f%% / %.0f%% / %+.2f%% → %+.2f%%" % (100 * f[0], 100 * f[1], 100 * f[2], 100 * f[3], 100 * f[4])
     hit = lambda h, M: " / ".join("%.1f%%" % (100.0 * a[M].mean()) for a in (OC5[h]["up"], OC[h]["up"], OC[h]["up2"], OC[h]["dn"]))
-    md = ["## 1시간봉으로 본 박스 + 평소 거래대금 대비 거래대금 (고문 판정 12/11 ① C 나, 2026-12-11) [탐색]", "",
+    md = ["## 1시간봉으로 본 박스 + 평소 거래대금 대비 거래대금 (고문 판정 12/11 ① C 나, ② C-1 고침, 2026-12-11) [탐색]", "",
           "`wide_1y.md` 와 같은 자료(KRW %d종목 1시간봉, 4시간마다 판단)다. 정의는 계산 전에 `box_money_hour_1y.py` 머리에 적었다. %s" % (len(names), NOTE),
-          "박스 = 창의 (최고 − 최저) ÷ 평균이 그 종목 앞 30일 같은 길이 창 값의 30번째 백분위 이하. Q3 = 창 거래대금 ÷ 평소(같은 길이 창 거래대금 가운데 지금 창과 겹치지 않는 앞 30일 것의 중앙값).",
+          "박스 = 창의 (최고 − 최저) ÷ 평균이 그 종목 앞 30일 같은 길이 창 값의 30번째 백분위 이하. Q3 = 창 거래대금 ÷ 평소(창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값).",
           "1시간봉에는 매수·매도 구분이 없다 — 매수 주도 금액으로 본 것은 `box_money_1y.md`(상위 30 바스켓)에 있다.",
           "네 숫자 = +15%% 먼저 / −15%% 먼저 / 둘 다 안 닿음 / 안 닿은 것의 끝 평균 → 맞대칭 청산 어림(비용 전). ± 는 달력 7일씩 묶은 1.96 × 표준오차(%%p)다. 칸이 %d개보다 적은 줄(원화 줄은 종목·날 %d개보다 적은 줄도)은 건수만 적었다." % (ROW_MIN, CD_MIN), "",
           "### 무리 · 박스 · 거래 크기 — %s" % NOTE, "",
