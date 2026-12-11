@@ -34,25 +34,42 @@ API = "https://api.upbit.com/v1/candles/days"
 TOL = (0.001, 0.01, 0.05)
 
 
-def scan_file(path):
+def read_cols(raw, use_pandas=None):
+    """CSV 바이트 → (seq, timestamp, volume, price, ask_bid) numpy 배열. ask_bid 의 빈 값은 ''. pandas 가 있으면 그것으로(빠름), 없으면 csv 모듈로 읽는다."""
+    if use_pandas is None:
+        try:
+            import pandas  # noqa: F401
+            use_pandas = True
+        except ImportError:
+            use_pandas = False
+    if use_pandas:
+        import pandas as pd
+        df = pd.read_csv(io.BytesIO(raw), usecols=["seq", "timestamp", "volume", "price", "ask_bid"], dtype={"ask_bid": object}, keep_default_na=False)
+        return (df["seq"].to_numpy(dtype=np.int64), df["timestamp"].to_numpy(dtype=np.int64), df["volume"].to_numpy(dtype=float),
+                df["price"].to_numpy(dtype=float), df["ask_bid"].astype(str).to_numpy())
+    import csv
+    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8"))))
+    return (np.array([int(r["seq"]) for r in rows], dtype=np.int64), np.array([int(r["timestamp"]) for r in rows], dtype=np.int64),
+            np.array([float(r["volume"]) for r in rows]), np.array([float(r["price"]) for r in rows]), np.array([r["ask_bid"] or "" for r in rows], dtype=object))
+
+
+def scan_file(path, use_pandas=None):
     """원파일 하나 → 센 값들(dict). 읽지 못하면 None."""
-    import pandas as pd
     name = os.path.basename(path)[:-4]
     coin, ymd = name.rsplit("_", 1)
     day = (dt.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:])) - dt.date(1970, 1, 1)).days
     try:
         with zipfile.ZipFile(path) as zz:
-            df = pd.read_csv(io.BytesIO(zz.read(zz.namelist()[0])), usecols=["seq", "timestamp", "volume", "price", "ask_bid"])
+            seq, ts, vol, price, side = read_cols(zz.read(zz.namelist()[0]), use_pandas)
     except Exception:
         return None
-    side = df["ask_bid"]
-    mn = df["timestamp"].to_numpy().astype(np.int64) // 60000 - day * 1440
+    mn = ts // 60000 - day * 1440
     inside = (mn >= 0) & (mn < 1440)
-    val = df["volume"].to_numpy(dtype=float) * df["price"].to_numpy(dtype=float)
-    bid = (side == "BID").to_numpy()
-    return {"coin": coin, "day": day, "rows": int(len(df)), "bid": int(bid.sum()), "ask": int((side == "ASK").sum()), "nan": int(side.isna().sum()),
-            "other": int((~side.isin(["BID", "ASK"]) & side.notna()).sum()), "outside": int((~inside).sum()), "dupseq": int(df["seq"].duplicated().sum()),
-            "nonpos": int(((df["volume"] <= 0) | (df["price"] <= 0)).sum()), "val": float(val[inside].sum()), "val_bid": float(val[inside & bid].sum())}
+    val = vol * price
+    bid, ask, empty = side == "BID", side == "ASK", side == ""
+    return {"coin": coin, "day": day, "rows": int(len(seq)), "bid": int(bid.sum()), "ask": int(ask.sum()), "nan": int(empty.sum()),
+            "other": int((~bid & ~ask & ~empty).sum()), "outside": int((~inside).sum()), "dupseq": int(len(seq) - len(np.unique(seq))),
+            "nonpos": int(((vol <= 0) | (price <= 0)).sum()), "val": float(val[inside].sum()), "val_bid": float(val[inside & bid].sum())}
 
 
 def fetch_days(coin, first_day, last_day, dest, pause=0.12):

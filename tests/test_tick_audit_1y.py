@@ -13,6 +13,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scalp", "research", "reports", "short_rise_2026-12"))
 import tick_audit_1y as TA  # noqa: E402
 
+try:
+    import pandas  # noqa: F401
+    READERS = (False, True)                                                         # csv 모듈과 pandas 둘 다로 읽어 같은지 본다
+except ImportError:
+    READERS = (False,)
+
 
 class ScanFile(unittest.TestCase):
     def test_counts_sides_outside_rows_and_duplicates(self):
@@ -29,19 +35,22 @@ class ScanFile(unittest.TestCase):
             p = os.path.join(d, "KRW-TEST_20260601.zip")
             with zipfile.ZipFile(p, "w") as zz:
                 zz.writestr("KRW-TEST_20260601.csv", "\n".join(rows) + "\n")
-            x = TA.scan_file(p)
-        self.assertEqual((x["coin"], x["day"], x["rows"]), ("KRW-TEST", 20605, 7))
-        self.assertEqual((x["bid"], x["ask"], x["nan"], x["other"]), (3, 2, 1, 1))
-        self.assertEqual((x["outside"], x["dupseq"], x["nonpos"]), (1, 1, 1))
-        self.assertAlmostEqual(x["val"], 200 + 200 + 200 + 300 + 400 + 0)          # 그 날 안의 Σ 가격 × 수량
-        self.assertAlmostEqual(x["val_bid"], 200 + 0)                              # 그 날 안의 BID 만
+            for use_pandas in READERS:
+                with self.subTest(use_pandas=use_pandas):
+                    x = TA.scan_file(p, use_pandas)
+                    self.assertEqual((x["coin"], x["day"], x["rows"]), ("KRW-TEST", 20605, 7))
+                    self.assertEqual((x["bid"], x["ask"], x["nan"], x["other"]), (3, 2, 1, 1))
+                    self.assertEqual((x["outside"], x["dupseq"], x["nonpos"]), (1, 1, 1))
+                    self.assertAlmostEqual(x["val"], 200 + 200 + 200 + 300 + 400 + 0)          # 그 날 안의 Σ 가격 × 수량
+                    self.assertAlmostEqual(x["val_bid"], 200 + 0)                              # 그 날 안의 BID 만
 
     def test_unreadable_file_is_none(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "KRW-TEST_20260601.zip")
             with open(p, "wb") as f:
                 f.write(b"not a zip")
-            self.assertIsNone(TA.scan_file(p))
+            for use_pandas in READERS:
+                self.assertIsNone(TA.scan_file(p, use_pandas))
 
 
 class Summarize(unittest.TestCase):
