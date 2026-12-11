@@ -48,6 +48,13 @@
     주로 볼 칸: 변동폭 5% 이하 × Q1 2 이상. 같은 변동폭의 Q1 1 미만과 견준다(줄을 따로 둔다). 그 뒤는 가 와 같다. 칸이 200개보다 적으면 건수만.
   · 쓰기 세션이 더한 것(계산 전): 변동폭의 경계는 '이하' 로 센다(3% 이하 = ≤ 0.03, 3 ~ 5% = 0.03 초과 0.05 이하 …). 열두 칸의 '가장 낮은 Q 칸' 은 같은 변동폭의 Q1 1 미만이다.
     훑는 칸 + 창 3 × 14줄 × 16.
+[더함 — 고문 판정 12/11 ③ C(제3세션 7·5), 2026-12-11. 다시 돌리기 전에 적는다. 1년치의 마지막 PR]
+  · 방향 넷: 평소(Q1 < 0.5 · Q2 < 0.5) / 매수만 큼(Q1 ≥ 1 · Q2 < 1) / 매도만 큼(Q2 ≥ 1 · Q1 < 1) / 양쪽 큼(Q1 ≥ 1 · Q2 ≥ 1).
+    대상: ① 덜 흔들림, ③ 바스켓 전체. 그 뒤는 가 와 같다. 칸이 200개보다 적은 줄은 건수만. '가장 낮은 칸' 은 평소다(어느 줄에도 들지 않는 칸이 있다).
+  · ③ C-1(절대 변동폭 × Q1)은 ② C-2 로 #643 에서 이미 냈다 — 그대로 둔다.
+  · 쓰기 세션이 더한 것(계산 전): 첫 표에 '이어진 묶음' — 같은 종목에서 이어진 칸을 하나로 센 수(15분 칸 하나라도 끊기면 새 묶음) — 을 적는다(제3세션 12/11 의 '독립 사건 수').
+    모든 줄에 적고, 숫자의 다른 열은 그대로다.
+  훑는 칸 + 대상 2 × 창 3 × 4줄 × 16.
 사용: box_money_1y.py DATA OUT   (OUT 에 ticks_min.npz·big_min.npz 와 price_levels_1y.py feat 이 만든 levels/) → OUT/box_money_1y.md"""
 import json
 import sys
@@ -70,6 +77,7 @@ WON = ((0.0, 1e8, "1억 원 미만"), (1e8, 5e8, "1 ~ 5억"), (5e8, 10e8, "5 ~ 1
        (50e8, 100e8, "50 ~ 100억"), (100e8, 300e8, "100 ~ 300억"), (300e8, np.inf, "300억 원 이상"))
 UP_X, DN_X = (0.03, 0.05, 0.10, 0.15), (0.05, 0.10)
 RNG_ABS = ("변동폭 3% 이하", "변동폭 3 ~ 5%", "변동폭 5 ~ 10%", "변동폭 10% 초과")
+D4 = ("방향: 평소(Q1 < 0.5 · Q2 < 0.5)", "방향: 매수만 큼(Q1 ≥ 1 · Q2 < 1)", "방향: 매도만 큼(Q2 ≥ 1 · Q1 < 1)", "방향: 양쪽 큼(Q1 ≥ 1 · Q2 ≥ 1)")
 Q1C = ((0.0, 1.0, "Q1 1 미만"), (1.0, 2.0, "Q1 1 ~ 2"), (2.0, np.inf, "Q1 2 이상"))
 ROW_MIN, CD_MIN = 200, 30
 H72 = HORIZONS[-1][1]
@@ -112,7 +120,7 @@ class Row:
 
     def __init__(self):
         self.acc, self.four = Acc(), Four()
-        self.n = 0
+        self.n = self.ep = 0
         self.up_hit, self.dn_hit = [0] * len(UP_X), [0] * len(DN_X)
         self.up, self.dn = [], []
         self.side = [0, 0, 0]
@@ -123,6 +131,7 @@ class Row:
         if not m.any():
             return
         self.acc.add(oc, m, k, qday)
+        self.ep += int((m & ~np.concatenate(([False], m[:-1]))).sum())                # 이어진 칸을 하나로 센 묶음
         self.four.add(oc[("f5", "72시간")], oc[("end", "72시간")], m)
         up, dn = oc[("up", "72시간")][m], oc[("dn", "72시간")][m]
         self.n += int(m.sum())
@@ -138,6 +147,14 @@ class Row:
             self.side[slot] += int(hit.sum())
             if sd:
                 self.dt[sd].append(dt[hit])
+
+
+def d4_masks(base, q1, q2):
+    """방향 넷(고문 판정 12/11 ③): 평소 / 매수만 큼 / 매도만 큼 / 양쪽 큼. → [(열쇠, 칸)]"""
+    with np.errstate(invalid="ignore"):
+        ok = np.isfinite(q1) & np.isfinite(q2)
+        return [(("D4", 0), base & ok & (q1 < 0.5) & (q2 < 0.5)), (("D4", 1), base & ok & (q1 >= 1) & (q2 < 1)),
+                (("D4", 2), base & ok & (q2 >= 1) & (q1 < 1)), (("D4", 3), base & ok & (q1 >= 1) & (q2 >= 1))]
 
 
 def c2_masks(base, rng, q1):
@@ -182,6 +199,8 @@ def label(key):
         return "Q5 매수 주도 1배 이상 · M4 %s" % ("낮음(큰 주문이 평소보다 많이 팖)" if j == 0 else "높음(큰 주문이 평소보다 많이 삼)")
     if kind.startswith("C2_"):
         return "%s × %s" % (RNG_ABS[int(kind[3:])], Q1C[j][2])
+    if kind == "D4":
+        return D4[j]
     if kind == "C2lo":
         return "**변동폭 5%% 이하 × %s**" % Q1C[j][2]
     return "원화(창 매수 주도 금액) %s" % WON[j][2]
@@ -190,14 +209,14 @@ def label(key):
 def lowest(key):
     """'가장 낮은 Q 칸' 의 열쇠. 원화·대상 전체는 없다."""
     kind, j = key
-    if (kind in ("Q1", "Q2", "Q3", "Q4", "Q5") or kind.startswith("C2")) and j != 0:
+    if (kind in ("Q1", "Q2", "Q3", "Q4", "Q5", "D4") or kind.startswith("C2")) and j != 0:
         return (kind, 0)
     return None
 
 
 def tables(w, rows, base_row, split_day, target_lab, n_target):
     md = ["#### %s — 창 %s" % (target_lab, w), "",
-          "| 줄 | 칸 (대상 안 비율) | 종목·날 | 뒤 24시간 | 24시간: 앞 절반 | 24시간: 뒤 절반 | 뒤 72시간 | 가장 낮은 Q 칸과의 차이(뒤 24시간) |", "|---|---|---|---|---|---|---|---|"]
+          "| 줄 | 칸 (대상 안 비율) | 종목·날 | 이어진 묶음 | 뒤 24시간 | 24시간: 앞 절반 | 24시간: 뒤 절반 | 뒤 72시간 | 가장 낮은 Q 칸과의 차이(뒤 24시간) |", "|---|---|---|---|---|---|---|---|---|"]
     base = base_row.acc
     show = {}
     for key, r in rows.items():
@@ -205,15 +224,15 @@ def tables(w, rows, base_row, split_day, target_lab, n_target):
         ok = a.n >= ROW_MIN and (key[0] != "won" or len(a.cd) >= CD_MIN)
         show[key] = ok
         if not ok:
-            md.append("| %s | %s | %s | - | - | - | - | - |" % (label(key), format(a.n, ","), format(len(a.cd), ",")))
+            md.append("| %s | %s | %s | %s | - | - | - | - | - |" % (label(key), format(a.n, ","), format(len(a.cd), ","), format(r.ep, ",")))
             continue
         lo = lowest(key)
         diff = "-"
         if lo is not None and rows.get(lo) is not None and rows[lo].acc.n >= ROW_MIN:
             m_, c_, _nd = pair_diff(a, rows[lo].acc, "24시간")
             diff = pm(m_, c_)
-        md.append("| %s | %s (%.1f%%) | %s | %s | %s | %s | %s | %s |" % (
-            label(key), format(a.n, ","), 100.0 * a.n / max(1, n_target), format(len(a.cd), ","), vs_base(a, base, "24시간"),
+        md.append("| %s | %s (%.1f%%) | %s | %s | %s | %s | %s | %s | %s |" % (
+            label(key), format(a.n, ","), 100.0 * a.n / max(1, n_target), format(len(a.cd), ","), format(r.ep, ","), vs_base(a, base, "24시간"),
             vs_base(a, base, "24시간", split_day, 0), vs_base(a, base, "24시간", split_day, 1), vs_base(a, base, "72시간"), diff))
     md += ["", "| 줄 | 뒤 72시간 닿음: +3% / +5% / +10% / +15% | −5% / −10% | 가장 많이 오른 폭(평균 / 중앙) | 가장 많이 내린 폭(평균 / 중앙) | 네 숫자 ±5%, 72시간 | 첫 이탈: 위 / 아래 / 없음 | 걸린 시간(중앙): 위 / 아래 |",
            "|---|---|---|---|---|---|---|---|"]
@@ -310,6 +329,8 @@ def main(DATA, OUT):
             for t, _l in TARGETS:
                 NT[(t, w)] += int((tg[t] & np.isfinite(oc[("end", "72시간")])).sum())
                 masks = c2_masks(base, ex["rng"], q1) if t == "all" else row_masks(t, tg[t], q1, q2, q3, nt, nok, m4t, m4ok, B, t == "calm")
+                if t in ("all", "calm"):
+                    masks = masks + d4_masks(tg[t], q1, q2)
                 for key, m in masks:
                     ROWS[(t, w)].setdefault(key, Row()).add(oc, m, k, qday, ub, db)
         if k % 25 == 0:
@@ -317,7 +338,8 @@ def main(DATA, OUT):
 
     md = ["## 박스 + 평소 거래대금 대비 매수금액 — 업비트 체결 1년치 (고문 판정 12/11 ① C 가, ② C-1·C-2 고침, 2026-12-11) [탐색]", "",
           "사용자 제안에서 나왔다. 덜 흔들린 때(①)와 박스 매집형(②)에서, 창 안의 매수 주도 금액이 평소 거래대금의 몇 배였나로 나눠 그 뒤를 본다. ③ 은 바스켓의 모든 칸을 변동폭 × Q1 으로 나눈 것이다.",
-          "평소 = 창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값(지금 창과 겹치지 않는다, 그 30일에 체결 파일이 다 있어야 낸다).",
+          "평소 = 창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값(지금 창과 겹치지 않는다, 그 30일에 체결 파일이 다 있어야 낸다). '방향' 줄은 고문 판정 12/11 ③ 으로 더했다.",
+          "'이어진 묶음' 은 같은 종목에서 이어진 15분 칸을 하나로 센 수다 — 칸은 서로 겹치므로 따로 선 일의 수는 이쪽에 가깝다.",
           "정의는 계산 전에 `box_money_1y.py` 머리에 적었다. 끝 가격은 같은 날 바스켓 전체와의 차이, ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(%p)다.",
           "**체결 금액은 누가 얼마를 가졌는지가 아니다. 지정가로 받아 모으는 매수는 '매도 주도' 로 찍힌다** — 그래서 매수 주도(Q1)·매도 주도(Q2)·합계(Q3)를 같이 본다.",
           "업비트에서는 평소 매수 주도가 거래대금의 절반이 안 된다 — Q1 의 0.5 는 대략 '평소의 매수', 1 은 '평소 매수의 두 배쯤' 이다.",

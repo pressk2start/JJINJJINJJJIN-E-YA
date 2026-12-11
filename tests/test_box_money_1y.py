@@ -68,5 +68,24 @@ class RangeByBuy(unittest.TestCase):
         self.assertIn("5% 이하", BM.label(("C2lo", 2)))
 
 
+class Directions(unittest.TestCase):
+    def test_four_directions_and_runs(self):
+        q1 = np.array([0.2, 1.5, 0.4, 2.0, 0.7, 1.2, np.nan])
+        q2 = np.array([0.3, 0.6, 1.4, 1.1, 0.2, 0.99, 0.1])
+        rows = dict(BM.d4_masks(np.ones(len(q1), dtype=bool), q1, q2))
+        self.assertEqual(np.flatnonzero(rows[("D4", 0)]).tolist(), [0])           # 평소(둘 다 0.5 미만)
+        self.assertEqual(np.flatnonzero(rows[("D4", 1)]).tolist(), [1, 5])        # 매수만 큼
+        self.assertEqual(np.flatnonzero(rows[("D4", 2)]).tolist(), [2])           # 매도만 큼
+        self.assertEqual(np.flatnonzero(rows[("D4", 3)]).tolist(), [3])           # 양쪽 큼 — 4번(0.7 · 0.2)은 어디에도 없다
+        self.assertEqual(BM.lowest(("D4", 3)), ("D4", 0))
+        n = 400
+        oc = {(k, h): np.zeros(n) for k in ("f5", "f3", "up", "dn", "end") for h, _n in BM.HORIZONS}
+        m = np.zeros(n, dtype=bool)
+        m[[10, 11, 12, 50, 52, 53]] = True                                         # 묶음 셋: 10 ~ 12, 50, 52 ~ 53
+        r = BM.Row()
+        r.add(oc, m, 0, np.arange(n) // 96, np.zeros(n, dtype=bool), np.zeros(n, dtype=bool))
+        self.assertEqual((r.n, r.ep), (6, 3))
+
+
 if __name__ == "__main__":
     unittest.main()
