@@ -26,6 +26,20 @@
   · 오르는 장(전 종목 중앙값 > 0, BTC 앞 7일 > 0)의 '그 밖' 무리에서 어림이 비용 뒤에도 0 을 넘는 칸이 나왔다. 그것이 몇 번의 오르는 구간·몇 달에 기댄 것인지 보려고,
     그 칸들의 건당 손익(비용 뒤)을 앞 절반 / 뒤 절반, 묶음의 첫 칸만, 달력의 달마다(0 을 넘은 달 수), 그 상태가 이어진 구간마다(0 을 넘은 구간 수)로 적는다.
     구간 = 그 시장 상태가 끊기지 않고 이어진 판단 칸들. 칸이 200개보다 적은 달·구간은 세지 않는다.
+[더함 — 고문 판정 12/10 ⑥ 2(사용자 제안 2026-12-10 '박스 매집형에 금액 크기 조건'). 계산 전에 적는다. 문턱은 여기 적은 것뿐이고 결과를 보고 바꾸지 않는다]
+  1시간봉의 박스 + 거래 크기(세 무리 모두):
+    박스 = 창(3·7일)의 (최고 − 최저) ÷ 평균이 그 종목 앞 30일 같은 길이 창 값의 30번째 백분위 이하.
+    그 안에서 창 거래대금 ÷ 평소 같은 길이 거래대금(앞 30일 중앙값): 1배 미만 / 1 ~ 2배 / 2배 이상.
+    그 뒤는 라와 같다(뒤 24·72시간, ±15% 네 숫자, 끝 가격). 시장 상태로도 나눈다.
+[정함 — 쓰기 세션이 더한 것, 2026-12-10, 계산 전]
+  · 최고·최저 = 창 안 1시간봉 고가의 최대·저가의 최소, 평균 = 창 안 1시간 종가의 평균. 창이 상장 앞에 걸치면 값이 없다.
+  · '앞 30일 같은 길이 창 값' = 판단 칸(4시간마다)에서 잰 같은 값의 앞 180칸(그 칸 제외). 180칸이 다 있어야 문턱을 낸다(상장 뒤 30일 + 창 길이가 지나야 한다).
+    평소 같은 길이 거래대금 = 같은 180칸에서 잰 창 거래대금의 중앙값. 창은 4시간마다 한 칸씩 밀리므로 지금 창과 앞의 창들이 겹친다.
+    (wide_1y 의 '거래대금 배수' 는 창의 하루 평균 ÷ 앞 30일 하루 중앙값이라 이것과 다르다.)
+  · 줄: 무리 3 × 창 2 × (박스 전체 / 1배 미만 / 1 ~ 2배 / 2배 이상). 견줄 것으로 무리 전체를 같이 적는다.
+    뒤 24·72시간의 네 숫자(x = 15%)와 어림, 뒤 72시간 어림의 비용 뒤 값, 끝 가격의 같은 날 전 종목과의 차이(뒤 24·72시간, 7일 묶음 ±), 뒤 72시간의 앞 절반 / 뒤 절반.
+    시장 상태별 표는 뒤 72시간만. 칸이 200개보다 적은 줄은 건수만 적는다.
+  훑는 칸: 무리 3 × 창 2 × 4줄 × 8 + 시장 상태 4 × 무리 3 × 창 2 × 4줄 × 4.
 사용: wide2_1y.py run DIR OUT     (DIR 은 wide_1y.py 와 같다) → OUT/wide2_1y.md
       wide2_1y.py state DIR OUT   시간마다의 시장 상태 → OUT/market_state.npz (rise_ladder_1y.py 가 읽는다)"""
 import sys
@@ -35,12 +49,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from long_window_1y import tick_of  # noqa: E402
-from wide_1y import A, GROUPS, X, day_diff, four, hour, pm, prepare  # noqa: E402
+from wide_1y import A, GROUPS, STEP, X, day_diff, four, hour, pm, prepare, roll, win_sum  # noqa: E402
 
 WEEK_H = 168
 STAGES = ((0.0, 0.5, "0.5배 미만"), (0.5, 1.0, "0.5 ~ 1배"), (1.0, 2.0, "1 ~ 2배"), (2.0, 3.0, "2 ~ 3배"), (3.0, 5.0, "3 ~ 5배"), (5.0, np.inf, "5배 이상"))
 STATE_LAB = (("btc_up", "BTC 앞 7일 > 0"), ("btc_dn", "BTC 앞 7일 ≤ 0"), ("all_up", "전 종목 중앙값 > 0"), ("all_dn", "전 종목 중앙값 ≤ 0"))
 BACK = 18                                                   # 72시간 = 4시간 칸 18개
+BOX_W = (("3일", 72), ("7일", 168))
+BOX_BACK, BOX_Q, BOX_MIN = 180, 30, 200                     # 앞 30일 = 4시간 칸 180개, 30번째 백분위, 줄을 적는 가장 적은 칸 수
+VOL_T = ((0.0, 1.0, "1배 미만"), (1.0, 2.0, "1 ~ 2배"), (2.0, np.inf, "2배 이상"))
 
 
 def market_state(C, kb, eligible, t):
@@ -70,6 +87,38 @@ def ramp(m24, P, fa, back=BACK):
     return ii, jj, steps, chg, chg_all
 
 
+def trailing_cut(v, back, q):
+    """v(종목 수 × 칸 수)의 칸마다, 그 종목 앞 back 칸(그 칸 제외) 값의 q 번째 백분위. 앞 back 칸이 다 있어야 낸다(아니면 nan)."""
+    from numpy.lib.stride_tricks import sliding_window_view
+    out = np.full(v.shape, np.nan)
+    if v.shape[1] <= back:
+        return out
+    for i in range(v.shape[0]):
+        w = sliding_window_view(v[i], back)[:-1]                                      # w[j] = 칸 j … j + back − 1 → 칸 j + back 의 문턱
+        fin = np.isfinite(w).all(1)
+        if fin.any():
+            out[i, back:][fin] = np.percentile(w[fin], q, axis=1)
+    return out
+
+
+def hour_box(H, L, C, cumC, cumV, t, w, back=BOX_BACK, q=BOX_Q):
+    """판단 시각 t 마다 → (box, vol). box = 창 w 시간의 (최고 − 최저) ÷ 평균 종가가 그 종목 앞 back 칸의 같은 값의 q 번째 백분위 이하.
+    vol = 창 거래대금 ÷ 앞 back 칸에서 잰 같은 길이 창 거래대금의 중앙값. 잴 수 없으면 box 는 거짓, vol 은 nan."""
+    te = np.arange(w + (t[0] - w) % STEP, t[-1] + 1, STEP)                           # t 보다 앞에서부터 같은 간격으로(앞 30일의 값을 내려고)
+    first = np.array([np.flatnonzero(np.isfinite(C[i]))[0] if np.isfinite(C[i]).any() else 10 ** 9 for i in range(C.shape[0])])
+    with np.errstate(all="ignore"):
+        rng = (roll(H, w, True, te) - roll(L, w, False, te)) / (win_sum(cumC, te, w) / w)
+        val = win_sum(cumV, te, w)
+    inside = (te[None, :] - w) >= first[:, None]                                     # 창이 상장 뒤에 다 들어 있다
+    rng, val = np.where(inside & np.isfinite(rng) & (rng > 0), rng, np.nan), np.where(inside, val, np.nan)
+    cut, med = trailing_cut(rng, back, q), trailing_cut(val, back, 50)
+    pos = (t - te[0]) // STEP
+    with np.errstate(all="ignore"):
+        box = np.isfinite(cut) & (rng <= cut)
+        vol = np.where(med > 0, val / med, np.nan)
+    return box[:, pos], vol[:, pos]
+
+
 def step_state(DIR, OUT):
     d = prepare(DIR)
     C, kb, t, ok = d["C"], d["kb"], d["t"], d["ok"]
@@ -86,6 +135,7 @@ def main(DIR, OUT):
     d = prepare(DIR)
     names, C, kb, t, day, half, P, ok, G, m24, act, fa, OC, SH = (d[k] for k in ("names", "C", "kb", "t", "day", "half", "P", "ok", "G", "m24", "act", "fa", "OC", "SH"))
     e72, f72 = OC["72시간"]["end"], OC["72시간"]["first"]
+    e24, f24 = OC["24시간"]["end"], OC["24시간"]["first"]
     btc7, med7 = market_state(C, kb, G >= 0, t)                                      # 무리(G)는 판단 시각까지의 값만으로 정해져 있다
     ST = {"btc_up": btc7 > 0, "btc_dn": btc7 <= 0, "all_up": med7 > 0, "all_dn": med7 <= 0}
     with np.errstate(all="ignore"):
@@ -93,7 +143,7 @@ def main(DIR, OUT):
         cost = 0.001 + tk * np.where(f72 == 1, 1.0, 2.0)
     pos = SH["7일"]
     note = "**살아남은 종목만 본 값이다(상장 폐지된 종목은 없다).**"
-    md = ["## 종목 범위 넓히기 2 — 시장 상태와 거래대금의 단계 (고문 판정 12/10 ④ C-2, 2026-12-10) [탐색]", "",
+    md = ["## 종목 범위 넓히기 2 — 시장 상태와 거래대금의 단계 (고문 판정 12/10 ④ C-2 + ⑥ 2 박스와 거래 크기, 2026-12-10) [탐색]", "",
           "`wide_1y.md` 와 같은 자료(KRW %d종목 1시간봉, 4시간마다 판단)다. 정의는 계산 전에 `wide2_1y.py` 머리에 적었다. %s" % (len(names), note),
           "네 숫자 = +15% 에 먼저 닿은 비율 / −15% 에 먼저 닿은 비율 / 둘 다 안 닿은 비율 / 안 닿은 것의 끝 평균 → 맞대칭 청산 어림(비용 전), 뒤 72시간. ± 는 달력 7일씩 묶은 1.96 × 표준오차(%p)다.", "",
           "### 시장 상태의 크기", "", "| 시장 상태 | 판단 칸(4시간마다)의 비율 | 그때 전 종목의 뒤 72시간 끝 평균 |", "|---|---|---|"]
@@ -172,6 +222,40 @@ def main(DIR, OUT):
             slow = m_ & (steps > 0)
             md.append("| %s | %s | %s | %.0f%% | %.0f시간 | %+.1f%% | %+.1f%% |" % (GROUPS[g], lab, format(n, ","), 100.0 * (steps[m_] == 0).mean(), 4 * med_(steps[slow]), 100 * med_(chg[slow]), 100 * med_(chg_all[m_])))
     md.append("")
+    BX = {wn: hour_box(d["H"], d["L"], C, d["cumC"], d["cumV"], t, wh) for wn, wh in BOX_W}
+    fo = lambda f: "-" if f is None else "%.1f%% / %.1f%% / %.0f%% / %+.2f%% → %+.2f%%" % (100 * f[0], 100 * f[1], 100 * f[2], 100 * f[3], 100 * f[4])
+
+    def box_rows(base):
+        """(이름, 칸) 줄들: 무리 전체, 그리고 창마다 박스 전체와 거래 크기 셋."""
+        rows = [("무리 전체", base)]
+        for wn, _wh in BOX_W:
+            box, vol = BX[wn]
+            rows.append(("%s 박스 전체" % wn, base & box))
+            with np.errstate(invalid="ignore"):
+                rows += [("%s 박스 · 거래 %s" % (wn, lab), base & box & (vol >= lo) & (vol < hi)) for lo, hi, lab in VOL_T]
+        return rows
+    md += ["### 1시간봉의 박스 + 거래 크기 (고문 판정 12/10 ⑥ 2) — %s" % note, "",
+           "박스 = 창의 (최고 − 최저) ÷ 평균이 그 종목 앞 30일 같은 길이 창 값의 30번째 백분위 이하. 거래 크기 = 창 거래대금 ÷ 앞 30일 같은 길이 창 거래대금의 중앙값. 칸이 %d개보다 적은 줄은 건수만 적었다." % BOX_MIN, "",
+           "| 무리 | 줄 | 칸 (무리 안 비율) | 네 숫자 뒤 24시간 → 어림 | 네 숫자 뒤 72시간 → 어림 | 72시간 어림(비용 뒤) | 뒤 24시간 끝: 같은 날 전 종목과의 차이 | 뒤 72시간 끝: 차이 | 72시간: 앞 절반 | 뒤 절반 |", "|---|---|---|---|---|---|---|---|---|---|"]
+    for g in range(3):
+        base = ok & (G == g)
+        bn = int(base.sum())
+        for nm, M in box_rows(base):
+            n = int(M.sum())
+            if n < BOX_MIN:
+                md.append("| %s | %s | %s | - | - | - | - | - | - | - |" % (GROUPS[g], nm, format(n, ",")))
+                continue
+            md.append("| %s | %s | %s (%.1f%%) | %s | %s | %+.2f%% | %s | %s | %s | %s |" % (
+                GROUPS[g], nm, format(n, ","), 100.0 * n / max(1, bn), fo(four(f24[M], e24[M])), fo(four(f72[M], e72[M])), 100 * float(np.nanmean(pay_all[M])),
+                pm(day_diff(M, ok, e24, day)), pm(day_diff(M, ok, e72, day)), pm(day_diff(M & (half == 0)[None, :], ok, e72, day)), pm(day_diff(M & (half == 1)[None, :], ok, e72, day))))
+    md.append("")
+    for key, lab in STATE_LAB:
+        st = ST[key][None, :]
+        md += ["### 박스 + 거래 크기, 시장 상태: %s (뒤 72시간) — %s" % (lab, note), "", "| 무리 · 줄 | 칸 | 네 숫자 → 어림 | 어림(비용 뒤) | 끝 가격 평균 | 끝: 같은 날 전 종목과의 차이 |", "|---|---|---|---|---|---|"]
+        for g in range(3):
+            for nm, M in box_rows(ok & (G == g) & st):
+                md.append(line("%s · %s" % (GROUPS[g], nm), M) if int(M.sum()) >= BOX_MIN else "| %s · %s | %s | - | - | - | - |" % (GROUPS[g], nm, format(int(M.sum()), ",")))
+        md.append("")
     (OUT / "wide2_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
 

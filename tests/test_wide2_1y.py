@@ -51,5 +51,27 @@ class Ramp(unittest.TestCase):
         self.assertEqual(W2.ramp(m24, P, fa)[2].tolist(), [4.0, 0.0])
 
 
+class HourBox(unittest.TestCase):
+    def test_box_and_volume_against_direct_count(self):
+        rng = np.random.default_rng(5)
+        N, w = 1500, 72
+        C = 100 * np.exp(np.cumsum(rng.normal(0, 0.003, (2, N)), axis=1))
+        H, L = C * (1 + rng.uniform(0, 0.01, (2, N))), C * (1 - rng.uniform(0, 0.01, (2, N)))
+        V = rng.uniform(1, 5, (2, N))
+        C[1, :900], H[1, :900], L[1, :900], V[1, :900] = np.nan, np.nan, np.nan, 0.0     # 1번은 900시에 상장 — 앞 30일의 창이 다 차지 않는다
+        cum = lambda a: np.concatenate((np.zeros((2, 1)), np.cumsum(np.nan_to_num(a), axis=1)), axis=1)
+        t = np.arange(1000, 1400, 4)
+        box, vol = W2.hour_box(H, L, C, cum(C), cum(V), t, w)
+        rng_at = lambda te: (H[0, te - w:te].max() - L[0, te - w:te].min()) / C[0, te - w:te].mean()
+        for j in (0, 37, len(t) - 1):
+            prev = [rng_at(t[j] - 4 * i) for i in range(1, 181)]                   # 앞 30일 = 4시간 칸 180개(그 칸 제외)
+            self.assertEqual(bool(box[0, j]), rng_at(t[j]) <= np.percentile(prev, 30))
+            vals = [V[0, t[j] - 4 * i - w:t[j] - 4 * i].sum() for i in range(1, 181)]
+            self.assertAlmostEqual(vol[0, j], V[0, t[j] - w:t[j]].sum() / np.median(vals))
+        self.assertTrue(0 < box[0].sum() < len(t))
+        self.assertFalse(box[1].any())
+        self.assertTrue(np.isnan(vol[1]).all())
+
+
 if __name__ == "__main__":
     unittest.main()
