@@ -45,6 +45,25 @@
     거래 없는 분이 12시간 넘게 이어진 칸(trend_1y.long_gap_after)만 뺀다.
   · 창 수익의 무리를 나눌 때 뒤 72시간의 거래 여부로 종목을 먼저 거르던 것을 고친다(제3세션 지적). 무리는 판단 시각까지의 값만으로 나누고, 뒤가 온전하지 않은 칸은 그 뒤를 셀 때 뺀다.
   · 지난 체결은 지금 남은 호가가 아니다 — 결과 글 머리에 적는다.
+[더함 — 고문 판정 12/10 ⑥ 1(사용자 제안 2026-12-10 '박스 매집형에 금액 크기 조건'). 계산 전에 적는다. 문턱은 여기 적은 것뿐이고 결과를 보고 바꾸지 않는다]
+  · P10 박스 안 거래 크기. 대상은 박스 매집형 칸(정의 그대로), 창 3·7·14일.
+    재는 값 셋: 창 안 POC ±1% 가격대(다섯 칸)에서 거래된 매수 주도 금액 / 매도 주도 금액 / 합계(원).
+    나눔 둘 —
+      상대: 그 금액 ÷ 그 종목 앞 30일의 같은 길이 창에서 잰 같은 값의 중앙값 → 1배 미만 / 1 ~ 2배 / 2배 이상
+      절대: 박스 매집형 칸들 안에서 원화 금액의 3분의 1씩(하·중·상). 경계값(원)을 표에 적는다.
+    그 뒤: 뒤 24·72시간 끝 가격(같은 날 전체 대비), 네 숫자(x = 2·5%), 위 이탈·아래 이탈까지 걸린 시간과 그 뒤.
+    칸이 200개보다 적은 줄은 건수만 적는다.
+[정함 — 쓰기 세션이 더한 것, 2026-12-10, 계산 전]
+  · 사용자 지시 2026-12-10 '평소 거래대금 대비 매수금액' 을 한 가지 더 잰다(P10u): 창 안 POC ±1% 의 매수 주도 금액 ÷ 그 종목 앞 30일의 같은 길이 창 전체 거래대금의 중앙값.
+    문턱을 미리 고를 근거가 없어 박스 매집형 칸들 안에서 3분의 1씩으로 나누고 경계값(배)을 적는다.
+  · 상대 나눔의 중앙값은 다른 값과 같이 앞 30일(그날 제외)의 15분 칸 값이 다 차야 낸다(trailing_median). 창은 15분마다 한 칸씩 밀리므로 '앞 30일의 같은 길이 창' 은 서로, 그리고 지금 창과 겹친다 —
+    창이 길수록 배수가 1 근처로 몰린다.
+  · 절대 나눔과 P10u 의 경계는 그 창의 박스 매집형 칸 전체(1년, 모든 종목)의 3분위라 1년의 값이 섞인다(묘사용). 큰 종목은 늘 '상', 작은 종목은 늘 '하' 에 든다.
+  · 네 숫자는 ±2% 를 뒤 24시간, ±5% 를 뒤 72시간으로 적는다.
+  · 이탈까지 걸린 시간: 박스 매집형 칸 뒤 72시간(288칸) 안에서 처음 나온 이탈 사건(위 이탈·아래 이탈, 정의 그대로)까지의 칸 수. 위가 먼저 / 아래가 먼저 / 72시간 안에 없음의 비율과 걸린 시간의 중앙값을 적는다.
+    그 뒤 = 그 이탈 칸의 뒤 24시간 끝 가격 − 이탈 칸 날의 전체 평균. 같은 이탈을 여러 박스 칸이 가리키므로 이탈마다 한 번만 세고, 그 이탈 바로 앞의 박스 매집형 칸(가장 늦은 칸)의 금액 무리에 넣는다.
+    이탈이 30건보다 적으면 건수만 적는다.
+  훑는 칸: 창 3 × (값 셋 × 나눔 둘 × 3 + P10u 3) × (끝 2 + 절반 2 + 네 숫자 2 + 이탈 5).
 사용: price_levels_1y.py feat DATA OUT   종목마다 가격대 값들을 OUT/levels/<종목>.npz 로(3코어로 10분쯤. OUT 에 ticks_min.npz 가 있어야 한다)
       price_levels_1y.py run DATA OUT    → OUT/price_levels_1y.md"""
 import json
@@ -70,6 +89,9 @@ P9_LAB = ("P9 낮음(적은 매수로 벗어남)", "P9 가운데", "P9 높음(�
 CTRL = (("P1", 0), ("P1", 2), ("box", 1), ("ub", 1), ("db", 1))
 P5_LAB = {1: "P5 POC 가 줄곧 오름", -1: "P5 POC 가 줄곧 내림", 0: "P5 POC 제자리(±0.5% 안)"}
 RNG_T = ("덜 흔들림", "가운데", "많이 흔들림")
+P10_V = (("b", "매수 주도 금액"), ("s", "매도 주도 금액"), ("t", "합계 금액"))
+REL_T = ((0.0, 1.0, "평소의 1배 미만"), (1.0, 2.0, "1 ~ 2배"), (2.0, np.inf, "2배 이상"))
+ROW_MIN = 200
 G_X = (0.02, 0.05)
 EVENTS = ("ub", "db", "ub_box", "ub_other", "ub_p9")
 
@@ -118,7 +140,7 @@ def value_area(tot, poc, T, share=VA_SHARE):
 def window_feats(lv, P, n):
     """창 n 칸의 가격대 값들. → dict[이름] = 배열(길이 nb + 1, 칸 q 의 창은 칸 q − n … q − 1). 잴 수 없으면 nan."""
     nb, nbin, b0 = lv["nb"], lv["nbin"], lv["b0"]
-    out = {k: np.full(nb + 1, np.nan) for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7", "P8a", "P8b", "va_hi", "va_lo")}
+    out = {k: np.full(nb + 1, np.nan) for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7", "P8a", "P8b", "A10t", "A10s", "WT", "va_hi", "va_lo")}
     out["P5"] = np.full(nb + 1, -9, dtype=np.int8)
     if nb < n:
         return out
@@ -145,6 +167,7 @@ def window_feats(lv, P, n):
         below, above = take(ct, bnow - NEAR_BINS, bnow - 1), take(ct, bnow + 1, bnow + NEAR_BINS)
         f["P8a"] = np.where(below > 0, (below - 2 * take(cs, bnow - NEAR_BINS, bnow - 1)) / below, np.nan)     # (매수 − 매도) ÷ 합 = (합 − 2 × 매도) ÷ 합
         f["P8b"] = np.where(above > 0, (above - 2 * take(cs, bnow + 1, bnow + NEAR_BINS)) / above, np.nan)
+        f["A10t"], f["A10s"], f["WT"] = near, take(cs, poc - POC_BINS, poc + POC_BINS), T                       # POC ±1% 의 합계·매도 주도 금액(원), 창 전체 거래대금
     for k, v in f.items():
         out[k][n:] = np.where(ok, v, np.nan)
     del ct, cs, cm, HS, HM
@@ -217,6 +240,33 @@ def tercile_loose(x, min_points=960, days=30, per_day=96):
     return np.where(ok, t, -1), ok
 
 
+def next_event(ev, none=10 ** 9):
+    """칸 q 마다 q 보다 뒤(q 제외)에서 처음 ev 가 참인 칸. 없으면 none."""
+    n = len(ev)
+    idx = np.where(ev, np.arange(n), none)
+    nxt = np.minimum.accumulate(idx[::-1])[::-1]
+    return np.concatenate((nxt[1:], [none]))
+
+
+def first_breakout(cells, ub, db, horizon):
+    """박스 칸들(cells) 마다 뒤 horizon 칸 안의 첫 이탈. → (걸린 칸 수, 쪽 +1 위 / −1 아래 / 0 없음, 이탈 칸)"""
+    nu, nd = next_event(ub)[cells], next_event(db)[cells]
+    e = np.minimum(nu, nd)
+    dt = e - cells
+    side = np.where(dt > horizon, 0, np.where(nu < nd, 1, -1))
+    return dt, side, e
+
+
+def assign_events(e, side):
+    """같은 이탈을 여러 박스 칸이 가리키면 가장 늦은 박스 칸 하나에만 준다. → (이탈 칸, 그 박스 칸의 번호(cells 안), 쪽)"""
+    last = {}
+    for i, (ee, sd) in enumerate(zip(e.tolist(), side.tolist())):
+        if sd != 0:
+            last[ee] = (i, sd)
+    ev = np.array(sorted(last), dtype=np.int64)
+    return ev, np.array([last[x][0] for x in ev.tolist()], dtype=np.int64), np.array([last[x][1] for x in ev.tolist()], dtype=np.int64)
+
+
 def _feat_job(job):
     name, C, H, L, B, S, valid, P, path = job
     lv = levels(C, H, L, B, S, valid)
@@ -228,6 +278,8 @@ def _feat_job(job):
         ab, be, ub, db = breakouts(P, fw["va_hi"], fw["va_lo"])
         for k in ("P1", "P2", "P2b", "P3", "P4", "P6", "P7", "P8a", "P8b"):
             out["%s_%d" % (k, n)] = fw[k].astype(np.float32)
+        for k in ("A10t", "A10s", "WT"):
+            out["%s_%d" % (k, n)] = fw[k]
         out["P5_%d" % n] = fw["P5"]
         out["in_%d" % n], out["ub_%d" % n], out["db_%d" % n] = np.isfinite(fw["va_hi"]) & ~ab & ~be, ub, db
     np.savez_compressed(path, **out)
@@ -256,6 +308,51 @@ def step_feat(DATA, OUT):
         for i, (name, ok) in enumerate(pool.imap(_feat_job, jobs())):
             if i % 20 == 0:
                 print("  %d / %d %s %s" % (i, len(coins), name, "" if ok else "(자료 없음)"), flush=True)
+
+
+def won(v):
+    """원 → 읽기 쉬운 금액."""
+    if not np.isfinite(v):
+        return "-"
+    return "%s억 원" % format(round(v / 1e8, 1), ",") if v >= 1e8 else "%s만 원" % format(int(round(v / 1e4)), ",")
+
+
+def p10_tables(w, rows, cuts, base, split_day):
+    """P10(박스 안 거래 크기) 두 표: 그 뒤와 이탈."""
+    def lab(row):
+        x_, how, j = row
+        if x_ == "box":
+            return "박스 매집형 전체"
+        if x_ == "u":
+            c_ = cuts["u"]
+            return "매수 주도 ÷ 평소 창 거래대금 — " + ("하(≤ %.3f배)" % c_[0], "중", "상(≥ %.3f배)" % c_[1])[j]
+        nm = dict(P10_V)[x_]
+        if how == "rel":
+            return "%s ÷ 평소 — %s" % (nm, REL_T[j][2])
+        c_ = cuts[x_]
+        return "%s — %s" % (nm, ("하(≤ %s)" % won(c_[0]), "중", "상(≥ %s)" % won(c_[1]))[j])
+    md = ["#### 박스 안 거래 크기 (P10, 고문 판정 12/10 ⑥ 1) — 창 %s" % w, "",
+          "박스 매집형 칸의 POC ±1%% 가격대에서 거래된 금액. '÷ 평소' = 그 종목 앞 30일의 같은 길이 창에서 잰 같은 값의 중앙값과의 배수. 하·중·상 = 박스 매집형 칸 전체(1년) 안의 3분의 1씩. 칸이 %d개보다 적은 줄은 건수만 적었다." % ROW_MIN, "",
+          "| 줄 | 칸 | 종목·날 | 뒤 24시간 | 24시간: 앞 절반 | 24시간: 뒤 절반 | 뒤 72시간 | 네 숫자 ±2%: 뒤 24시간 | 네 숫자 ±5%: 뒤 72시간 |", "|---|---|---|---|---|---|---|---|---|"]
+    for row, acc, f24, f72, _s, _d, _eu, _ed in rows:
+        if acc.n < ROW_MIN:
+            md.append("| %s | %s | - | - | - | - | - | - | - |" % (lab(row), format(acc.n, ",")))
+            continue
+        md.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            lab(row), format(acc.n, ","), format(len(acc.cd), ","), vs_base(acc, base, "24시간"), vs_base(acc, base, "24시간", split_day, 0), vs_base(acc, base, "24시간", split_day, 1),
+            vs_base(acc, base, "72시간"), f24.text(0.02), f72.text(0.05)))
+    md += ["", "| 줄 | 뒤 72시간 안의 첫 이탈: 위 / 아래 / 없음 | 걸린 시간(중앙): 위 / 아래 | 위 이탈(박스마다 한 번) 건수 · 그 뒤 24시간 | 아래 이탈 건수 · 그 뒤 24시간 |", "|---|---|---|---|---|"]
+    hrs = lambda v: "%.1f시간" % (float(np.median(v)) * BLK / 60.0) if len(v) >= 30 else "-"
+    for row, acc, _f24, _f72, sides, dts, eu, ed in rows:
+        tot = sum(sides)
+        if tot < ROW_MIN:
+            md.append("| %s | - | - | %s | %s |" % (lab(row), format(eu.n, ","), format(ed.n, ",")))
+            continue
+        md.append("| %s | %.0f%% / %.0f%% / %.0f%% | %s / %s | %s · %s | %s · %s |" % (
+            lab(row), 100.0 * sides[0] / tot, 100.0 * sides[1] / tot, 100.0 * sides[2] / tot, hrs(dts[1]), hrs(dts[-1]),
+            format(eu.n, ","), ev_vs_base(eu, base, "24시간"), format(ed.n, ","), ev_vs_base(ed, base, "24시간")))
+    md.append("")
+    return md
 
 
 def main(DATA, OUT):
@@ -315,6 +412,7 @@ def main(DATA, OUT):
     A = {w: {} for w in W}
     F4 = {w: {} for w in W}
     C4 = {w: {} for w in W}                                                             # P4 묶음 안에서
+    REC = {w: [] for w in W}                                                            # 박스 매집형 칸의 금액·그 뒤(P10)
     ALL = {w: Acc() for w in W}
     for k in range(len(coins)):
         f = OUT / "levels" / (coins[k] + ".npz")
@@ -336,6 +434,23 @@ def main(DATA, OUT):
             ALL[w].add(oc, base, k, qday)
             box = base & (T["P3"] == 2) & (T["P6"] == 2) & (T["P7"] == 2) & (G3[w][k] == 1)
             box_prev = np.concatenate(([False], box[:-1]))
+            cells = np.flatnonzero(box)
+            if len(cells):                                                             # P10 — 박스 안 거래 크기
+                a_t, a_s, wt = (lv["%s_%d" % (x_, n)].astype(float) for x_ in ("A10t", "A10s", "WT"))
+                amt = {"b": a_t - a_s, "s": a_s, "t": a_t}
+                rel = {}
+                with np.errstate(all="ignore"):
+                    for x_, v_ in amt.items():
+                        md_ = trailing_median(v_)
+                        rel[x_] = np.where(md_ > 0, v_ / md_, np.nan)[cells]
+                    mw = trailing_median(wt)
+                    u10 = np.where(mw > 0, amt["b"] / mw, np.nan)[cells]
+                dt, side, e1 = first_breakout(cells, lv["ub_%d" % n], lv["db_%d" % n], h72)
+                ev, ev_from, ev_side = assign_events(e1, side)
+                REC[w].append({"k": k, "amt": {x_: v_[cells] for x_, v_ in amt.items()}, "rel": rel, "u": u10, "qday": qday[cells],
+                               "oc": {key: v_[cells] for key, v_ in oc.items()}, "f2": f2["24시간"][cells], "dt": dt, "side": side,
+                               "ev_from": ev_from, "ev_side": ev_side, "ev_ok": base[ev] if len(ev) else np.zeros(0, dtype=bool),
+                               "ev_oc": {key: v_[ev] for key, v_ in oc.items()}, "ev_qday": qday[ev]})
             ub, db, inside = lv["ub_%d" % n], lv["db_%d" % n], lv["in_%d" % n]
             sig = {}
             for key, _l in PS:
@@ -371,6 +486,45 @@ def main(DATA, OUT):
                     F4[w].setdefault((("all", 1), x, h), Four()).add(first, oc[("end", h)], base)
         if k % 25 == 0:
             print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
+    P10R, P10C = {w: [] for w in W}, {}
+    for w in W:                                                                         # P10: 절대 금액의 경계는 박스 매집형 칸 전체(1년)의 3분위
+        recs = REC[w]
+        if not recs:
+            continue
+        cuts = {x_: np.percentile(np.concatenate([r["amt"][x_] for r in recs]), [100.0 / 3, 200.0 / 3]) for x_, _l in P10_V}
+        uu = np.concatenate([r["u"] for r in recs])
+        uu = uu[np.isfinite(uu)]
+        cuts["u"] = np.percentile(uu, [100.0 / 3, 200.0 / 3]) if len(uu) >= 30 else np.array([np.nan, np.nan])
+        P10C[w] = cuts
+
+        def tier(r, x_, how):
+            v_ = r["u"] if x_ == "u" else (r["rel"][x_] if how == "rel" else r["amt"][x_])
+            if how == "rel":
+                lo_hi = [(a_, b_) for a_, b_, _l in REL_T]
+                return np.select([np.isfinite(v_) & (v_ >= a_) & (v_ < b_) for a_, b_ in lo_hi], [0, 1, 2], -1)
+            c_ = cuts[x_]
+            with np.errstate(invalid="ignore"):
+                return np.where(~np.isfinite(v_), -1, np.where(v_ <= c_[0], 0, np.where(v_ >= c_[1], 2, 1)))
+        rows = [("box", None, None)] + [(x_, how, j) for x_, _l in P10_V for how in ("rel", "abs") for j in range(3)] + [("u", "abs", j) for j in range(3)]
+        for row in rows:
+            acc, f24, f72, eu, ed = Acc(), Four(), Four(), Acc(), Acc()
+            sides, dts = [0, 0, 0], {1: [], -1: []}
+            for r in recs:
+                m_ = np.ones(len(r["qday"]), dtype=bool) if row[0] == "box" else tier(r, row[0], row[1]) == row[2]
+                acc.add(r["oc"], m_, r["k"], r["qday"])
+                f24.add(r["f2"], r["oc"][("end", "24시간")], m_)
+                f72.add(r["oc"][("f5", "72시간")], r["oc"][("end", "72시간")], m_)
+                for sd, slot in ((1, 0), (-1, 1), (0, 2)):
+                    hit = m_ & (r["side"] == sd)
+                    sides[slot] += int(hit.sum())
+                    if sd:
+                        dts[sd].append(r["dt"][hit])
+                if len(r["ev_from"]):
+                    em = r["ev_ok"] & m_[r["ev_from"]]
+                    eu.add(r["ev_oc"], em & (r["ev_side"] == 1), r["k"], r["ev_qday"])
+                    ed.add(r["ev_oc"], em & (r["ev_side"] == -1), r["k"], r["ev_qday"])
+            P10R[w].append((row, acc, f24, f72, sides, {sd: np.concatenate(v_) if v_ else np.zeros(0) for sd, v_ in dts.items()}, eu, ed))
+    print("  P10 끝", flush=True)
     plab = dict(PS + P8)
 
     def name(s):
@@ -386,7 +540,7 @@ def main(DATA, OUT):
                 "box_in": "이탈하지 않은 박스 매집형"}[key] + tail
 
     n_of = lambda a: format(a.n, ",")
-    md = ["## 가격대별 누적 거래 — 업비트 체결 1년치 (고문 판정 12/10 ③ E 순서 사 + ④ C-3 보강, 2026-12-10) [탐색]", "",
+    md = ["## 가격대별 누적 거래 — 업비트 체결 1년치 (고문 판정 12/10 ③ E 순서 사 + ④ C-3 보강 + ⑥ 1 박스 안 거래 크기, 2026-12-10) [탐색]", "",
           "분마다의 매수·매도 주도 금액을 그 분의 (고가 + 저가 + 종가) ÷ 3 가격의 0.5% 칸에 놓고, 창 3·7·14일 동안 어느 가격에서 얼마나 거래됐는지를 본다. 정의는 고문 판정의 것이고 계산 전에 `price_levels_1y.py` 머리에 적었다.",
           "낮음·높음은 그 종목 직전 30일 값의 30·70번째 백분위로 나눈 것이다(P8 은 앞 30일에 값이 10일치 이상 있으면 문턱을 낸다). 값은 끝 가격의 같은 날 전체와의 차이, ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(%p)다.",
           "네 숫자 = +x 먼저 / −x 먼저 / 둘 다 안 닿음 / 안 닿은 것의 끝 → 맞대칭 청산 어림(비용 전).",
@@ -428,6 +582,8 @@ def main(DATA, OUT):
                 cells.append("-" if a is None or not a.n else "%s (%s)" % ((ev_vs_base if key[0] in EVENTS else vs_base)(a, base, "24시간"), n_of(a)))
             md.append("| %s | %s |" % (name(key), " | ".join(cells)))
         md.append("")
+        if w in P10C:
+            md += p10_tables(w, P10R[w], P10C[w], ALL[w], split_day)
     md = [x.replace("%%", "%") for x in md]
     (OUT / "price_levels_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))

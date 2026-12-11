@@ -131,6 +131,68 @@ class Loose(unittest.TestCase):
         self.assertTrue((t2 == -1).all())
 
 
+class BoxSize(unittest.TestCase):
+    def test_first_breakout_and_one_box_per_breakout(self):
+        n = 40
+        ub, db = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+        ub[12], db[20], ub[35] = True, True, True
+        cells = np.array([3, 5, 12, 15, 30])
+        dt, side, e = PL.first_breakout(cells, ub, db, 8)
+        self.assertEqual(e.tolist(), [12, 12, 20, 20, 35])                         # 그 칸 자체는 보지 않는다(12번 칸의 첫 이탈은 20번)
+        self.assertEqual(dt.tolist(), [9, 7, 8, 5, 5])
+        self.assertEqual(side.tolist(), [0, 1, -1, -1, 1])                         # 3번 칸은 8칸 안에 없다
+        ev, frm, sd = PL.assign_events(e, side)
+        self.assertEqual(ev.tolist(), [12, 20, 35])
+        self.assertEqual(frm.tolist(), [1, 3, 4])                                  # 20번 이탈은 가장 늦은 박스 칸(15번)에만 준다
+        self.assertEqual(sd.tolist(), [1, -1, 1])
+        self.assertEqual(PL.next_event(np.zeros(5, dtype=bool)).tolist(), [10 ** 9] * 5)
+
+    def test_box_amounts_match_direct_count(self):
+        c, h, l, b, s, valid = made_up(days=3)
+        lv = PL.levels(c, h, l, b, s, valid)
+        P = np.concatenate(([np.nan], c[:lv["nb"] * 15].reshape(lv["nb"], 15)[:, -1]))
+        f = PL.window_feats(lv, P, 96)
+        for q in (120, 200, 287):
+            t, w = q * 15, 96 * 15
+            tp = (h[t - w:t] + l[t - w:t] + c[t - w:t]) / 3
+            bins = np.floor(np.log(tp) / PL.LOGW).astype(int)
+            tot = {}
+            for k, vb, vs in zip(bins, b[t - w:t], s[t - w:t]):
+                tot[k] = tot.get(k, 0.0) + vb + vs
+            poc = max(sorted(tot), key=lambda k: tot[k])
+            near = (bins >= poc - 2) & (bins <= poc + 2)
+            for got, want in ((f["A10t"][q], (b[t - w:t][near] + s[t - w:t][near]).sum()), (f["A10s"][q], s[t - w:t][near].sum()), (f["WT"][q], (b[t - w:t] + s[t - w:t]).sum())):
+                self.assertLess(abs(got - want), 1e-6 * want)                      # 가격 칸 표는 float32 로 쌓는다
+
+
+class P10Tables(unittest.TestCase):
+    def test_tables_render_both_full_and_small_rows(self):
+        def acc(n, days):
+            a = PL.Acc()
+            a.n, a.cd = n, {(0, d) for d in range(days)}
+            for h, _n in PL.HORIZONS:
+                a.day[h] = {d: [0.01 * (d % 3), 20] for d in range(days)}
+            return a
+        base = acc(5000, 40)
+        for h, _n in PL.HORIZONS:
+            base.day[h] = {d: [0.0, 100] for d in range(40)}
+        four = PL.Four()
+        four.c, four.e = [100, 120, 80], -0.5
+        big = (acc(400, 40), four, four, [150, 130, 120], {1: np.arange(40), -1: np.arange(35)}, acc(60, 40), acc(40, 40))
+        small = (acc(50, 5), PL.Four(), PL.Four(), [20, 10, 5], {1: np.arange(3), -1: np.arange(2)}, acc(2, 2), acc(1, 1))
+        cuts = {"b": np.array([1.5e8, 6e8]), "s": np.array([2e7, 9e7]), "t": np.array([3e8, 1.2e9]), "u": np.array([0.04, 0.12])}
+        rows = [(("box", None, None),) + big, (("b", "rel", 2),) + big, (("t", "abs", 0),) + small, (("u", "abs", 2),) + big]
+        md = PL.p10_tables("3일", rows, cuts, base, 20)
+        text = "\n".join(md)
+        self.assertIn("박스 매집형 전체", text)
+        self.assertIn("매수 주도 금액 ÷ 평소 — 2배 이상", text)
+        self.assertIn("합계 금액 — 하(≤ 3.0억 원)", text)
+        self.assertIn("매수 주도 ÷ 평소 창 거래대금 — 상(≥ 0.120배)", text)
+        self.assertIn("38% / 32% / 30%", text)                                    # 첫 이탈 위 / 아래 / 없음(130 ÷ 400 = 32.5% → 32%)
+        self.assertIn("4.9시간 / 4.2시간", text)                                  # 걸린 칸의 중앙 19.5 · 17 → 시간
+        self.assertEqual(PL.won(5e7), "5,000만 원")
+
+
 class Events(unittest.TestCase):
     def test_sparse_events_are_averaged_per_event_against_the_same_day(self):
         from trend_1y import Acc
