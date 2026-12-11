@@ -12,19 +12,21 @@ import box_money_1y as BM  # noqa: E402
 
 
 class Usual(unittest.TestCase):
-    def test_median_of_windows_that_end_before_the_current_window(self):
+    def test_median_of_windows_inside_the_thirty_days_before_the_window(self):
         rng = np.random.default_rng(2)
         days, n = 50, 288                                                          # 창 3일
         tot = rng.uniform(1, 100, days * 96 + 1)
         u = BM.usual_total(tot, n)
-        for d in (33, 40, 49):
-            want = np.median(tot[(d - 3 - 30) * 96:(d - 3) * 96])                  # 끝이 날 d − 33 … d − 4 인 창
+        for d in (30, 40, 49):
+            want = np.median(tot[(d - 30) * 96:(d - 3) * 96])                      # 끝이 날 d − 30 … d − 4 인 창 = 창 시작 전 30일 안의 창
             for q in (d * 96, d * 96 + 50, d * 96 + 95):
                 self.assertAlmostEqual(u[q], want)
-                self.assertLessEqual((d - 3) * 96 - 1 - 1, q - n - 1)              # 쓴 창의 마지막 칸 < 지금 창의 첫 칸
-        self.assertTrue(np.isnan(u[32 * 96]))                                      # 앞 33일이 없으면 내지 않는다
-        tot[(40 - 3 - 10) * 96] = np.nan                                           # 쓰는 칸 하나가 비면 그날은 내지 않는다
+                self.assertLessEqual((d - 3) * 96 - 1, q - n)                       # 쓴 창의 끝 칸 ≤ 지금 창의 첫 칸 — 겹치지 않는다
+                self.assertGreaterEqual((d - 30) * 96 - n, q - n - 30 * 96 - 96)    # 쓴 창의 시작이 지금 창 시작 전 30일(날 단위) 안
+        self.assertTrue(np.isnan(u[29 * 96]))                                      # 앞 30일이 없으면 내지 않는다
+        tot[(40 - 10) * 96] = np.nan                                               # 그 30일 안의 칸 하나가 비면 그날은 내지 않는다
         self.assertTrue(np.isnan(BM.usual_total(tot, n)[40 * 96]))
+        self.assertEqual(int(np.isfinite(BM.usual_total(tot, 14 * 96)).sum() > 0), 1)
 
 
 class Bands(unittest.TestCase):
@@ -49,6 +51,21 @@ class Bands(unittest.TestCase):
         self.assertEqual(np.flatnonzero(rows[("Q5", 2)]).tolist(), [1, 4])
         self.assertEqual(int(rows[("won", 1)].sum()), n)
         self.assertNotIn(("Q5", 0), dict(BM.row_masks("box", base, q1, q1, q3, nt, ok, m4t, ok, np.full(n, 2e8), False)))
+
+
+class RangeByBuy(unittest.TestCase):
+    def test_twelve_cells_and_the_low_range_rows(self):
+        rng_ = np.array([0.02, 0.03, 0.031, 0.05, 0.07, 0.10, 0.2, 0.04, np.nan])
+        q1 = np.array([0.5, 2.5, 1.5, 3.0, 0.2, 2.0, 1.0, 0.9, 3.0])
+        self.assertEqual(BM.abs_range_band(rng_).tolist(), [0, 0, 1, 1, 2, 2, 3, 1, -1])
+        rows = dict(BM.c2_masks(np.ones(len(q1), dtype=bool), rng_, q1))
+        self.assertEqual(np.flatnonzero(rows[("C2_0", 2)]).tolist(), [1])          # 3% 이하 × Q1 2 이상
+        self.assertEqual(np.flatnonzero(rows[("C2_1", 1)]).tolist(), [2])
+        self.assertEqual(np.flatnonzero(rows[("C2lo", 2)]).tolist(), [1, 3])       # 변동폭 5% 이하 × Q1 2 이상
+        self.assertEqual(np.flatnonzero(rows[("C2lo", 0)]).tolist(), [0, 7])
+        self.assertEqual(sum(int(rows[("C2_%d" % i, j)].sum()) for i in range(4) for j in range(3)), 8)
+        self.assertEqual(BM.lowest(("C2_2", 1)), ("C2_2", 0))
+        self.assertIn("5% 이하", BM.label(("C2lo", 2)))
 
 
 if __name__ == "__main__":

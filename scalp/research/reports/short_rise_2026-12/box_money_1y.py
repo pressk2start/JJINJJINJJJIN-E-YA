@@ -39,6 +39,15 @@
   · '가장 낮은 Q 칸과의 차이' 는 뒤 24시간 끝의 날마다 평균 차이(두 쪽 모두 칸 4개 이상인 날)다. Q4·Q5 는 낮음과 견준다.
   · 앞 / 뒤 절반은 뒤 24시간 끝으로 적는다(절반 경계 앞 사흘 제외).
   훑는 칸: 대상 2 × 창 3 × (Q 줄 14 + Q5 2 + 대상 전체 1 + 원화 8) × (끝 5 + 닿음 6 + 폭 2 + 네 숫자 1 + 이탈 2) ≈ 2,900. 표만 남긴다(체결 원자료·가공자료는 올리지 않는다).
+[고침·더함 — 고문 판정 12/11 ② C-1·C-2, 2026-12-11. 다시 돌리기 전에 적는다. 고치기 전(#639)의 표는 그 PR 의 box_money_1y.md 에 있다]
+  · C-1 평소: 창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값(7일 창이면 판단 시각 − 37일 ~ − 7일 안의 7일 창들). 그 30일에 체결 파일이 다 있어야 낸다.
+    날 단위로 맞춘다: 날 d 의 칸이면 끝 칸이 날 d − 30 … d − (창의 날 수) − 1 에 드는 창들이다(지금 창과는 겹치지 않는다).
+    (#639 는 끝이 날 d − (창의 날 수) − 30 … d − (창의 날 수) − 1 에 드는 창, 곧 더 먼 과거까지 썼다. ⑥ 의 겹친 평소로 낸 P10 표는 price_levels_1y.md 에 그대로 둔다.)
+  · C-2 표 하나 더: 대상 = 바스켓의 모든 칸(박스·덜 흔들림으로 좁히지 않는다). 창 3·7·14일.
+    창 변동폭((최고 − 최저) ÷ 평균) 3% 이하 / 3 ~ 5% / 5 ~ 10% / 10% 초과 × Q1(매수 주도 ÷ 평소) 1 미만 / 1 ~ 2 / 2 이상 — 열두 칸.
+    주로 볼 칸: 변동폭 5% 이하 × Q1 2 이상. 같은 변동폭의 Q1 1 미만과 견준다(줄을 따로 둔다). 그 뒤는 가 와 같다. 칸이 200개보다 적으면 건수만.
+  · 쓰기 세션이 더한 것(계산 전): 변동폭의 경계는 '이하' 로 센다(3% 이하 = ≤ 0.03, 3 ~ 5% = 0.03 초과 0.05 이하 …). 열두 칸의 '가장 낮은 Q 칸' 은 같은 변동폭의 Q1 1 미만이다.
+    훑는 칸 + 창 3 × 14줄 × 16.
 사용: box_money_1y.py DATA OUT   (OUT 에 ticks_min.npz·big_min.npz 와 price_levels_1y.py feat 이 만든 levels/) → OUT/box_money_1y.md"""
 import json
 import sys
@@ -47,7 +56,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from accum_ticks_1y import SPLIT, mi, sample_days, trailing_quantiles  # noqa: E402
+from accum_ticks_1y import SPLIT, mi, sample_days  # noqa: E402
 from long_window_1y import tercile  # noqa: E402
 from price_levels_1y import PS, first_breakout  # noqa: E402
 from trend_1y import BLK, HORIZONS, Acc, blocks, long_gap_after, outcomes, pct  # noqa: E402
@@ -60,18 +69,33 @@ Q3T = ((0.0, 1.0, "1 미만"), (1.0, 2.0, "1 ~ 2"), (2.0, 4.0, "2 ~ 4"), (4.0, n
 WON = ((0.0, 1e8, "1억 원 미만"), (1e8, 5e8, "1 ~ 5억"), (5e8, 10e8, "5 ~ 10억"), (10e8, 30e8, "10 ~ 30억"), (30e8, 50e8, "30 ~ 50억"),
        (50e8, 100e8, "50 ~ 100억"), (100e8, 300e8, "100 ~ 300억"), (300e8, np.inf, "300억 원 이상"))
 UP_X, DN_X = (0.03, 0.05, 0.10, 0.15), (0.05, 0.10)
+RNG_ABS = ("변동폭 3% 이하", "변동폭 3 ~ 5%", "변동폭 5 ~ 10%", "변동폭 10% 초과")
+Q1C = ((0.0, 1.0, "Q1 1 미만"), (1.0, 2.0, "Q1 1 ~ 2"), (2.0, np.inf, "Q1 2 이상"))
 ROW_MIN, CD_MIN = 200, 30
 H72 = HORIZONS[-1][1]
-TARGETS = (("calm", "① 덜 흔들림"), ("box", "② 박스 매집형"))
+TARGETS = (("calm", "① 덜 흔들림"), ("box", "② 박스 매집형"), ("all", "③ 바스켓 전체 — 변동폭 × Q1 (고문 판정 12/11 ② C-2)"))
 
 
 def usual_total(tot, n, per_day=PER_DAY, days=30):
-    """창 거래대금 tot(길이 nb + 1, 칸 q 의 창 = q − n … q − 1)의 평소. 날 d 의 칸이면, 끝 칸이 날 d − n/per_day − days … d − n/per_day − 1 에 드는 창들의 중앙값
-    (지금 창과 겹치지 않는다). 그 칸들이 다 있어야 낸다(accum_ticks_1y.trailing_quantiles 의 MIN_POINTS)."""
-    s = (n // per_day) * per_day
-    shifted = np.concatenate((np.full(s, np.nan), tot[:len(tot) - s])) if s else tot
-    a, _b = trailing_quantiles(shifted[:-1], per_day, days, lo=50, hi=50)
-    return np.append(a, np.nan)
+    """창 거래대금 tot(길이 nb + 1, 칸 q 의 창 = q − n … q − 1)의 평소(고문 판정 12/11 ② C-1). 날 d 의 칸이면, 창이 시작되기 전 days 일 안에 다 드는
+    같은 길이 창들 — 끝 칸이 날 d − days … d − n/per_day − 1 에 드는 것 — 의 중앙값. 지금 창과 겹치지 않는다. 그 칸들이 다 있어야 낸다."""
+    wd = n // per_day
+    out = np.full(len(tot), np.nan)
+    need = (days - wd) * per_day
+    for d in range(days, (len(tot) + per_day - 1) // per_day):
+        seg = tot[(d - days) * per_day:(d - wd) * per_day]
+        if len(seg) == need and np.isfinite(seg).all():
+            out[d * per_day:(d + 1) * per_day] = np.median(seg)
+    return out
+
+
+def abs_range_band(rng):
+    """창 변동폭 → 0 (3% 이하) / 1 (3 ~ 5%) / 2 (5 ~ 10%) / 3 (10% 초과), 없으면 −1."""
+    out = np.full(len(rng), -1, dtype=np.int8)
+    with np.errstate(invalid="ignore"):
+        for j, (lo, hi) in enumerate(((-np.inf, 0.03), (0.03, 0.05), (0.05, 0.10), (0.10, np.inf))):
+            out[np.isfinite(rng) & (rng > lo) & (rng <= hi)] = j
+    return out
 
 
 def band(x, cuts):
@@ -116,6 +140,17 @@ class Row:
                 self.dt[sd].append(dt[hit])
 
 
+def c2_masks(base, rng, q1):
+    """C-2: 변동폭(절대) 넷 × Q1 셋, 그리고 '변동폭 5% 이하' 의 Q1 2 이상 / 1 미만. → [(열쇠, 칸)]"""
+    rb, qb = abs_range_band(rng), band(q1, Q1C)
+    out = [(("all", 0), base)]
+    for i in range(len(RNG_ABS)):
+        out += [(("C2_%d" % i, j), base & (rb == i) & (qb == j)) for j in range(len(Q1C))]
+    low = base & ((rb == 0) | (rb == 1))
+    out += [(("C2lo", 0), low & (qb == 0)), (("C2lo", 2), low & (qb == 2))]
+    return out
+
+
 def row_masks(target, base_t, q1, q2, q3, nt, nok, m4t, m4ok, buy_amt, with_q5):
     """한 대상의 줄들 → [(열쇠, 칸)]. 열쇠 = (값, 번호)."""
     out = [(("all", 0), base_t)]
@@ -145,13 +180,17 @@ def label(key):
         return "Q4 거래대금 2배 이상 · 순매수 비율 %s" % ("낮음" if j == 0 else "높음")
     if kind == "Q5":
         return "Q5 매수 주도 1배 이상 · M4 %s" % ("낮음(큰 주문이 평소보다 많이 팖)" if j == 0 else "높음(큰 주문이 평소보다 많이 삼)")
+    if kind.startswith("C2_"):
+        return "%s × %s" % (RNG_ABS[int(kind[3:])], Q1C[j][2])
+    if kind == "C2lo":
+        return "**변동폭 5%% 이하 × %s**" % Q1C[j][2]
     return "원화(창 매수 주도 금액) %s" % WON[j][2]
 
 
 def lowest(key):
     """'가장 낮은 Q 칸' 의 열쇠. 원화·대상 전체는 없다."""
     kind, j = key
-    if kind in ("Q1", "Q2", "Q3", "Q4", "Q5") and j != 0:
+    if (kind in ("Q1", "Q2", "Q3", "Q4", "Q5") or kind.startswith("C2")) and j != 0:
         return (kind, 0)
     return None
 
@@ -267,22 +306,25 @@ def main(DATA, OUT):
             ub, db = lv["ub_%d" % n], lv["db_%d" % n]
             BASE[w].add(oc, base, k, qday, ub, db)
             tg = {"calm": base & (vt == 0), "box": pl_ok & (TT["P3"] == 2) & (TT["P6"] == 2) & (TT["P7"] == 2) & (G3[w][k] == 1)}
+            tg["all"] = base
             for t, _l in TARGETS:
                 NT[(t, w)] += int((tg[t] & np.isfinite(oc[("end", "72시간")])).sum())
-                for key, m in row_masks(t, tg[t], q1, q2, q3, nt, nok, m4t, m4ok, B, t == "calm"):
+                masks = c2_masks(base, ex["rng"], q1) if t == "all" else row_masks(t, tg[t], q1, q2, q3, nt, nok, m4t, m4ok, B, t == "calm")
+                for key, m in masks:
                     ROWS[(t, w)].setdefault(key, Row()).add(oc, m, k, qday, ub, db)
         if k % 25 == 0:
             print("  종목 %d / %d" % (k + 1, len(coins)), flush=True)
 
-    md = ["## 박스 + 평소 거래대금 대비 매수금액 — 업비트 체결 1년치 (고문 판정 12/11 ① C 가, 2026-12-11) [탐색]", "",
-          "사용자 제안에서 나왔다. 덜 흔들린 때(①)와 박스 매집형(②)에서, 창 안의 매수 주도 금액이 평소 거래대금(앞 30일의 같은 길이 창, 지금 창과 겹치지 않는 것의 중앙값)의 몇 배였나로 나눠 그 뒤를 본다.",
+    md = ["## 박스 + 평소 거래대금 대비 매수금액 — 업비트 체결 1년치 (고문 판정 12/11 ① C 가, ② C-1·C-2 고침, 2026-12-11) [탐색]", "",
+          "사용자 제안에서 나왔다. 덜 흔들린 때(①)와 박스 매집형(②)에서, 창 안의 매수 주도 금액이 평소 거래대금의 몇 배였나로 나눠 그 뒤를 본다. ③ 은 바스켓의 모든 칸을 변동폭 × Q1 으로 나눈 것이다.",
+          "평소 = 창이 시작되기 전 30일 안에 다 드는 같은 길이 창들의 거래대금 중앙값(지금 창과 겹치지 않는다, 그 30일에 체결 파일이 다 있어야 낸다).",
           "정의는 계산 전에 `box_money_1y.py` 머리에 적었다. 끝 가격은 같은 날 바스켓 전체와의 차이, ± 는 달력 7일씩 묶어 낸 1.96 × 표준오차(%p)다.",
           "**체결 금액은 누가 얼마를 가졌는지가 아니다. 지정가로 받아 모으는 매수는 '매도 주도' 로 찍힌다** — 그래서 매수 주도(Q1)·매도 주도(Q2)·합계(Q3)를 같이 본다.",
           "업비트에서는 평소 매수 주도가 거래대금의 절반이 안 된다 — Q1 의 0.5 는 대략 '평소의 매수', 1 은 '평소 매수의 두 배쯤' 이다.",
           "뒤 72시간에 체결 파일이 없는 날이 걸친 칸 %s개와 거래가 12시간 넘게 끊긴 칸 %s개를 뺐다(표본 칸 %s개 가운데). 칸이 %d개보다 적은 줄(원화 줄은 종목·날 %d개보다 적은 줄도)은 건수만 적었다." % (
               format(n_nofile, ","), format(n_gap, ","), format(n_sample, ","), ROW_MIN, CD_MIN), ""]
     for w in W:
-        md += ["### 창 %s" % w, "", "바스켓 전체(기준) %s칸, 종목·날 %s. ① 덜 흔들림 %s칸(%.1f%%), ② 박스 매집형 %s칸(%.1f%%)." % (
+        md += ["### 창 %s" % w, "", "바스켓 전체(기준) %s칸, 종목·날 %s. ① 덜 흔들림 %s칸(%.1f%%), ② 박스 매집형 %s칸(%.1f%%). ③ 은 바스켓 전체를 나눈 것이다." % (
             format(BASE[w].acc.n, ","), format(len(BASE[w].acc.cd), ","), format(NT[("calm", w)], ","), 100.0 * NT[("calm", w)] / max(1, BASE[w].acc.n),
             format(NT[("box", w)], ","), 100.0 * NT[("box", w)] / max(1, BASE[w].acc.n)), ""]
         for t, lab in TARGETS:
