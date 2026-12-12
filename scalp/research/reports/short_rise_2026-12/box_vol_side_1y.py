@@ -200,10 +200,10 @@ def hour_file(job):
     return np.bincount(hh, weights=val * bid, minlength=24), np.bincount(hh, weights=val * ~bid, minlength=24)
 
 
-def step_flows(DATA, OUT):
+def step_flows(DATA, OUT, subs=("uptrade", "uptrade_wide", "uptrade_side"), name="hour_flows.npz"):
     from multiprocessing import Pool
     jobs, keys, coins = [], [], {}
-    for sub in ("uptrade", "uptrade_wide", "uptrade_side"):
+    for sub in subs:
         for p in sorted(glob.glob(str(DATA / sub / "*.zip"))):
             c, ymd = os.path.basename(p)[:-4].rsplit("_", 1)
             day = (dt.date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:])) - dt.date(1970, 1, 1)).days
@@ -220,7 +220,7 @@ def step_flows(DATA, OUT):
             if k % 10000 == 0:
                 print("  %d / %d" % (k, n), flush=True)
     names = sorted(coins, key=coins.get)
-    np.savez(OUT / "hour_flows.npz", coins=np.array(names), ci=np.array([k[0] for k in keys], dtype=np.int32)[good],
+    np.savez(OUT / name, coins=np.array(names), ci=np.array([k[0] for k in keys], dtype=np.int32)[good],
              day=np.array([k[1] for k in keys], dtype=np.int32)[good], hb=hb[good], hs=hs[good])
     print("끝: 읽음 %d, 못 읽음 %d" % (int(good.sum()), int((~good).sum())), flush=True)
 
