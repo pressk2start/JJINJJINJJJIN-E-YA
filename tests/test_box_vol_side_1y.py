@@ -65,25 +65,45 @@ class Rows(unittest.TestCase):
 
 
 class Judging(unittest.TestCase):
-    def ev(self, firsts):
-        return [{"day": 20000 + 7 * k, "f": {0.10: f, 0.05: f}} for k, f in enumerate(firsts)]
+    def ev(self, firsts, coin="KRW-A", day0=20000, step=7):
+        return [{"coin": coin, "day": day0 + step * k, "f": {0.10: f, 0.05: f}} for k, f in enumerate(firsts)]
 
-    def test_first_score(self):
-        up, dn, same, m, se = bv.first_score(self.ev(["up"] * 4 + ["dn"] * 2 + ["same"] + ["none"] * 3), 0.10)
+    def test_first_score_and_diff(self):
+        a = self.ev(["up"] * 4 + ["dn"] * 2 + ["same"] + ["none"] * 3)
+        up, dn, same, m, se = bv.first_score(a, 0.10)
         self.assertAlmostEqual(up, 0.4)
         self.assertAlmostEqual(dn, 0.2)
         self.assertAlmostEqual(same, 0.1)
         self.assertAlmostEqual(m, 0.2)                                  # 오름 − 내림
         self.assertTrue(np.isfinite(se))
         self.assertTrue(all(np.isnan(v) for v in bv.first_score([], 0.10)))
+        dv, de = bv.diff_first(a, self.ev(["dn"] * 10), 0.10)
+        self.assertAlmostEqual(dv, 0.2 + 1.0)
+        self.assertTrue(np.isfinite(de))
+        dv, de = bv.diff_first(a, self.ev(["up", "dn", "none"]), 0.10)   # 견줄 쪽이 세 묶음뿐 → ± 를 낼 수 없다
+        self.assertAlmostEqual(dv, 0.2)
+        self.assertTrue(np.isnan(de))                                   # 0 으로 치지 않는다
+        self.assertTrue(all(np.isnan(v) for v in bv.diff_first(a, [], 0.10)))
+
+    def test_same_coin_diff_uses_nearby_controls_of_the_same_coin(self):
+        ev = [{"coin": "KRW-A", "day": 100, "f": {0.10: "up"}}, {"coin": "KRW-B", "day": 100, "f": {0.10: "up"}}, {"coin": "KRW-C", "day": 100, "f": {0.10: "dn"}}]
+        ctrl = [{"coin": "KRW-A", "day": 60, "f": {0.10: "dn"}}, {"coin": "KRW-A", "day": 140, "f": {0.10: "none"}}, {"coin": "KRW-A", "day": 146, "f": {0.10: "up"}},   # 146 은 45일 밖
+                {"coin": "KRW-B", "day": 101, "f": {0.10: "up"}},                                                                                                         # 하나뿐 → 짝 없음
+                {"coin": "KRW-C", "day": 90, "f": {0.10: "dn"}}, {"coin": "KRW-C", "day": 110, "f": {0.10: "dn"}}]
+        n, m, se = bv.same_coin_diff(ev, ctrl, 0.10)
+        self.assertEqual(n, 2)                                          # A 와 C 만 짝이 있다
+        self.assertAlmostEqual(m, ((1 - (-0.5)) + (-1 - (-1))) / 2)
+        self.assertEqual(bv.same_coin_diff(ev, [], 0.10)[0], 0)
 
     def test_verdict_follows_the_preset_rule(self):
-        self.assertEqual(bv.verdict(150, 0.06, 0.05, 40, 40, 0.01), "통과")
-        self.assertTrue(bv.verdict(150, 0.06, 0.05, 10, 40, -0.30).startswith("통과(새 날짜 미확인"))   # 사건 30 미만이면 그 조건은 보지 못함
-        self.assertIn("사건 99 < 100", bv.verdict(99, 0.06, 0.06, 40, 40, 0.01))
-        self.assertIn("뒤 절반", bv.verdict(150, 0.06, 0.049, 40, 40, 0.01))
-        self.assertIn("뒤집힘", bv.verdict(150, 0.06, 0.06, 40, 40, -0.01))
-        self.assertIn("낼 수 없음", bv.verdict(150, np.nan, 0.06, 40, 40, 0.01))
+        self.assertEqual(bv.verdict(150, 0.06, 0.05, 40, 40, 0.01, 0.02), "통과")
+        self.assertTrue(bv.verdict(150, 0.06, 0.05, 10, 40, -0.30, 0.02).startswith("보류"))        # 새 날짜 사건 30 미만이면 그 조건은 보지 못함
+        self.assertIn("사건 99 < 100", bv.verdict(99, 0.06, 0.06, 40, 40, 0.01, 0.02))
+        self.assertIn("뒤 절반", bv.verdict(150, 0.06, 0.049, 40, 40, 0.01, 0.02))
+        self.assertIn("뒤집힘", bv.verdict(150, 0.06, 0.06, 40, 40, -0.01, 0.02))
+        self.assertIn("낼 수 없음", bv.verdict(150, np.nan, 0.06, 40, 40, 0.01, 0.02))
+        self.assertIn("같은 종목 견줌에서 부호가 다름", bv.verdict(150, 0.06, 0.06, 40, 40, 0.01, -0.01))   # 고문 판정 12/12 ② C
+        self.assertIn("같은 종목 견줌 낼 수 없음", bv.verdict(150, 0.06, 0.06, 40, 40, 0.01, np.nan))
 
     def test_part_of(self):
         ev = [{"part": 0}, {"part": 1}, {"part": 1}, {"part": 2}]

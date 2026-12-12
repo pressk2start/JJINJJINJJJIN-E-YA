@@ -39,6 +39,7 @@ from box_money_hour_1y import hour_box_q3  # noqa: E402
 from wide_1y import A, hour, prepare  # noqa: E402
 
 WINDOWS = (72, 168)
+TOL_MIN = 1e-6                                             # 분 고가·저가는 float32 로 줄여 둔 값이라(오차 6e-8 쯤) 문턱 비교의 여유를 그보다 크게 둔다(2026-12-12 고침)
 AFTER_H = 72
 HIST_H = 720
 THREADS = 16
@@ -199,7 +200,7 @@ def minute_slice(MH, ML, at, a, hours):
 
 
 def step_run(DATA, HDIR, OUT):
-    from box_buy_event_1y import (KEYS, MAIN_H, SPACE, SURGE, outcome, space_events, window_flow, write)
+    from box_buy_event_1y import (KEYS, MAIN_H, SPACE, SURGE, TOL, outcome, space_events, window_flow, write)
     d = prepare(HDIR)
     names, H, L, C, cumC, cumV, t, day, G, P = (d[k] for k in ("names", "H", "L", "C", "cumC", "cumV", "t", "day", "G", "P"))
     h0, nh = hour(A), H.shape[1]
@@ -253,7 +254,7 @@ def step_run(DATA, HDIR, OUT):
                             if sl is None:
                                 cov["no_after"] += 1
                                 continue
-                            o = outcome(sl[0], sl[1], p, 0, horizons=MAIN_H, minfrac=0.0)
+                            o = outcome(sl[0], sl[1], p, 0, horizons=MAIN_H, minfrac=0.0, tol=TOL_MIN)
                             if o[72] is None:
                                 cov["no_after"] += 1
                                 continue
@@ -277,7 +278,7 @@ def step_run(DATA, HDIR, OUT):
                 for k, m in (("box", masks["box"]), ("b1", masks["b1"]), ("b2", masks["b2"]), ("b1_72", b1_72), ("b2_72", b2_72)):
                     base_on[k] += int((have & m).sum())
                 with np.errstate(invalid="ignore"):
-                    for j in np.flatnonzero(space_events(have & (up72 >= SURGE))):
+                    for j in np.flatnonzero(space_events(have & (up72 >= SURGE - TOL))):
                         surge.append((bool(masks["box"][j]), bool(masks["b1"][j]), bool(masks["b2"][j]), bool(b1_72[j]), bool(b2_72[j])))
             md_rows["%s · 창 %s" % (GN[g], wn)] = (rows, cov, surge, base_on)
             print("  %s · 창 %s: %s %s" % (GN[g], wn, {k: len(v) for k, v in rows.items()}, cov), flush=True)
