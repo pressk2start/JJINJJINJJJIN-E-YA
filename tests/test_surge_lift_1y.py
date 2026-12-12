@@ -84,18 +84,41 @@ class Lift(unittest.TestCase):
         self.assertTrue(np.isnan(sl.lift_stats(n_k, a_k, m_k, np.zeros(10))[1]))          # 무리 전체에 닿은 칸이 없으면 배수 없음
         self.assertTrue(all(np.isnan(v) for v in sl.lift_stats(np.zeros(10), np.zeros(10), m_k, b_k)))
 
+    def test_first_idx_and_diff_stats(self):
+        hit = np.array([[0, 0, 1, 1], [0, 0, 0, 0], [1, 0, 0, 0]], dtype=bool)
+        self.assertEqual(list(sl.first_idx(hit)), [2, 999, 0])
+        m_k, t_k = np.full(10, 100.0), np.full(10, 10.0)               # 무리 전체: (오름 − 내림) = +10%p
+        n_k, s_k = np.full(10, 20.0), np.full(10, 5.0)                 # 그 칸: +25%p
+        p1, dv, pm = sl.diff_stats(n_k, s_k, m_k, t_k)
+        self.assertAlmostEqual(p1, 0.25)
+        self.assertAlmostEqual(dv, 0.15)
+        self.assertAlmostEqual(pm, 0.0)                                # 묶음마다 같으면 0
+        s2 = np.array([15, -5, 15, -5, 15, -5, 15, -5, 15, -5], dtype=float)
+        self.assertGreater(sl.diff_stats(n_k, s2, m_k, t_k)[2], 0.2)
+        self.assertTrue(np.isnan(sl.diff_stats(n_k[:4], s_k[:4], m_k[:4], t_k[:4])[2]))     # 묶음 5개 미만이면 ± 를 내지 않는다(0 으로 치지 않는다)
+        self.assertTrue(all(np.isnan(v) for v in sl.diff_stats(np.zeros(10), np.zeros(10), m_k, t_k)))
+
     def test_verdict_follows_the_preset_rule(self):
-        self.assertEqual(sl.verdict(500, 1.3, 1.1, 1.4, 1.0, 1.2, 1.0), "통과")
-        self.assertIn("종목 · 날 299", sl.verdict(299, 1.3, 1.1, 1.4, 1.0, 1.2, 1.0))
-        self.assertIn("앞 절반 오름 1.29", sl.verdict(500, 1.29, 1.0, 1.4, 1.0, 1.2, 1.0))
-        self.assertIn("뒤 절반 내림 1.11", sl.verdict(500, 1.3, 1.0, 1.4, 1.11, 1.2, 1.0))
-        self.assertIn("새 날짜에서 부호가 다름", sl.verdict(500, 1.3, 1.0, 1.4, 1.0, 0.9, 1.0))
-        self.assertTrue(sl.verdict(500, 1.3, 1.0, 1.4, 1.0, np.nan, 1.0).startswith("보류"))
-        self.assertIn("낼 수 없음", sl.verdict(500, np.nan, 1.0, 1.4, 1.0, 1.2, 1.0))
+        """고문 판정 12/12 ③ E: ±5% 먼저의 (오름 − 내림)이 무리 전체보다 5%p 이상(두 절반), 종목 · 날 300 이상, 새 날짜에서 같은 부호."""
+        self.assertEqual(sl.verdict(500, 0.05, 0.08, 0.01), "통과")
+        self.assertIn("종목 · 날 299", sl.verdict(299, 0.05, 0.08, 0.01))
+        self.assertIn("앞 절반 +4.90%p < 5", sl.verdict(500, 0.049, 0.08, 0.01))
+        self.assertIn("뒤 절반", sl.verdict(500, 0.06, -0.01, 0.01))
+        self.assertIn("새 날짜에서 부호가 다름", sl.verdict(500, 0.06, 0.06, -0.02))
+        self.assertTrue(sl.verdict(500, 0.06, 0.06, np.nan).startswith("보류"))
+        self.assertIn("낼 수 없음", sl.verdict(500, np.nan, 0.06, 0.01))
+
+    def test_lift_verdict_is_kept_for_reference(self):
+        self.assertEqual(sl.verdict_lift(500, 1.3, 1.1, 1.4, 1.0, 1.2, 1.0), "통과")
+        self.assertIn("앞 절반 오름 1.29", sl.verdict_lift(500, 1.29, 1.0, 1.4, 1.0, 1.2, 1.0))
+        self.assertIn("뒤 절반 내림 1.11", sl.verdict_lift(500, 1.3, 1.0, 1.4, 1.11, 1.2, 1.0))
+        self.assertIn("새 날짜에서 부호가 다름", sl.verdict_lift(500, 1.3, 1.0, 1.4, 1.0, 0.9, 1.0))
+        self.assertTrue(sl.verdict_lift(500, 1.3, 1.0, 1.4, 1.0, np.nan, 1.0).startswith("보류"))
 
     def test_feature_bins_total(self):
         self.assertEqual(sum(len(f[2]) for f in sl.FEATS), 36)          # 머리에 적은 훑는 칸 수
-        self.assertEqual(len(sl.OUTS), 25)
+        self.assertEqual(len(sl.OUTS), 33)                              # 닿음 22 + 처음 닿은 때 3 + 먼저 닿음 8
+        self.assertEqual((sl.MAIN_F, sl.PASS_D, sl.CD_MIN), (0.05, 0.05, 300))
 
 
 if __name__ == "__main__":

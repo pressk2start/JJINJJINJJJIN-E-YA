@@ -40,6 +40,13 @@
     (그 칸은 무리 전체의 일부라 두 비율을 같은 묶음에서 함께 본다). 묶음이 5개 미만이거나 닿은 칸이 없으면 '-'.
   · 종목 · 날 = 그 칸에 든 (종목, 날)의 수(1년). 새 날짜의 배수를 낼 수 없으면(그 칸이 없거나 무리 전체 닿음이 0) '보류' 로 적는다.
   · 훑는 칸: 특징 칸 36(셋으로 나눈 특징 10 × 3 + 켜짐 / 꺼짐 3 × 2) × 무리 3 = 108줄. 주로 보는 것은 줄마다 배수 둘(72시간 ±10%) = 216칸, 열 넷까지 864칸. 판정은 108번(±10%)에 참고 크기 넷을 더해 540번 댄다.
+[고문 판정 12/12 ③ C · E 로 고친 것 — #657 의 첫 결과가 나온 뒤에 받았다(고문은 #657 을 보기 전에 썼다). 앞의 정의는 그대로다]
+  · 결과에 ±3 · ±5 · ±7 · ±10% 먼저 닿음(뒤 72시간, 1시간봉)을 더한다. 먼저 닿음 = +x 와 −x 가운데 먼저 닿은 쪽, 같은 시간에 둘 다 닿으면 '같이'(어느 쪽으로도 세지 않는다).
+  · **통과 기준을 이렇게 바꾼다:** 뒤 72시간 ±5% 먼저의 (오름 − 내림)이 무리 전체보다 5%p 이상 크고, 두 절반 모두, 종목 · 날 300 이상, 새 날짜에서 부호가 같음(그 차이 > 0).
+    +10 · +20% 닿음 배수는 둘째로 적는다. ② D 의 처음 기준(배수 1.3 / 1.1)에 댄 결과는 한 줄로 남긴다.
+  · (오름 − 내림) = 그 칸에서 오름이 먼저인 몫 − 내림이 먼저인 몫. '무리 전체보다' = 같은 무리 · 같은 열의 무리 전체 값과의 차이(%p). ± 는 7일 묶음으로 선형화해 낸다(그 칸은 무리 전체의 일부다).
+    같은 기준을 ±3 · ±7 · ±10% 에 대 본 결과를 참고로 적는다(주로 보는 것은 ±5%).
+  · 훑는 칸: 108줄 × (오름 − 내림) 차이 하나(±5%) = 108칸, 열 넷까지 432칸. 판정은 108번에 참고 크기 셋(±3 · ±7 · ±10%)을 더해 432번 댄다.
 사용: surge_lift_1y.py need  DATA HDIR2 OUT   새 날짜 칸의 앞 37일 체결 가운데 없는 것 → OUT/need_lift.json
       surge_lift_1y.py fetch DATA OUT         → DATA/uptrade_lift/
       surge_lift_1y.py flows DATA OUT         → OUT/hour_flows_lift.npz (새로 받은 것만. OUT/hour_flows.npz 는 box_vol_side_1y 의 것)
@@ -67,6 +74,8 @@ PAIRS = ((0.03, 0.03), (0.05, 0.05), (0.07, 0.07), (0.10, 0.10), (0.20, 0.20))  
 MAIN = (0.10, 0.10)
 BACK, MIN_N, GRID0 = 180, 120, 168                         # 앞 30일 = 4시간 칸 180개, 문턱을 내는 가장 적은 칸 수, 특징을 재기 시작하는 시(7일 창이 다 드는 첫 칸)
 LIFT_UP, LIFT_DN, CD_MIN = 1.3, 1.1, 300
+FIRSTS = (0.03, 0.05, 0.07, 0.10)                          # 먼저 닿음을 보는 크기. 통과 기준은 ±5% (고문 판정 12/12 ③ E)
+MAIN_F, PASS_D = 0.05, 0.05
 PARTS = ("1년", "앞 절반", "뒤 절반", "새 날짜")
 T3 = ("낮음", "가운데", "높음")
 FEATS = (("V6", "6시간 거래대금 ÷ 평소", ("1 미만", "1 ~ 2", "2 이상")), ("V24", "24시간 거래대금 ÷ 평소", ("1 미만", "1 ~ 2", "2 이상")), ("V7d", "7일 거래대금 ÷ 평소", ("1 미만", "1 ~ 2", "2 이상")),
@@ -74,7 +83,8 @@ FEATS = (("V6", "6시간 거래대금 ÷ 평소", ("1 미만", "1 ~ 2", "2 이�
          ("R24", "24시간 변동폭", T3), ("R7d", "7일 변동폭", T3),
          ("P7d", "7일 고저 안 가격 위치", ("아래 3분의 1", "가운데", "위 3분의 1")), ("M24", "앞 24시간 수익(무리 대비)", ("아래 3분의 1", "가운데", "위 3분의 1")),
          ("A24", "받아냄(큰 매도 · 가격 지킴)", ("꺼짐", "켜짐")), ("G24", "매수 주도가 늘어 감", ("꺼짐", "켜짐")), ("L24", "매수 주도가 끝에 몰림", ("꺼짐", "켜짐")))
-OUTS = [("u", 72, x) for x in UPS] + [("d", 72, x) for x in DNS] + [("u", 24, x) for x in UPS] + [("d", 24, x) for x in DNS] + [("t", 0, "0 ~ 6"), ("t", 0, "6 ~ 24"), ("t", 0, "24 ~ 72")]
+OUTS = [("u", 72, x) for x in UPS] + [("d", 72, x) for x in DNS] + [("u", 24, x) for x in UPS] + [("d", 24, x) for x in DNS] + [("t", 0, "0 ~ 6"), ("t", 0, "6 ~ 24"), ("t", 0, "24 ~ 72")] \
+    + [("fu", 72, x) for x in FIRSTS] + [("fd", 72, x) for x in FIRSTS]
 OI = {o: k for k, o in enumerate(OUTS)}
 
 
@@ -227,8 +237,44 @@ def lift_stats(n_k, a_k, m_k, b_k):
     return p1, lift, 1.96 * lift * math.sqrt(G / (G - 1.0) * float((z ** 2).sum()))
 
 
-def verdict(cd_year, uf, df, ub, db, un, dn):
-    """미리 정한 통과 기준 → '통과' / '보류 — …' / '탈락 — …'. u· = 오름 배수, d· = 내림 배수(f 앞 절반, b 뒤 절반, n 새 날짜)."""
+def first_idx(hit):
+    """(칸 수 × 뒤 시간 수) 참 / 거짓 → 칸마다 처음 참인 시간의 번호(0 부터). 없으면 999."""
+    return np.where(hit.any(axis=1), hit.argmax(axis=1), 999)
+
+
+def diff_stats(n_k, s_k, m_k, t_k):
+    """7일 묶음마다의 (칸 수, 점수 합): 그 특징 칸 n_k · s_k, 무리 전체 m_k · t_k → (그 칸의 평균 점수, 무리 전체와의 차이, 차이의 ±). 점수 = 오름 먼저 +1, 내림 먼저 −1."""
+    N, M = float(n_k.sum()), float(m_k.sum())
+    if N == 0 or M == 0:
+        return np.nan, np.nan, np.nan
+    p1, p0 = float(s_k.sum()) / N, float(t_k.sum()) / M
+    G = int((m_k > 0).sum())
+    if G < 5:
+        return p1, p1 - p0, np.nan
+    z = (s_k - p1 * n_k) / N - (t_k - p0 * m_k) / M
+    return p1, p1 - p0, 1.96 * math.sqrt(G / (G - 1.0) * float((z ** 2).sum()))
+
+
+def verdict(cd_year, d_front, d_back, d_new):
+    """미리 정한 통과 기준(12/12 ③ E): ±5% 먼저의 (오름 − 내림)이 무리 전체보다 5%p 이상 큼(두 절반), 종목 · 날 300 이상, 새 날짜에서 같은 부호 → '통과' / '보류 — …' / '탈락 — …'."""
+    why = []
+    if cd_year < CD_MIN:
+        why.append("종목 · 날 %d < %d" % (cd_year, CD_MIN))
+    for lab, dv in (("앞 절반", d_front), ("뒤 절반", d_back)):
+        if not np.isfinite(dv):
+            why.append("%s 낼 수 없음" % lab)
+        elif dv < PASS_D - 1e-12:
+            why.append("%s %+.2f%%p < 5" % (lab, 100 * dv))
+    seen = np.isfinite(d_new)
+    if seen and d_new <= 0:
+        why.append("새 날짜에서 부호가 다름(%+.1f%%p)" % (100 * d_new))
+    if why:
+        return "탈락 — " + ", ".join(why)
+    return "통과" if seen else "보류 — 새 날짜 값을 낼 수 없음"
+
+
+def verdict_lift(cd_year, uf, df, ub, db, un, dn):
+    """② D 의 처음 기준(배수) → '통과' / '보류 — …' / '탈락 — …'. u· = 오름 배수, d· = 내림 배수(f 앞 절반, b 뒤 절반, n 새 날짜). 12/12 ③ E 뒤로는 참고다."""
     why = []
     if cd_year < CD_MIN:
         why.append("종목 · 날 %d < %d" % (cd_year, CD_MIN))
@@ -251,6 +297,7 @@ def verdict(cd_year, uf, df, ub, db, un, dn):
 def step_run(DATA, HDIR2, OUT):
     d = load(HDIR2)
     names, H, L, C, cumC, cumV, t, day, G, P, part, h0, nh = (d[k] for k in ("names", "H", "L", "C", "cumC", "cumV", "t", "day", "G", "P", "part", "h0", "nh"))
+    from numpy.lib.stride_tricks import sliding_window_view
     k, nt = len(names), len(t)
     te = np.arange(GRID0 + (t[0] - GRID0) % STEP, t[-1] + 1, STEP)
     pos = (t - te[0]) // STEP
@@ -290,14 +337,18 @@ def step_run(DATA, HDIR2, OUT):
             codes[i, :, fi[name]] = arr[pos]
         ret24[i] = r24[pos]
         with np.errstate(all="ignore"):
-            fmx = {hh: rolling_ext(H[i], hh, True)[np.minimum(t + hh - 1, nh - 1)] for hh in (6, 24, 72)}
-            fmn = {hh: rolling_ext(L[i], hh, False)[np.minimum(t + hh - 1, nh - 1)] for hh in (24, 72)}
-            for hh in (24, 72):
-                for x in UPS:
-                    outs[i, :, OI[("u", hh, x)]] = fmx[hh] >= P[i] * (1 + x) * (1 - TOL)
-                for x in DNS:
-                    outs[i, :, OI[("d", hh, x)]] = fmn[hh] <= P[i] * (1 - x) * (1 + TOL)
-            u6 = fmx[6] >= P[i] * 1.10 * (1 - TOL)
+            hw, lw = sliding_window_view(H[i], 72)[t], sliding_window_view(L[i], 72)[t]      # 칸마다 뒤 72시간의 고가 · 저가
+            iu = {x: first_idx(hw >= (P[i] * (1 + x) * (1 - TOL))[:, None]) for x in UPS}     # 처음 닿은 시간(0 부터, 없으면 999)
+            idn = {x: first_idx(lw <= (P[i] * (1 - x) * (1 + TOL))[:, None]) for x in DNS}
+        for hh in (24, 72):
+            for x in UPS:
+                outs[i, :, OI[("u", hh, x)]] = iu[x] < hh
+            for x in DNS:
+                outs[i, :, OI[("d", hh, x)]] = idn[x] < hh
+        for x in FIRSTS:
+            outs[i, :, OI[("fu", 72, x)]] = (iu[x] < 999) & (iu[x] < idn[x])
+            outs[i, :, OI[("fd", 72, x)]] = (idn[x] < 999) & (idn[x] < iu[x])
+        u6 = iu[0.10] < 6
         u24, u72 = outs[i, :, OI[("u", 24, 0.10)]], outs[i, :, OI[("u", 72, 0.10)]]
         outs[i, :, OI[("t", 0, "0 ~ 6")]] = u6
         outs[i, :, OI[("t", 0, "6 ~ 24")]] = u24 & ~u6
@@ -334,6 +385,7 @@ def step_run(DATA, HDIR2, OUT):
             m_k = np.bincount(wi, minlength=W).astype(float)
             b_k = [np.bincount(wi, weights=o[:, q], minlength=W) for q in range(len(OUTS))]
             res["base"][(g, p)] = {"n": int(sel.sum()), "cd": int(len(np.unique(cd_ids))), "rate": [float(b.sum() / m_k.sum()) for b in b_k]}
+            t_k = {x: b_k[OI[("fu", 72, x)]] - b_k[OI[("fd", 72, x)]] for x in FIRSTS}
             for f, (fname, _lab, bins) in enumerate(FEATS):
                 col = cdd[:, f]
                 if p == 0:
@@ -346,85 +398,95 @@ def step_run(DATA, HDIR2, OUT):
                         a_k = np.bincount(wi[mk], weights=o[mk, q], minlength=W)
                         p1, lift, pm = lift_stats(n_k, a_k, m_k, b_k[q])
                         st.append((p1, lift, pm, float(a_k.sum() / b_k[q].sum()) if b_k[q].sum() > 0 else np.nan))
-                    res["bins"][(g, p, fname, b)] = {"n": int(mk.sum()), "cd": int(len(np.unique(cd_ids[mk]))), "st": st}
+                    fd = {}
+                    for x in FIRSTS:
+                        sc = o[mk, OI[("fu", 72, x)]].astype(float) - o[mk, OI[("fd", 72, x)]].astype(float)
+                        fd[x] = diff_stats(n_k, np.bincount(wi[mk], weights=sc, minlength=W), m_k, t_k[x])
+                    res["bins"][(g, p, fname, b)] = {"n": int(mk.sum()), "cd": int(len(np.unique(cd_ids[mk]))), "st": st, "fd": fd}
     write(OUT, res)
 
 
 def write(OUT, res):
     pct = lambda v: "%.1f%%" % (100 * v) if np.isfinite(v) else "-"
+    pp = lambda v: "%+.1f" % (100 * v) if np.isfinite(v) else "-"
+    ppm = lambda v, e: "%s ± %s" % (pp(v), ("%.1f" % (100 * e)) if np.isfinite(e) else "-")
     lf = lambda v: "%.2f" % v if np.isfinite(v) else "-"
-    lpm = lambda v, s: "%s ± %s" % (lf(v), ("%.2f" % s) if np.isfinite(s) else "-")
     fmt = lambda v: format(v, ",")
     xl = lambda x: "%d%%" % round(100 * x)
     short = lambda v: v.split(" ")[0]
     U72, D72 = (lambda x: OI[("u", 72, x)]), (lambda x: OI[("d", 72, x)])
-    md = ["## 급등 앞 보기 — 그 특징이 있던 때 급등 · 급락은 평소의 몇 배인가 (고문 판정 12/12 ② D, 2026-12-12) [탐색]", "",
-          "**살아남은 종목만 본 값이다(지금 거래되는 종목).** 정의와 통과 기준은 계산 전에 `surge_lift_1y.py` 머리에 적었다. 수익 연구가 아니다 — 판단 시각에서 앞으로 재는 닿음 비율만 본다. 박스를 전제로 두지 않는다.",
+    FU, FD = (lambda x: OI[("fu", 72, x)]), (lambda x: OI[("fd", 72, x)])
+    md = ["## 급등 앞 보기 — 그 특징이 있던 때 오름이 먼저 오나, 급등 · 급락은 평소의 몇 배인가 (고문 판정 12/12 ② D · ③ E, 2026-12-12) [탐색]", "",
+          "**살아남은 종목만 본 값이다(지금 거래되는 종목).** 정의와 통과 기준은 계산 전에 `surge_lift_1y.py` 머리에 적었다. 수익 연구가 아니다 — 판단 시각에서 앞으로 재는 닿음만 본다. 박스를 전제로 두지 않는다.",
           "4시간마다의 판단 칸을 그대로 센다(띄우지 않는다 — 칸끼리 겹치므로 ± 는 7일 묶음으로 낸다). 닿음은 1시간봉 고가 · 저가로, 사는 값은 판단 시각 직전 1시간봉 종가다.",
-          "배수 = 그 특징 칸의 닿음 비율 ÷ 같은 무리 · 같은 열의 무리 전체 닿음 비율. 덮음 = 닿은 칸 가운데 그 특징 칸에 든 몫.",
+          "(오름 − 내림) = 뒤 72시간에 +x 가 먼저인 칸의 몫 − −x 가 먼저인 칸의 몫. 표의 차이는 같은 무리 · 같은 열의 무리 전체와의 차이(%p)다. 배수 = 그 칸의 닿음 비율 ÷ 무리 전체 닿음 비율. 덮음 = 닿은 칸 가운데 그 특징 칸에 든 몫.",
           "열: 1년(2025-11-21 ~ 2026-11-20) / 앞 절반 / 뒤 절반(2026-06-01 로 나눔) / 새 날짜(2026-11-21 ~ 2026-12-09). **새 날짜는 12/04 폭락 주를 낀 3주다.**",
-          "통과 = 뒤 72시간 +10% 닿음의 오름 배수 ≥ 1.3 이고 −10% 닿음의 내림 배수 ≤ 1.1 이 두 절반 모두, 종목 · 날 300 이상, 새 날짜에서 (오름 배수 − 내림 배수) > 0.",
-          "무리 1 ~ 30 의 1년은 그 달 바스켓 종목의 칸만 쓴다(체결이 있는 칸): 판단 칸 %s 가운데 %s (빠진 몫 %s)." % (fmt(res["n0_all"]), fmt(res["n0_keep"]), pct(1 - res["n0_keep"] / max(1, res["n0_all"]))), ""]
-    verd = {}
+          "**통과(고문 판정 12/12 ③ E) = 뒤 72시간 ±5% 먼저의 (오름 − 내림)이 무리 전체보다 5%p 이상 크고(두 절반 모두), 종목 · 날 300 이상, 새 날짜에서 그 차이 > 0.**",
+          "무리 1 ~ 30 의 1년은 그 달 바스켓 종목의 칸만 쓴다(체결이 있는 칸): 판단 칸 %s 가운데 %s (빠진 몫 %s)." % (fmt(res["n0_all"]), fmt(res["n0_keep"]), pct(1 - res["n0_keep"] / max(1, res["n0_all"]))),
+          "이 글은 #657 의 첫 결과(② D 의 배수 기준) 뒤에 ③ E 로 고쳐 다시 낸 것이다. 닿음 비율과 배수는 #657 과 같다.", ""]
+    verd, vlift = {}, {}
     for g in range(3):
         for fname, _lab, bins in FEATS:
             for b in range(len(bins)):
-                for xu, xd in PAIRS:
-                    r = [res["bins"].get((g, p, fname, b)) for p in range(4)]
-                    get = lambda p, q: r[p]["st"][q][1] if r[p] else np.nan
-                    verd[(g, fname, b, xu)] = verdict(r[0]["cd"] if r[0] else 0, get(1, U72(xu)), get(1, D72(xd)), get(2, U72(xu)), get(2, D72(xd)), get(3, U72(xu)), get(3, D72(xd)))
-    ok = [(GROUPS[g], f[1], f[2][b], verd[(g, f[0], b, MAIN[0])]) for g in range(3) for f in FEATS for b in range(len(f[2])) if not verd[(g, f[0], b, MAIN[0])].startswith("탈락")]
-    md += ["### 통과 기준에 댄 결과 (±10%, 108줄)", "",
-           "통과 또는 보류인 줄: %s" % ("없음." if not ok else " / ".join("%s · %s · %s — %s" % o for o in ok)), "",
-           "같은 기준을 다른 크기에 대 본 것(참고 — 사용자 12/12 의 ±3 · ±5 · ±7% 와 고문의 둘째 +20%. 작은 목표는 평소에도 자주 닿아 배수가 1 에 가깝다):", ""]
-    for xu, xd in PAIRS:
-        if (xu, xd) == MAIN:
-            continue
-        o2 = [(GROUPS[g], f[1], f[2][b], short(verd[(g, f[0], b, xu)])) for g in range(3) for f in FEATS for b in range(len(f[2])) if not verd[(g, f[0], b, xu)].startswith("탈락")]
-        md.append("- +%s / −%s: 통과 %d줄, 보류 %d줄%s" % (xl(xu), xl(xd), sum(1 for o in o2 if o[3] == "통과"), sum(1 for o in o2 if o[3] == "보류"),
-                                                      (" — " + " / ".join("%s · %s · %s" % o[:3] for o in o2)) if o2 else "."))
-    md.append("")
+                r = [res["bins"].get((g, p, fname, b)) for p in range(4)]
+                for x in FIRSTS:
+                    dget = lambda p: r[p]["fd"][x][1] if r[p] and r[p]["n"] else np.nan
+                    verd[(g, fname, b, x)] = verdict(r[0]["cd"] if r[0] else 0, dget(1), dget(2), dget(3))
+                lget = lambda p, q: r[p]["st"][q][1] if r[p] else np.nan
+                vlift[(g, fname, b)] = verdict_lift(r[0]["cd"] if r[0] else 0, lget(1, U72(0.10)), lget(1, D72(0.10)), lget(2, U72(0.10)), lget(2, D72(0.10)), lget(3, U72(0.10)), lget(3, D72(0.10)))
+    allb = [(g, f, b) for g in range(3) for f in FEATS for b in range(len(f[2]))]
+    md += ["### 통과 기준에 댄 결과 (108줄)", ""]
+    for x in (MAIN_F,) + tuple(v for v in FIRSTS if v != MAIN_F):
+        ok = [(GROUPS[g], f[1], f[2][b], verd[(g, f[0], b, x)]) for g, f, b in allb if not verd[(g, f[0], b, x)].startswith("탈락")]
+        half = sum(1 for g, f, b in allb if "절반" not in verd[(g, f[0], b, x)] and "종목 · 날" not in verd[(g, f[0], b, x)])
+        flip = sum(1 for g, f, b in allb if "절반" not in verd[(g, f[0], b, x)] and "종목 · 날" not in verd[(g, f[0], b, x)] and "부호가 다름" in verd[(g, f[0], b, x)])
+        md.append("- %s±%s%s: 통과 %d줄, 보류 %d줄. 두 절반의 조건을 채운 줄 %d, 그 가운데 새 날짜에서 부호가 바뀐 줄 %d.%s" % (
+            "**" if x == MAIN_F else "", xl(x), " (통과 기준)**" if x == MAIN_F else " (참고)", sum(1 for o in ok if short(o[3]) == "통과"), sum(1 for o in ok if short(o[3]) == "보류"), half, flip,
+            (" → " + " / ".join("%s · %s · %s" % o[:3] for o in ok)) if ok else ""))
+    okl = [1 for g, f, b in allb if not vlift[(g, f[0], b)].startswith("탈락")]
+    md += ["- ② D 의 처음 기준(+10%% 오름 배수 ≥ 1.3 · −10%% 내림 배수 ≤ 1.1, 참고): 통과 또는 보류 %d줄." % len(okl), ""]
     for g, gn in enumerate(GROUPS):
         base = [res["base"].get((g, p)) for p in range(4)]
         md += ["### %s" % gn, "",
                "무리 전체(칸의 범위): " + " / ".join("%s 칸 %s · 종목 · 날 %s" % (PARTS[p], fmt(base[p]["n"]), fmt(base[p]["cd"])) for p in range(4) if base[p]) + ".", "",
-               "| 무리 전체 닿음 비율 | 72시간 오름 +3 / +5 / +7 / +10 / +20 / +30% | 72시간 내림 −3 / −5 / −7 / −10 / −20% | 24시간 +10% / −10% | 처음 +10%: 0 ~ 6 / 6 ~ 24 / 24 ~ 72시간 |", "|---|---|---|---|---|"]
+               "| 무리 전체 | ±3% 먼저: 오름 / 내림 | ±5% | ±7% | ±10% | 72시간 오름 +3 / +5 / +7 / +10 / +20 / +30% | 72시간 내림 −3 / −5 / −7 / −10 / −20% | 처음 +10%: 0 ~ 6 / 6 ~ 24 / 24 ~ 72시간 |", "|---|---|---|---|---|---|---|---|"]
         for p in range(4):
             if not base[p]:
                 continue
             rt = base[p]["rate"]
-            md.append("| %s | %s | %s | %s / %s | %s |" % (PARTS[p], " / ".join(pct(rt[U72(x)]) for x in UPS), " / ".join(pct(rt[D72(x)]) for x in DNS),
-                                                       pct(rt[OI[("u", 24, 0.10)]]), pct(rt[OI[("d", 24, 0.10)]]), " / ".join(pct(rt[OI[("t", 0, s)]]) for s in ("0 ~ 6", "6 ~ 24", "24 ~ 72"))))
+            md.append("| %s | %s | %s | %s | %s |" % (PARTS[p], " | ".join("%s / %s" % (pct(rt[FU(x)]), pct(rt[FD(x)])) for x in FIRSTS), " / ".join(pct(rt[U72(x)]) for x in UPS),
+                                                    " / ".join(pct(rt[D72(x)]) for x in DNS), " / ".join(pct(rt[OI[("t", 0, s)]]) for s in ("0 ~ 6", "6 ~ 24", "24 ~ 72"))))
         md += ["", "특징을 잴 수 없던 칸의 몫(1년): " + ", ".join("%s %s" % (f[0], pct(res["undef"].get((g, f[0]), np.nan))) for f in FEATS) + ".", "",
-               "**주로 보는 것 — 뒤 72시간 +10% 닿음과 −10% 닿음**", "",
-               "| 특징 | 칸 | 칸 수 (무리 안 몫) | 종목 · 날 | +10% 닿음 | 오름 배수 | −10% 닿음 | 내림 배수 | 덮음 | 앞 절반: 오름 / 내림 배수 | 뒤 절반 | 새 날짜 (칸 수) | 판정 |",
+               "**주로 보는 것 — 뒤 72시간 ±5% 먼저의 (오름 − 내림), 무리 전체와의 차이(%p)**", "",
+               "| 특징 | 칸 | 칸 수 (무리 안 몫) | 종목 · 날 | ±5% 먼저: 오름 / 내림 | 차이: 1년 | 앞 절반 | 뒤 절반 | 새 날짜 (칸 수) | 둘째: +10% / −10% 닿음 배수 | +20% / −20% 배수 | 덮음(+10%) | 판정 |",
                "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-        iu, idn = U72(0.10), D72(0.10)
         for fname, flab, bins in FEATS:
             for b, bl in enumerate(bins):
                 r = [res["bins"].get((g, p, fname, b)) for p in range(4)]
                 if not r[0] or r[0]["n"] == 0:
                     md.append("| %s | %s | 0 | | | | | | | | | | |" % (flab, bl))
                     continue
-                su, sd = r[0]["st"][iu], r[0]["st"][idn]
-                half = lambda p: "%s / %s" % (lf(r[p]["st"][iu][1]), lf(r[p]["st"][idn][1])) if r[p] and r[p]["n"] else "-"
-                md.append("| %s | %s | %s (%s) | %s | %s | %s | %s | %s | %s | %s | %s | %s (%s) | %s |" % (
-                    flab, bl, fmt(r[0]["n"]), pct(r[0]["n"] / float(base[0]["n"])), fmt(r[0]["cd"]), pct(su[0]), lpm(su[1], su[2]), pct(sd[0]), lpm(sd[1], sd[2]), pct(su[3]),
-                    half(1), half(2), half(3), fmt(r[3]["n"]) if r[3] else "0", short(verd[(g, fname, b, 0.10)])))
-        md += ["", "**다른 크기 · 다른 시간 (1년, 배수)**", "",
-               "| 특징 | 칸 | 72시간 오름 배수 +3 / +5 / +7 / +20 / +30% | 72시간 내림 배수 −3 / −5 / −7 / −20% | 24시간 +10% / −10% 배수 | 처음 +10% 에 닿은 때: 0 ~ 6 / 6 ~ 24 / 24 ~ 72시간 (칸 안 비율) |", "|---|---|---|---|---|---|"]
+                st, fd = r[0]["st"], r[0]["fd"][MAIN_F]
+                dd = lambda p: (r[p]["fd"][MAIN_F][1], r[p]["fd"][MAIN_F][2]) if r[p] and r[p]["n"] else (np.nan, np.nan)
+                md.append("| %s | %s | %s (%s) | %s | %s / %s | %s | %s | %s | %s (%s) | %s / %s | %s / %s | %s | %s |" % (
+                    flab, bl, fmt(r[0]["n"]), pct(r[0]["n"] / float(base[0]["n"])), fmt(r[0]["cd"]), pct(st[FU(MAIN_F)][0]), pct(st[FD(MAIN_F)][0]),
+                    ppm(*dd(0)), ppm(*dd(1)), ppm(*dd(2)), pp(dd(3)[0]), fmt(r[3]["n"]) if r[3] else "0",
+                    lf(st[U72(0.10)][1]), lf(st[D72(0.10)][1]), lf(st[U72(0.20)][1]), lf(st[D72(0.20)][1]), pct(st[U72(0.10)][3]), short(verd[(g, fname, b, MAIN_F)])))
+        md += ["", "**다른 크기 (1년) — (오름 − 내림)의 무리 전체와의 차이 %p: 1년 (앞 절반 / 뒤 절반 / 새 날짜), 닿음 배수**", "",
+               "| 특징 | 칸 | ±3% | ±7% | ±10% | 72시간 오름 배수 +3 / +5 / +7 / +30% | 72시간 내림 배수 −3 / −5 / −7% | 24시간 +10% / −10% 배수 | 처음 +10% 에 닿은 때: 0 ~ 6 / 6 ~ 24 / 24 ~ 72시간 (칸 안 비율) |", "|---|---|---|---|---|---|---|---|---|"]
         for fname, flab, bins in FEATS:
             for b, bl in enumerate(bins):
-                r0 = res["bins"].get((g, 0, fname, b))
-                if not r0 or r0["n"] == 0:
+                r = [res["bins"].get((g, p, fname, b)) for p in range(4)]
+                if not r[0] or r[0]["n"] == 0:
                     continue
-                st = r0["st"]
-                md.append("| %s | %s | %s | %s | %s / %s | %s |" % (
-                    flab, bl, " / ".join(lf(st[U72(x)][1]) for x in (0.03, 0.05, 0.07, 0.20, 0.30)), " / ".join(lf(st[D72(x)][1]) for x in (0.03, 0.05, 0.07, 0.20)),
+                st = r[0]["st"]
+                cell = lambda x: "%s (%s / %s / %s)" % tuple(pp(r[p]["fd"][x][1]) if r[p] and r[p]["n"] else "-" for p in range(4))
+                md.append("| %s | %s | %s | %s | %s | %s | %s | %s / %s | %s |" % (
+                    flab, bl, cell(0.03), cell(0.07), cell(0.10), " / ".join(lf(st[U72(x)][1]) for x in (0.03, 0.05, 0.07, 0.30)), " / ".join(lf(st[D72(x)][1]) for x in (0.03, 0.05, 0.07)),
                     lf(st[OI[("u", 24, 0.10)]][1]), lf(st[OI[("d", 24, 0.10)]][1]), " / ".join(pct(st[OI[("t", 0, s)]][0]) for s in ("0 ~ 6", "6 ~ 24", "24 ~ 72"))))
         md.append("")
     (OUT / "surge_lift_1y.md").write_text("\n".join(md) + "\n", encoding="utf-8")
-    print("\n".join(md[:16]))
+    print("\n".join(md[:18]))
 
 
 if __name__ == "__main__":
