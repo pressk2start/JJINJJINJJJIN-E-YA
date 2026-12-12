@@ -1,0 +1,134 @@
+# -*- coding: utf-8 -*-
+"""onset_1y.py(고문 판정 12/12 ③ F) 검사 — 출발 조건, 무리 붙이기, 구간 값, 3분의 1 나눔, 미리 정한 통과 기준, 섞어 재는 눈금."""
+import os
+import sys
+import unittest
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "scalp", "research", "reports", "short_rise_2026-12"))
+import onset_1y as on  # noqa: E402
+
+
+class Onset(unittest.TestCase):
+    def test_needs_breakout_of_prior_24h_high_and_a_3pct_hour(self):
+        n = 60
+        C = np.full(n, 100.0)
+        H, L = C.copy(), C.copy()
+        H[10] = 104.0                                                  # 앞 24시간 안의 높은 고가
+        C[30], H[30], L[30] = 103.0, 103.5, 100.0                      # +3% 지만 앞 24시간 최고가(104)를 넘지 못함
+        C[31], H[31], L[31] = 100.0, 103.0, 100.0
+        C[40], H[40], L[40] = 103.0, 103.2, 100.0                      # 봉 10 이 24시간 밖으로 나간 뒤(앞 24봉 = 16 … 39, 최고 103.5) → 종가 103 은 못 넘음
+        C[41], H[41], L[41] = 100.0, 103.0, 100.0
+        C[56], H[56], L[56] = 103.6, 104.0, 100.0                      # 앞 24봉(32 … 55)의 최고 103.2 를 넘고 +3.6%
+        m = on.onset_mask(H, L, C)
+        self.assertEqual(list(np.flatnonzero(m)), [56])
+        C2 = C.copy()
+        C2[56] = 102.9                                                 # +2.9% → 3% 문턱에는 못 미치고 2% 문턱에는 든다
+        self.assertFalse(on.onset_mask(H, L, C2)[56])
+        self.assertFalse(on.onset_mask(H, L, C2, rise=0.02)[56])        # 2% 문턱이어도 앞 24봉의 최고가 103.2 를 넘지 못하면 출발이 아니다
+        H4, C4 = np.full(n, 100.0), np.full(n, 100.0)
+        C4[50], H4[50] = 102.5, 102.5                                   # +2.5%: 3% 문턱에는 못 들고 2% 문턱에는 든다
+        self.assertFalse(on.onset_mask(H4, np.full(n, 100.0), C4)[50])
+        self.assertTrue(on.onset_mask(H4, np.full(n, 100.0), C4, rise=0.02)[50])
+        H3, C3 = np.full(n, 100.0), np.full(n, 100.0)
+        C3[50], H3[50] = 103.0, 103.0                                  # 정확히 +3% (100 × 1.03 = 103.00000000000001 이어도 닿은 것으로)
+        self.assertTrue(on.onset_mask(H3, np.full(n, 100.0), C3)[50])
+        self.assertFalse(on.onset_mask(H3, np.full(n, 100.0), C3)[:24].any())   # 앞 24봉이 다 없으면 출발이 아니다
+
+    def test_hour_groups_use_the_latest_decision_cell_at_or_before_the_close(self):
+        t = np.array([8, 12, 16])
+        g = np.array([2, 1, -1])
+        hg = on.hour_groups(g, t, 20)
+        self.assertEqual(list(hg[:7]), [-1] * 7)                        # 종가 시각 7 이하에는 판단 칸이 없다
+        self.assertEqual((int(hg[7]), int(hg[10]), int(hg[11]), int(hg[14]), int(hg[15])), (2, 2, 1, 1, -1))   # 봉 7 의 종가 시각 = 8
+        self.assertEqual(int(hg[19]), -1)                               # 마지막 판단 칸 뒤
+
+
+class Intervals(unittest.TestCase):
+    def test_interval_values(self):
+        n = 900
+        C = np.full(n, 100.0)
+        H, L = C + 1.0, C - 1.0
+        val = np.full(n, 10.0)
+        h = 850
+        C[h], H[h], L[h] = 104.0, 105.0, 100.0
+        val[h] = 100.0
+        L[h - 2] = 97.0                                                 # 3 ~ 1시간 전 구간의 저점
+        hb, hs, hv = np.full(n, 3.0), np.full(n, 7.0), np.ones(n)
+        hs[h - 1] = 30.0
+        hv[h - 30] = 0                                                  # 48 ~ 24시간 전에 체결 자료가 없는 시간
+        cum = lambda x: np.concatenate(([0.0], np.cumsum(x)))
+        v = on.interval_values(H, L, C, val, cum(val), cum(hb), cum(hs), cum(hv), h)
+        iv = {name: k for k, (name, _a, _b) in enumerate(on.IVS)}
+        vi = {key: k for k, (key, _n, _kind) in enumerate(on.VALS)}
+        self.assertAlmostEqual(v[iv["72 ~ 48시간 전"], vi["vol"]], 1.0)             # 평소 10
+        self.assertAlmostEqual(v[iv["출발 시간"], vi["vol"]], 10.0)
+        self.assertAlmostEqual(v[iv["출발 시간"], vi["ret"]], 0.04)
+        self.assertAlmostEqual(v[iv["출발 시간"], vi["rng"]], 5.0 / 104.0)
+        self.assertAlmostEqual(v[iv["72 ~ 48시간 전"], vi["share"]], 0.3)
+        self.assertTrue(np.isnan(v[iv["48 ~ 24시간 전"], vi["share"]]))              # 체결 자료가 빠진 구간
+        self.assertTrue(np.isnan(v[iv["48 ~ 24시간 전"], vi["absorb"]]))
+        self.assertAlmostEqual(v[iv["48 ~ 24시간 전"], vi["vol"]], 1.0)              # 1시간봉 값은 그대로 난다
+        self.assertAlmostEqual(v[iv["3 ~ 1시간 전"], vi["low"]], 97.0 / 99.0 - 1)
+        self.assertAlmostEqual(v[iv["바로 앞 1시간"], vi["low"]], 99.0 / 97.0 - 1)
+        self.assertAlmostEqual(v[iv["바로 앞 1시간"], vi["sell"]], 3.0)
+        self.assertEqual(v[iv["바로 앞 1시간"], vi["absorb"]], 1.0)                  # 매도 주도 ÷ 평소 ≥ 1 이고 수익 0% ≥ −1%
+        self.assertEqual(v[iv["72 ~ 48시간 전"], vi["absorb"]], 0.0)                 # 매도 주도 ÷ 평소 0.7
+        self.assertTrue(np.isnan(on.interval_values(H, L, C, val, cum(val), cum(hb), cum(hs), cum(hv), 700)).all())   # 앞 자료(792시간)가 모자람
+
+
+class Judging(unittest.TestCase):
+    def test_terciles_and_gap(self):
+        v = np.arange(9, dtype=float)
+        cuts = on.tercile_cuts(v)
+        ter = on.tercile_of(np.append(v, np.nan), cuts, "x")
+        self.assertEqual(list(ter), [0, 0, 0, 1, 1, 1, 2, 2, 2, -1])
+        self.assertEqual(list(on.tercile_of(np.array([0.0, 1.0, np.nan]), (np.nan, np.nan), "r")), [0, 2, -1])     # 받아냄은 꺼짐 / 켜짐
+        s = np.array([-1, -1, 0, 0, 0, 0, 1, 1, 1, 0], dtype=float)
+        allm = np.ones(10, dtype=bool)
+        self.assertAlmostEqual(on.tercile_gap(s, ter, allm, 1.0), 1.0 - (-2 / 3.0))
+        self.assertAlmostEqual(on.tercile_gap(s, ter, allm, -1.0), -(1.0 - (-2 / 3.0)))                         # 이어짐 쪽이 작은 값이면 부호를 뒤집는다
+        self.assertTrue(np.isnan(on.tercile_gap(s, ter, ter == 1, 1.0)))                                       # 위나 아래가 비면 낼 수 없다
+
+    def test_center_and_plain_diff(self):
+        v = np.array([1.0, 2.0, 9.0, np.nan, 4.0, 6.0])
+        lab = np.array([1, 1, 1, 1, -1, -1])
+        self.assertAlmostEqual(on.plain_diff(v, lab, "x"), 2.0 - 5.0)                                          # 중앙값의 차이
+        self.assertAlmostEqual(on.plain_diff(np.array([1.0, 0.0, 1.0, 0.0]), np.array([1, 1, -1, -1]), "r"), 0.0)   # 받아냄은 켜진 몫의 차이
+        self.assertTrue(np.isnan(on.plain_diff(v, np.zeros(6, dtype=int), "x")))
+
+    def test_verdict_follows_the_preset_rule(self):
+        self.assertEqual(on.verdict([120, 110, 100], 0.10, 0.12, 0.01), "통과")
+        self.assertIn("사건 99 < 100", on.verdict([120, 99, 130], 0.10, 0.12, 0.01))
+        self.assertIn("앞 절반 +9.9%p < 10", on.verdict([120, 110, 100], 0.099, 0.12, 0.01))
+        self.assertIn("새 날짜에서 부호가 다름", on.verdict([120, 110, 100], 0.10, 0.12, -0.01))
+        self.assertTrue(on.verdict([120, 110, 100], 0.10, 0.12, np.nan).startswith("보류"))
+
+    def test_boot_pm_is_repeatable_and_needs_weeks(self):
+        rng = np.random.default_rng(0)
+        v = rng.normal(size=200)
+        weeks = np.repeat(np.arange(20), 10)
+        a = on.boot_pm(weeks, lambda ii: float(np.mean(v[ii])), n_boot=50)
+        self.assertEqual(a, on.boot_pm(weeks, lambda ii: float(np.mean(v[ii])), n_boot=50))                    # 씨앗이 고정돼 같은 값
+        self.assertGreater(a, 0)
+        self.assertTrue(np.isnan(on.boot_pm(np.repeat(np.arange(4), 5), lambda ii: 1.0, n_boot=50)))           # 묶음 5개 미만
+
+    def test_screen_finds_a_planted_effect_and_little_in_noise(self):
+        rng = np.random.default_rng(1)
+        n = 1500
+        F = rng.normal(size=(n, len(on.IVS), len(on.VALS)))
+        F[:, :, 6] = (F[:, :, 6] > 0).astype(float)                    # 받아냄 칸은 0 / 1
+        part = np.where(np.arange(n) < 600, 0, np.where(np.arange(n) < 1200, 1, 2))
+        week = np.arange(n) // 25
+        noise = rng.choice([-1.0, 0.0, 1.0], size=n)
+        planted = np.where(F[:, 7, 0] + 0.4 * rng.normal(size=n) > 0, 1.0, -1.0)   # 출발 시간의 거래대금이 클수록 이어진다
+        sel, ok, hold = on.screen_count(F, planted, part, week, n_boot=60)
+        self.assertGreaterEqual(ok, 1)                                  # 심어 둔 이어짐은 통과한다
+        sel0, ok0, _ = on.screen_count(F, noise, part, week, n_boot=60)
+        self.assertLessEqual(ok0, 2)                                    # 아무 이어짐이 없으면 통과가 거의 없다
+
+
+if __name__ == "__main__":
+    unittest.main()
