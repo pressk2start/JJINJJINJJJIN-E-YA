@@ -66,6 +66,7 @@ BACK = 180
 MINFRAC = 0.9
 KEYS = ("all", "box", "ctrl", "b1", "b2")
 UP_MIN, DN_MAX = 0.03, 0.01                                # ⑧ B-1 의 기준(오름 증가 ≥ 3%p · 내림 증가 ≤ 1%p)
+TOL = 1e-9                                                 # 문턱 비교의 여유(상대값). 100 × 1.1 이 110.00000000000001 이 되어 정확히 110 에 닿은 것을 놓치던 것을 막는다(2026-12-12 고침)
 
 
 def space_events(mask, gap=SPACE):
@@ -79,9 +80,11 @@ def space_events(mask, gap=SPACE):
     return out
 
 
-def outcome(H, L, P, start, horizons=HORIZONS, C=None, minfrac=MINFRAC, per_hour=60):
+def outcome(H, L, P, start, horizons=HORIZONS, C=None, minfrac=MINFRAC, per_hour=60, ups=UP, dns=DN, firsts=FIRST, tol=TOL):
     """1분봉 고가 H·저가 L(·종가 C)(한 종목), 사는 값 P, 시작 칸 start → {뒤 시간: 값들 dict 또는 None}.
-    per_hour = 한 시간에 든 칸 수(1분봉 60, 1시간봉 1 — box_buy_wide_1y 가 1시간봉으로도 쓴다). 걸린 시간은 시간 단위."""
+    per_hour = 한 시간에 든 칸 수(1분봉 60, 1시간봉 1 — box_buy_wide_1y 가 1시간봉으로도 쓴다). 걸린 시간은 시간 단위.
+    ups · dns · firsts = 닿음과 먼저 닿음을 보는 크기들(firsts 는 ups 와 dns 에 다 들어 있어야 한다).
+    닿음 = 고가 ≥ P × (1 + x) × (1 − tol), 저가 ≤ P × (1 − x) × (1 + tol). tol 은 부동소수점 오차만큼의 여유다(tol = 0 이면 2026-12-12 전의 계산)."""
     res = {}
     for hh in horizons:
         n = hh * per_hour
@@ -102,13 +105,13 @@ def outcome(H, L, P, start, horizons=HORIZONS, C=None, minfrac=MINFRAC, per_hour
             f = np.flatnonzero(np.isfinite(C[start:start + n]))
             if len(f):
                 r["end"] = float(C[start + f[-1]]) / P - 1
-        for x in UP:
-            hit = np.flatnonzero(h >= P * (1 + x))
+        for x in ups:
+            hit = np.flatnonzero(h >= P * (1 + x) * (1 - tol))
             r[("u", x)] = (hit[0] + 1) / float(per_hour) if len(hit) else np.nan
-        for x in DN:
-            hit = np.flatnonzero(l <= P * (1 - x))
+        for x in dns:
+            hit = np.flatnonzero(l <= P * (1 - x) * (1 + tol))
             r[("d", x)] = (hit[0] + 1) / float(per_hour) if len(hit) else np.nan
-        for x in FIRST:
+        for x in firsts:
             a, b = r[("u", x)], r[("d", x)]
             if not (np.isfinite(a) or np.isfinite(b)):
                 r[("f", x)] = "none"
@@ -246,7 +249,7 @@ def main(DATA, HDIR, OUT):
             for k, m in (("box", masks["box"]), ("b1", masks["b1"]), ("b2", masks["b2"]), ("b1_72", b1_72), ("b2_72", b2_72)):
                 base_on[k] += int((have & m).sum())
             with np.errstate(invalid="ignore"):
-                for j in np.flatnonzero(space_events(have & (up72 >= SURGE))):
+                for j in np.flatnonzero(space_events(have & (up72 >= SURGE - TOL))):
                     surge.append((bool(masks["box"][j]), bool(masks["b1"][j]), bool(masks["b2"][j]), bool(b1_72[j]), bool(b2_72[j])))
         md_rows["창 " + wn] = (rows, cov, surge, base_on)
         print("  창 %s 끝: %s %s" % (wn, {k: len(v) for k, v in rows.items()}, cov), flush=True)

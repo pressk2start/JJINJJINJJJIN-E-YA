@@ -53,6 +53,39 @@ class Outcome(unittest.TestCase):
         self.assertIsNone(bb.outcome(H, L, 100.0, 1, horizons=(1,))[1])   # 뒤 자료가 모자람
 
 
+class ExactThreshold(unittest.TestCase):
+    """문턱에 정확히 닿은 경우(제3세션 12/12): 100 × 1.1 = 110.00000000000001 이라 110 에 닿은 것을 놓쳤다."""
+
+    def run3(self, P, path_h, path_l, **kw):
+        return bb.outcome(np.array(path_h, dtype=float), np.array(path_l, dtype=float), P, 0, horizons=(len(path_h),), minfrac=0.0, per_hour=1, **kw)[len(path_h)]
+
+    def test_exact_touch_counts(self):
+        o = self.run3(100.0, [110.0, 100.0, 100.0], [100.0, 100.0, 89.0])
+        self.assertEqual(o[("f", 0.10)], "up")                          # 100 → 110 → 89 는 오름 먼저
+        self.assertAlmostEqual(o[("u", 0.10)], 1.0)
+        self.assertEqual(self.run3(1000.0, [1100.0, 1000.0, 1000.0], [1000.0, 1000.0, 890.0])[("f", 0.10)], "up")
+        o = self.run3(100.0, [100.0, 100.0], [90.0, 100.0])
+        self.assertAlmostEqual(o[("d", 0.10)], 1.0)                     # 정확히 −10%
+        for P in (7.0, 33.0, 100.0, 257.0, 1234.0, 98765.0):            # 여러 값에서 정확한 문턱
+            for x in (0.03, 0.05, 0.10, 0.20, 0.30):
+                up_exact, dn_exact = round(P * (100 + round(100 * x))) / 100.0, round(P * (100 - round(100 * x))) / 100.0
+                o = bb.outcome(np.array([up_exact]), np.array([P]), P, 0, horizons=(1,), minfrac=0.0, per_hour=1, ups=(x,), dns=(x,), firsts=(x,))[1]
+                self.assertTrue(np.isfinite(o[("u", x)]), (P, x))
+                o = bb.outcome(np.array([P]), np.array([dn_exact]), P, 0, horizons=(1,), minfrac=0.0, per_hour=1, ups=(x,), dns=(x,), firsts=(x,))[1]
+                self.assertTrue(np.isfinite(o[("d", x)]), (P, x))
+
+    def test_one_tick_short_is_not_a_touch_and_old_behaviour_is_kept_with_tol_zero(self):
+        o = self.run3(100.0, [109.99, 100.0], [100.0, 90.01])
+        self.assertTrue(np.isnan(o[("u", 0.10)]) and np.isnan(o[("d", 0.10)]))
+        old = self.run3(100.0, [110.0, 100.0, 100.0], [100.0, 100.0, 89.0], tol=0.0)
+        self.assertEqual(old[("f", 0.10)], "dn")                        # 고치기 전의 계산(전후를 견줄 때 쓴다)
+
+    def test_custom_sizes(self):
+        o = self.run3(100.0, [103.0, 107.0, 100.0], [100.0, 100.0, 93.0], ups=(0.03, 0.07), dns=(0.03, 0.07), firsts=(0.03, 0.07))
+        self.assertEqual((o[("u", 0.03)], o[("u", 0.07)], o[("d", 0.07)]), (1.0, 2.0, 3.0))
+        self.assertEqual((o[("f", 0.03)], o[("f", 0.07)]), ("up", "up"))
+
+
 class RatesAndFlow(unittest.TestCase):
     def test_week_rate(self):
         days = np.repeat(np.arange(0, 70, 7), 4)
