@@ -86,9 +86,9 @@ def step_need(DATA, HDIR, OUT):
     print("종목 %d, 받을 파일 %d, 읽을 종목·날 %d" % (len(out), n, sum(len(v) for v in out_all.values())), flush=True)
 
 
-def step_fetch(DATA, OUT):
-    need = json.loads((OUT / "need_wide.json").read_text())
-    dest = DATA / "uptrade_wide"
+def step_fetch(DATA, OUT, need_name="need_wide.json", dest_name="uptrade_wide"):
+    need = json.loads((OUT / need_name).read_text())
+    dest = DATA / dest_name
     dest.mkdir(exist_ok=True)
     jobs = [(c, day_tag(c, x)[len(c) + 1:]) for c, xs in need.items() for x in xs]
     jobs = [j for j in jobs if not (dest / ("%s_%s.zip" % j)).exists()]
