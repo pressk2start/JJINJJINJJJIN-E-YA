@@ -61,6 +61,11 @@
   · 받기 전 셈(2026-12-14): 1시간봉 — 306종목 가운데 193종목에 앞쪽 1,279,419시간을 붙였다(2024-11-21 전부터 있던 종목 126). 12분.
     체결 — 그 전 해 31 ~ 100위 출발 사건 1,670개의 앞 72시간에 드는 종목 · 날 6,606개 가운데 없는 것 5,978개(157종목).
   · 목표 전 최대 하락 = 뒤 72시간 안에 +x 에 닿은 사건에서, 처음 닿은 1시간봉의 앞 봉까지의 최저가 ÷ 사는 값 − 1(첫 봉에 닿았으면 0)의 중앙값. 닿은 봉 안의 순서는 알 수 없어 넣지 않는다.
+[고친 것, 2026-12-14 — #660 뒤. 고문 판정 12/14 ① 의 독립 계산과 대어 보다 찾았다. 정의와 통과 기준은 그대로다]
+  · 그 전 해 사건의 체결을 새로 받은 파일(hour_flows_prior.npz)에서만 읽고, 이미 갖고 있던 628 종목 · 날(2025-10-01 뒤의 날 — hour_flows.npz · hour_flows_lift.npz 에 있다.
+    need 단계가 '있는 것' 으로 세어 받지 않은 파일이다)을 읽지 않았다. 그래서 그 전 해 31 ~ 100위 출발 1,670개 가운데 6 ~ 3시간 전 매수 주도 몫이 있는 사건이 1,458개였다(고문 1,622개).
+    세 파일을 다 읽게 고치니 1,622개다. 봉으로 내는 값과 이번 1년의 값은 바뀌지 않는다.
+  · 그 전 해의 그 밖(100위 밖) 사건은 체결을 받지 않았으므로 체결이 드는 값(매수 주도 몫 · 매도 주도 · 받아냄)을 내지 않는다 — 갖고 있던 7주치만으로 '그 전 해' 를 내지 않으려는 것이다(#660 에서도 낼 수 없던 값이다).
 사용: onset_1y.py h1p   HDIR2 HDIRP         늘린 1시간봉 폴더 → 그 전 해까지 붙인 폴더
       onset_1y.py need  DATA HDIRP OUT 1    그 전 해 출발 사건(무리 번호들, 쉼표로)의 앞 72시간 체결 가운데 없는 것 → OUT/need_onset.json
       onset_1y.py fetch DATA OUT            → DATA/uptrade_onset/
@@ -88,10 +93,25 @@ IVS = (("72 ~ 48시간 전", 72, 48), ("48 ~ 24시간 전", 48, 24), ("24 ~ 12�
 VALS = (("vol", "시간당 거래대금 ÷ 평소", "x"), ("share", "매수 주도 몫", "s"), ("sell", "시간당 매도 주도 ÷ 평소", "x"), ("ret", "구간 수익", "%"),
         ("rng", "구간 변동폭", "%"), ("low", "구간 저점 ÷ 앞 구간 저점 − 1", "%"), ("absorb", "받아냄(켜진 몫)", "r"))
 PARTS = ("1년", "앞 절반", "뒤 절반", "새 날짜")
+TICK_VALS = (1, 2, 6)                                      # VALS 가운데 체결이 드는 값: 매수 주도 몫, 매도 주도 ÷ 평소, 받아냄
+FLOWS_YEAR, FLOWS_PRIOR = ("hour_flows.npz", "hour_flows_lift.npz"), ("hour_flows_prior.npz",)
+PRIOR_TICK_GROUPS = (1,)                                   # 그 전 해에 체결을 받은 무리(31 ~ 100위)
 BOOT, SEED, WEEK_MIN = 400, 7, 5
 PASS_D, TER_MIN, ROW_MIN, PRIOR_MIN = 0.10, 100, 30, 30
 PRIOR = {"a": "2024-10-01", "b": "2025-11-25", "start": "2024-11-21", "end": "2025-11-21"}     # 그 전 해(밖 표본, 고문 판정 12/12 ④ D): 받는 구간과 판단 기간
 N_PERM, BOOT_PERM, SEED_PERM = 100, 100, 11                # 눈금 재기: 섞는 횟수, 그 안에서 ± 를 내는 다시 뽑기 횟수, 씨앗
+
+
+def flow_files_for(prior):
+    """사건의 체결을 읽을 파일들. 그 전 해도 이미 갖고 있던 파일(2025-10-01 뒤의 날)을 함께 읽는다 — need 단계가 '있는 것' 으로 센 파일이다."""
+    return FLOWS_PRIOR + FLOWS_YEAR if prior else FLOWS_YEAR
+
+
+def mask_prior_ticks(fv, g):
+    """그 전 해 사건의 구간 값에서, 체결을 받지 않은 무리의 체결 값은 지운다(갖고 있던 몇 주치만으로 '그 전 해' 를 내지 않는다)."""
+    if int(g) not in PRIOR_TICK_GROUPS:
+        fv[:, list(TICK_VALS)] = np.nan
+    return fv
 
 
 # ---------------------------------------------------------------- 그 전 해 1시간봉 받기
@@ -343,15 +363,15 @@ def pre_drop(Hc, Lc, P, start, x, n=72):
 
 # ---------------------------------------------------------------- 계산
 def collect(DATA, HDIR, OUT, prior=False):
-    """출발 사건을 모은다. prior = True 면 그 전 해(PRIOR): 1 ~ 30위는 내지 않고, 체결은 OUT/hour_flows_prior.npz 만 쓴다. 열(part)은 3 으로 적는다."""
+    """출발 사건을 모은다. prior = True 면 그 전 해(PRIOR): 1 ~ 30위는 내지 않고, 체결이 드는 값은 31 ~ 100위 사건만 낸다. 열(part)은 3 으로 적는다."""
     if prior:
         d = prepare(HDIR, a=PRIOR["a"], b=PRIOR["b"], start=PRIOR["start"], end=PRIOR["end"])
         h0, nh = hour(PRIOR["a"]), d["H"].shape[1]
-        flow_files, samp = ("hour_flows_prior.npz",), {}
+        flow_files, samp = flow_files_for(True), {}
     else:
         d = load(HDIR)
         h0, nh = d["h0"], d["nh"]
-        flow_files = ("hour_flows.npz", "hour_flows_lift.npz")
+        flow_files = flow_files_for(False)
         samp = sample_days(json.loads((DATA / "baskets.json").read_text(encoding="utf-8")))
     names, H, L, C, cumV, t, G = (d[k] for k in ("names", "H", "L", "C", "cumV", "t", "G"))
     by = {}
@@ -404,7 +424,8 @@ def collect(DATA, HDIR, OUT, prior=False):
             ev["g"].append(int(Gh[h]))
             ev["day"].append(int(dayh[h]))
             ev["part"].append(3 if prior else (2 if dayh[h] >= day_end else (1 if dayh[h] >= day_split else 0)))
-            feats.append(interval_values(H[i], L[i], C[i], val_h, cumV[i], cb, cs, cv, h))
+            fv = interval_values(H[i], L[i], C[i], val_h, cumV[i], cb, cs, cv, h)
+            feats.append(mask_prior_ticks(fv, Gh[h]) if prior else fv)
             hc = h - CTRL_BACK
             if hc - GAP >= 0 and (craw[hc + GAP + 1] - craw[hc - GAP]) == 0:
                 ctrl.append(interval_values(H[i], L[i], C[i], val_h, cumV[i], cb, cs, cv, hc))

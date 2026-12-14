@@ -123,6 +123,18 @@ class Judging(unittest.TestCase):
         self.assertTrue(np.isnan(on.pre_drop(H, L, 100.0, 1, 0.20, n=4)))                            # 닿지 않음
         self.assertAlmostEqual(on.pre_drop(np.array([100.0, 105.0]), np.array([100.0, 96.0]), 100.0, 0, 0.05, n=2), 0.0)   # 정확히 +5%: 닿은 봉의 저가는 넣지 않는다
 
+    def test_prior_year_reads_held_files_too_and_only_its_tick_group(self):
+        self.assertEqual(on.flow_files_for(False), ("hour_flows.npz", "hour_flows_lift.npz"))
+        for f in on.flow_files_for(False):                                                           # 이미 갖고 있던 날(2025-10-01 뒤)은 이 파일들에 있다 — 그 전 해도 읽어야 한다
+            self.assertIn(f, on.flow_files_for(True))
+        self.assertIn("hour_flows_prior.npz", on.flow_files_for(True))
+        fv = np.ones((len(on.IVS), len(on.VALS)))
+        self.assertTrue(np.isfinite(on.mask_prior_ticks(fv.copy(), 1)).all())                        # 31 ~ 100위: 체결 값 그대로
+        cut = on.mask_prior_ticks(fv.copy(), 2)
+        for k, v in enumerate(on.VALS):
+            self.assertEqual(bool(np.isnan(cut[:, k]).all()), v[0] in ("share", "sell", "absorb"))   # 그 밖: 체결이 드는 값만 지움
+            self.assertEqual(bool(np.isfinite(cut[:, k]).all()), v[0] not in ("share", "sell", "absorb"))
+
     def test_boot_pm_is_repeatable_and_needs_weeks(self):
         rng = np.random.default_rng(0)
         v = rng.normal(size=200)
