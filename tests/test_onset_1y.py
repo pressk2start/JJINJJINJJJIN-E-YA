@@ -100,11 +100,28 @@ class Judging(unittest.TestCase):
         self.assertTrue(np.isnan(on.plain_diff(v, np.zeros(6, dtype=int), "x")))
 
     def test_verdict_follows_the_preset_rule(self):
-        self.assertEqual(on.verdict([120, 110, 100], 0.10, 0.12, 0.01), "통과")
-        self.assertIn("사건 99 < 100", on.verdict([120, 99, 130], 0.10, 0.12, 0.01))
-        self.assertIn("앞 절반 +9.9%p < 10", on.verdict([120, 110, 100], 0.099, 0.12, 0.01))
-        self.assertIn("새 날짜에서 부호가 다름", on.verdict([120, 110, 100], 0.10, 0.12, -0.01))
-        self.assertTrue(on.verdict([120, 110, 100], 0.10, 0.12, np.nan).startswith("보류"))
+        """고문 판정 12/12 ③ F + ④ D: 이번 1년 두 절반과 그 전 해 모두에서 10%p 이상, 3분의 1 마다 사건 100 이상."""
+        self.assertEqual(on.verdict([120, 110, 100], 0.10, 0.12, 0.10), "통과")
+        self.assertIn("사건 99 < 100", on.verdict([120, 99, 130], 0.10, 0.12, 0.15))
+        self.assertIn("앞 절반 +9.9%p < 10", on.verdict([120, 110, 100], 0.099, 0.12, 0.15))
+        self.assertIn("그 전 해 +9.0%p < 10", on.verdict([120, 110, 100], 0.10, 0.12, 0.09))       # 부호가 같아도 10%p 에 못 미치면 탈락
+        self.assertIn("그 전 해 -5.0%p < 10", on.verdict([120, 110, 100], 0.10, 0.12, -0.05))
+        self.assertTrue(on.verdict([120, 110, 100], 0.10, 0.12, np.nan).startswith("보류"))          # 그 전 해 사건이 모자라 낼 수 없음
+
+    def test_tercile_gap_needs_enough_events_when_asked(self):
+        ter = np.array([0] * 5 + [1] * 5 + [2] * 5, dtype=np.int8)
+        s = np.array([-1.0] * 5 + [0.0] * 5 + [1.0] * 5)
+        allm = np.ones(15, dtype=bool)
+        self.assertAlmostEqual(on.tercile_gap(s, ter, allm, 1.0, n_min=5), 2.0)
+        self.assertTrue(np.isnan(on.tercile_gap(s, ter, allm, 1.0, n_min=6)))                         # 위 · 아래가 6개에 못 미침
+
+    def test_pre_drop_before_first_touch(self):
+        H = np.array([100.0, 101.0, 102.0, 105.5, 110.0])
+        L = np.array([99.0, 97.0, 98.0, 101.0, 104.0])
+        self.assertAlmostEqual(on.pre_drop(H, L, 100.0, 1, 0.05, n=4), 97.0 / 100.0 - 1)             # 봉 3 에서 +5% — 그 앞 봉(1 · 2)의 최저 97
+        self.assertEqual(on.pre_drop(H, L, 100.0, 3, 0.05, n=2), 0.0)                                # 첫 봉에 닿음
+        self.assertTrue(np.isnan(on.pre_drop(H, L, 100.0, 1, 0.20, n=4)))                            # 닿지 않음
+        self.assertAlmostEqual(on.pre_drop(np.array([100.0, 105.0]), np.array([100.0, 96.0]), 100.0, 0, 0.05, n=2), 0.0)   # 정확히 +5%: 닿은 봉의 저가는 넣지 않는다
 
     def test_boot_pm_is_repeatable_and_needs_weeks(self):
         rng = np.random.default_rng(0)
@@ -124,10 +141,20 @@ class Judging(unittest.TestCase):
         week = np.arange(n) // 25
         noise = rng.choice([-1.0, 0.0, 1.0], size=n)
         planted = np.where(F[:, 7, 0] + 0.4 * rng.normal(size=n) > 0, 1.0, -1.0)   # 출발 시간의 거래대금이 클수록 이어진다
-        sel, ok, hold = on.screen_count(F, planted, part, week, n_boot=60)
-        self.assertGreaterEqual(ok, 1)                                  # 심어 둔 이어짐은 통과한다
-        sel0, ok0, _ = on.screen_count(F, noise, part, week, n_boot=60)
-        self.assertLessEqual(ok0, 2)                                    # 아무 이어짐이 없으면 통과가 거의 없다
+        Fp = rng.normal(size=(600, len(on.IVS), len(on.VALS)))           # 그 전 해: 같은 이어짐을 심은 것과 아무것도 없는 것
+        Fp[:, :, 6] = (Fp[:, :, 6] > 0).astype(float)
+        sp_planted = np.where(Fp[:, 7, 0] + 0.4 * rng.normal(size=600) > 0, 1.0, -1.0)
+        sp_noise = rng.choice([-1.0, 0.0, 1.0], size=600)
+        sel, ok, hold = on.screen_count(F, planted, part, week, n_boot=60, Fp=Fp, sp=sp_planted)
+        self.assertGreaterEqual(ok, 1)                                  # 이번 1년과 그 전 해에 다 심어 둔 이어짐은 통과한다
+        sel1, ok1, hold1 = on.screen_count(F, planted, part, week, n_boot=60, Fp=Fp, sp=sp_noise)
+        self.assertEqual(sel1, sel)                                     # 고르기는 이번 1년만으로 한다
+        self.assertLess(ok1, ok)                                        # 그 전 해에 이어짐이 없으면 통과가 준다
+        sel2, ok2, hold2 = on.screen_count(F, planted, part, week, n_boot=60)
+        self.assertEqual(ok2, 0)                                        # 그 전 해 자료가 없으면 통과는 없고,
+        self.assertGreaterEqual(hold2, 1)                               # 이번 1년 조건을 채운 값은 보류로 남는다
+        sel0, ok0, _ = on.screen_count(F, noise, part, week, n_boot=60, Fp=Fp, sp=sp_noise)
+        self.assertEqual(ok0, 0)                                        # 아무 이어짐이 없으면 통과가 없다
 
 
 if __name__ == "__main__":

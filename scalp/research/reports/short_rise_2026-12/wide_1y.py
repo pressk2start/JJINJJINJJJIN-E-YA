@@ -215,22 +215,23 @@ def four(first, end, x=X):
     return up, dn, no, en, x * (up - dn) + no * en
 
 
-def prepare(DIR, b=None, end=None):
+def prepare(DIR, b=None, end=None, a=None, start=None, split=None):
     """1시간봉을 읽어 판단 칸마다의 값들을 만든다(wide2_1y.py 도 이것을 쓴다). → dict
-    b(받은 구간의 끝)·end(판단하는 날의 끝)를 주면 그만큼 늘린다 — box_vol_side_1y.py 가 새 날짜까지 볼 때 쓴다. 주지 않으면 전과 같다."""
-    b, end = b or B, end or END
+    b(받은 구간의 끝)·end(판단하는 날의 끝)를 주면 그만큼 늘린다 — box_vol_side_1y.py 가 새 날짜까지 볼 때 쓴다. 주지 않으면 전과 같다.
+    a(받은 구간의 처음)·start(판단하는 날의 처음)·split(절반을 나누는 날)도 줄 수 있다 — onset_1y.py 가 그 전 해를 볼 때 쓴다."""
+    a, b, start, end, split_s = a or A, b or B, start or START, end or END, split or SPLIT
     files = sorted(p for p in DIR.glob("KRW-*.json"))
     names = [p.stem for p in files if p.stem[4:] not in PEGGED]
     rows = [json.loads((DIR / (m + ".json")).read_text()) for m in names]
-    h0, n = hour(A), hour(b) - hour(A)
+    h0, n = hour(a), hour(b) - hour(a)
     O, H, L, C, V, first = grid(rows, h0, n)
     del rows
     kb = names.index("KRW-BTC")
     t = np.arange(LOOK30, n - HORIZONS[-1][1] + 1, STEP)
     t = t[t % STEP == 0]
     day = (h0 + t) // 24
-    in_p = (day >= hour(START) // 24) & (day < hour(end) // 24)
-    split = hour(SPLIT) // 24
+    in_p = (day >= hour(start) // 24) & (day < hour(end) // 24)
+    split = hour(split_s) // 24
     half = np.where(day >= split, 1, np.where(day < split - EDGE_DAYS, 0, -1))
     cumV = np.concatenate((np.zeros((len(names), 1)), np.cumsum(V, axis=1)), axis=1)
     cumC = np.concatenate((np.zeros((len(names), 1)), np.cumsum(np.nan_to_num(C), axis=1)), axis=1)
