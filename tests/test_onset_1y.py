@@ -101,7 +101,9 @@ class Judging(unittest.TestCase):
 
     def test_verdict_follows_the_preset_rule(self):
         """고문 판정 12/12 ③ F + ④ D: 이번 1년 두 절반과 그 전 해 모두에서 10%p 이상, 3분의 1 마다 사건 100 이상."""
-        self.assertEqual(on.verdict([120, 110, 100], 0.10, 0.12, 0.10), "통과")
+        self.assertEqual(on.verdict([120, 110, 100], 0.10, 0.12, 0.10), on.OVER)
+        self.assertEqual(on.OVER, "차이 기준을 넘음")                                               # 고문 판정 12/14 ② E: '통과' 라 부르지 않는다
+        self.assertNotIn("통과", on.OVER + on.OVER_NOTE)
         self.assertIn("사건 99 < 100", on.verdict([120, 99, 130], 0.10, 0.12, 0.15))
         self.assertIn("앞 절반 +9.9%p < 10", on.verdict([120, 110, 100], 0.099, 0.12, 0.15))
         self.assertIn("그 전 해 +9.0%p < 10", on.verdict([120, 110, 100], 0.10, 0.12, 0.09))       # 부호가 같아도 10%p 에 못 미치면 탈락
@@ -134,6 +136,35 @@ class Judging(unittest.TestCase):
         for k, v in enumerate(on.VALS):
             self.assertEqual(bool(np.isnan(cut[:, k]).all()), v[0] in ("share", "sell", "absorb"))   # 그 밖: 체결이 드는 값만 지움
             self.assertEqual(bool(np.isfinite(cut[:, k]).all()), v[0] not in ("share", "sell", "absorb"))
+
+    def test_days_skipped_as_already_held_still_give_tick_values(self):
+        """고문 판정 12/14 ② E 1: need 단계가 '있음' 으로 뺀 날(이미 갖고 있던 흐름 파일의 날)에 걸린 그 전 해 사건의 체결 값이 nan 이 아니다."""
+        import tempfile
+        from pathlib import Path
+        d0, nh = 20000, 24 * 45                                                                    # 첫 날(1970-01-01 부터의 날 수), 45일치 1시간봉
+        held, fresh = d0 + 40, d0 + 39                                                             # 갖고 있던 날 · 새로 받은 날
+        coins, one = np.array(["KRW-AAA"]), np.zeros(1, dtype=np.int64)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            np.savez(out / "hour_flows.npz", coins=coins, ci=one, day=np.array([held]), hb=np.full((1, 24), 3.0), hs=np.full((1, 24), 1.0))
+            np.savez(out / "hour_flows_prior.npz", coins=coins, ci=one, day=np.array([fresh]), hb=np.full((1, 24), 1.0), hs=np.full((1, 24), 1.0))
+            both = on.load_flows(out, on.flow_files_for(True))
+            only_new = on.load_flows(out, on.FLOWS_PRIOR)                                           # #660 이 읽던 것
+            self.assertEqual(on.load_flows(out, ("no_such_file.npz",)), {})
+        self.assertEqual(sorted(r[0] for r in both["KRW-AAA"]), [fresh, held])
+        Hc, Lc, Cc = np.full(nh, 101.0), np.full(nh, 99.0), np.full(nh, 100.0)
+        val_h = np.ones(nh)
+        cumV = np.concatenate(([0.0], np.cumsum(val_h)))
+        h = 40 * 24 + 12                                                                           # 갖고 있던 날의 12시 — 6 ~ 3시간 전(봉 h − 6 … h − 4)이 그 날 안에 든다
+        k = [i for i, iv in enumerate(on.IVS) if (iv[1], iv[2]) == (6, 3)][0]
+        share = [v[0] for v in on.VALS].index("share")
+        fv = on.interval_values(Hc, Lc, Cc, val_h, cumV, *on.cum_flows(both["KRW-AAA"], d0 * 24, nh), h)
+        self.assertAlmostEqual(fv[k, share], 0.75)                                                 # 3 ÷ (3 + 1): 값이 있다
+        self.assertTrue(np.isfinite(fv[k, [v[0] for v in on.VALS].index("sell")]))
+        fv0 = on.interval_values(Hc, Lc, Cc, val_h, cumV, *on.cum_flows(only_new["KRW-AAA"], d0 * 24, nh), h)
+        self.assertTrue(np.isnan(fv0[k, share]))                                                   # 새로 받은 파일만 읽으면 그 사건의 값이 빠진다(고친 빠뜨림)
+        k24 = [i for i, iv in enumerate(on.IVS) if (iv[1], iv[2]) == (24, 12)][0]
+        self.assertAlmostEqual(fv[k24, share], (12 * 1.0 + 0 * 3.0) / (12 * 2.0 + 0 * 4.0))        # 24 ~ 12시간 전은 새로 받은 날(봉 h − 24 … h − 13)에 든다: 두 파일이 이어진다
 
     def test_boot_pm_is_repeatable_and_needs_weeks(self):
         rng = np.random.default_rng(0)
