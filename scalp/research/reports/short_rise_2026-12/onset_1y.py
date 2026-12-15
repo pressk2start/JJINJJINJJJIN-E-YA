@@ -66,6 +66,12 @@
     need 단계가 '있는 것' 으로 세어 받지 않은 파일이다)을 읽지 않았다. 그래서 그 전 해 31 ~ 100위 출발 1,670개 가운데 6 ~ 3시간 전 매수 주도 몫이 있는 사건이 1,458개였다(고문 1,622개).
     세 파일을 다 읽게 고치니 1,622개다. 봉으로 내는 값과 이번 1년의 값은 바뀌지 않는다.
   · 그 전 해의 그 밖(100위 밖) 사건은 체결을 받지 않았으므로 체결이 드는 값(매수 주도 몫 · 매도 주도 · 받아냄)을 내지 않는다 — 갖고 있던 7주치만으로 '그 전 해' 를 내지 않으려는 것이다(#660 에서도 낼 수 없던 값이다).
+[고문 판정 12/14 ② E 로 고친 것, 2026-12-15 — 정의와 차이 기준(10%p, 두 절반 + 그 전 해)은 그대로다]
+  · 말: 기준을 넘은 값을 '통과' 라 부르지 않고 '차이 기준을 넘음 — 피하는 조건, 후보 아님' 으로 적는다. 넘은 값은 뒤에 꺾임이 많은 출발을 가르는 쪽이고,
+    좋은 쪽도 비용을 빼면 0 아래여서 사는 조건이 아니다(고문 판정 12/14 ② C). 위에 적힌 '통과' 는 그때의 말 그대로 둔다.
+  · 표 ② 에 값 있는 사건 수(값이 있는 사건 ÷ 그 무리의 사건, 이번 1년 · 그 전 해)를 적는다.
+  · 검사 하나: need 단계가 '있음' 으로 뺀 날(이미 갖고 있던 흐름 파일의 날)에 걸린 사건의 체결 값이 nan 이 아니다(load_flows · cum_flows 를 따로 떼어 검사).
+  · 목표 전 최대 하락은 닿은 봉의 저가를 넣지 않는다. 그래서 실제 '닿기 전 최대 하락' 보다 얕게 잡힌다(크기의 하한이다 — 첫 봉에 닿은 사건은 0 으로 센다). 봉 안의 순서는 호가 · 체결 녹화에서 본다.
 사용: onset_1y.py h1p   HDIR2 HDIRP         늘린 1시간봉 폴더 → 그 전 해까지 붙인 폴더
       onset_1y.py need  DATA HDIRP OUT 1    그 전 해 출발 사건(무리 번호들, 쉼표로)의 앞 72시간 체결 가운데 없는 것 → OUT/need_onset.json
       onset_1y.py fetch DATA OUT            → DATA/uptrade_onset/
@@ -96,6 +102,7 @@ PARTS = ("1년", "앞 절반", "뒤 절반", "새 날짜")
 TICK_VALS = (1, 2, 6)                                      # VALS 가운데 체결이 드는 값: 매수 주도 몫, 매도 주도 ÷ 평소, 받아냄
 FLOWS_YEAR, FLOWS_PRIOR = ("hour_flows.npz", "hour_flows_lift.npz"), ("hour_flows_prior.npz",)
 PRIOR_TICK_GROUPS = (1,)                                   # 그 전 해에 체결을 받은 무리(31 ~ 100위)
+OVER, OVER_NOTE = "차이 기준을 넘음", "피하는 조건, 후보 아님"     # 기준을 넘은 값의 이름(고문 판정 12/14 ② E): '통과' 라 부르지 않는다
 BOOT, SEED, WEEK_MIN = 400, 7, 5
 PASS_D, TER_MIN, ROW_MIN, PRIOR_MIN = 0.10, 100, 30, 30
 PRIOR = {"a": "2024-10-01", "b": "2025-11-25", "start": "2024-11-21", "end": "2025-11-21"}     # 그 전 해(밖 표본, 고문 판정 12/12 ④ D): 받는 구간과 판단 기간
@@ -105,6 +112,26 @@ N_PERM, BOOT_PERM, SEED_PERM = 100, 100, 11                # 눈금 재기: 섞�
 def flow_files_for(prior):
     """사건의 체결을 읽을 파일들. 그 전 해도 이미 갖고 있던 파일(2025-10-01 뒤의 날)을 함께 읽는다 — need 단계가 '있는 것' 으로 센 파일이다."""
     return FLOWS_PRIOR + FLOWS_YEAR if prior else FLOWS_YEAR
+
+
+def load_flows(OUT, files):
+    """OUT 의 흐름 파일들 → {종목: [(날, 시간마다 매수 주도 24, 시간마다 매도 주도 24), …]}. 없는 파일은 건너뛴다."""
+    by = {}
+    for f in files:
+        if not (Path(OUT) / f).exists():
+            continue
+        z = np.load(Path(OUT) / f)
+        zc, zci, zday, HB, HS = [str(c) for c in z["coins"]], z["ci"], z["day"], z["hb"], z["hs"]
+        for r, ci in enumerate(zci):
+            by.setdefault(zc[ci], []).append((int(zday[r]), HB[r], HS[r]))
+    return by
+
+
+def cum_flows(rows, h0, nh, zero_days=()):
+    """한 종목의 줄들 → 1시간봉 칸마다의 누적(매수 주도, 매도 주도, 자료 있는 칸 수). 앞에 0 을 붙여 길이 nh + 1."""
+    fl = coin_flows(np.array([r[0] for r in rows], dtype=np.int64), np.array([r[1] for r in rows]) if len(rows) else np.zeros((0, 24)),
+                    np.array([r[2] for r in rows]) if len(rows) else np.zeros((0, 24)), range(len(rows)), h0, nh, zero_days)
+    return tuple(np.concatenate(([0.0], np.cumsum(x))) for x in (fl[0], fl[1], fl[2].astype(float)))
 
 
 def mask_prior_ticks(fv, g):
@@ -271,7 +298,7 @@ def tercile_of(v, cuts, kind):
 
 
 def verdict(n_bins, d_front, d_back, d_prior):
-    """미리 정한 통과 기준(12/12 ③ F + ④ D) → '통과' / '보류 — …' / '탈락 — …'.
+    """미리 정한 차이 기준(12/12 ③ F + ④ D) → OVER('차이 기준을 넘음') / '보류 — …' / '탈락 — …'. 넘었다고 사는 조건이 되는 것은 아니다(12/14 ② E).
     n_bins = 3분의 1 마다의 이번 1년 사건 수, d· = 방향을 맞춘 (위 − 아래) 차이(앞 절반, 뒤 절반, 그 전 해. 그 전 해를 낼 수 없으면 nan)."""
     why = []
     if min(n_bins) < TER_MIN:
@@ -286,7 +313,7 @@ def verdict(n_bins, d_front, d_back, d_prior):
         why.append("그 전 해 %+.1f%%p < 10" % (100 * d_prior))
     if why:
         return "탈락 — " + ", ".join(why)
-    return "통과" if seen else "보류 — 그 전 해 값을 낼 수 없음"
+    return OVER if seen else "보류 — 그 전 해 값을 낼 수 없음"
 
 
 def tercile_gap(s, ter, mask, sgn, n_min=1):
@@ -298,7 +325,7 @@ def tercile_gap(s, ter, mask, sgn, n_min=1):
 
 
 def screen_count(Fg, s5, part, week, n_boot=BOOT, Fp=None, sp=None):
-    """한 무리의 사건들(값 Fg: 사건 × 구간 × 값, ±5% 점수 s5, 열 part, 7일 묶음 week)에 표 ① 의 고르기와 표 ② 의 통과 기준을 그대로 댄 것 → (고른 값 수, 통과 수, 보류 수).
+    """한 무리의 사건들(값 Fg: 사건 × 구간 × 값, ±5% 점수 s5, 열 part, 7일 묶음 week)에 표 ① 의 고르기와 표 ② 의 차이 기준을 그대로 댄 것 → (고른 값 수, 기준을 넘은 수, 보류 수).
     Fp · sp = 그 전 해 사건의 값과 점수(없으면 그 전 해 조건은 '낼 수 없음' 이 되어 보류로 센다)."""
     lab = s5.astype(np.int64)
     y = part < 2
@@ -322,13 +349,13 @@ def screen_count(Fg, s5, part, week, n_boot=BOOT, Fp=None, sp=None):
                 tp = tercile_of(Fp[:, ki, vi], cuts, kind)
                 d_prior = tercile_gap(sp, tp, np.ones(len(sp), dtype=bool), sgn, n_min=PRIOR_MIN)
             vd = verdict(nb3, tercile_gap(s5, ter, part == 0, sgn), tercile_gap(s5, ter, part == 1, sgn), d_prior)
-            n_pass += vd == "통과"
+            n_pass += vd == OVER
             n_hold += vd.startswith("보류")
     return n_sel, n_pass, n_hold
 
 
 def shuffle_calibration(F, s5, E, Fp, sp, Ep, groups=(1, 2), n_perm=N_PERM, n_boot=BOOT_PERM, seed=SEED_PERM):
-    """결과(±5% 점수)를 사건끼리 섞어 값과의 이어짐을 끊고 같은 절차를 되풀이 → {섞는 법: [(고른 값 수, 통과 수, 보류 수), …]}.
+    """결과(±5% 점수)를 사건끼리 섞어 값과의 이어짐을 끊고 같은 절차를 되풀이 → {섞는 법: [(고른 값 수, 기준을 넘은 수, 보류 수), …]}.
     '열 안' = 이번 1년끼리 · 새 날짜끼리 · 그 전 해끼리 섞는다. '주 안' = 같은 무리 · 같은 7일 묶음 안에서만 섞는다(주마다의 장세는 그대로 남는다 — 더 엄한 눈금)."""
     rng = np.random.default_rng(seed)
     out = {"열 안": [], "주 안": []}
@@ -374,14 +401,7 @@ def collect(DATA, HDIR, OUT, prior=False):
         flow_files = flow_files_for(False)
         samp = sample_days(json.loads((DATA / "baskets.json").read_text(encoding="utf-8")))
     names, H, L, C, cumV, t, G = (d[k] for k in ("names", "H", "L", "C", "cumV", "t", "G"))
-    by = {}
-    for f in flow_files:
-        if not (OUT / f).exists():
-            continue
-        z = np.load(OUT / f)
-        zc, zci, zday, HB, HS = [str(c) for c in z["coins"]], z["ci"], z["day"], z["hb"], z["hs"]
-        for r, ci in enumerate(zci):
-            by.setdefault(zc[ci], []).append((int(zday[r]), HB[r], HS[r]))
+    by = load_flows(OUT, flow_files)
     hd = (h0 + np.arange(nh)) // 24
     day_end, day_split = hour(END) // 24, hour(SPLIT) // 24
     ev = {k: [] for k in ("coin", "h", "g", "part", "day")}
@@ -409,9 +429,7 @@ def collect(DATA, HDIR, OUT, prior=False):
         val_h = np.nan_to_num(np.diff(cumV[i]))
         rows = by.get(c, ())
         zero = np.flatnonzero(np.bincount(hd - hd[0], weights=val_h) == 0) + hd[0]
-        fl = coin_flows(np.array([r[0] for r in rows], dtype=np.int64), np.array([r[1] for r in rows]) if rows else np.zeros((0, 24)),
-                        np.array([r[2] for r in rows]) if rows else np.zeros((0, 24)), range(len(rows)), h0, nh, zero)
-        cb, cs, cv = (np.concatenate(([0.0], np.cumsum(x))) for x in (fl[0], fl[1], fl[2].astype(float)))
+        cb, cs, cv = cum_flows(rows, h0, nh, zero)
         craw = np.concatenate(([0], np.cumsum(raw)))
         for h in hs_ev:
             h = int(h)
@@ -492,8 +510,8 @@ def main(DATA, HDIR2, HDIRP, OUT):
             return ("%+.3f" if signed else "%.3f") % v
         return ("%+.2f%%" if signed else "%.2f%%") % (100 * v) if kind == "%" else ("%+.1f%%p" if signed else "%.1f%%") % (100 * v)
 
-    md = ["## 출발 사건의 앞뒤 — 가격이 움직이기 시작한 시간의 앞 3일 (고문 판정 12/12 ③ F · ④ D, 2026-12-14) [탐색]", "",
-          "**살아남은 종목만 본 값이다(지금 거래되는 종목).** 정의와 통과 기준은 계산 전에 `onset_1y.py` 머리에 적었다. 수익 연구가 아니다.",
+    md = ["## 출발 사건의 앞뒤 — 가격이 움직이기 시작한 시간의 앞 3일 (고문 판정 12/12 ③ F · ④ D · 12/14 ② E, 2026-12-15) [탐색]", "",
+          "**살아남은 종목만 본 값이다(지금 거래되는 종목).** 정의와 차이 기준은 계산 전에 `onset_1y.py` 머리에 적었다. 수익 연구가 아니다.",
           "출발 = 1시간봉 종가가 앞 24시간 최고가를 넘고 그 시간에 +3% 이상 오른 시간(같은 종목 72시간 띄움). 사는 값은 그 시간의 종가, 그 뒤는 1시간봉으로 본다.",
           "이어짐 = 뒤 72시간 ±5% 에서 오름 먼저, 꺾임 = 내림 먼저. 열: 이번 1년(2025-11-21 ~ 2026-11-20) / 앞 절반 / 뒤 절반(2026-06-01) / **그 전 해(2024-11-21 ~ 2025-11-20, 밖 표본)** / 새 날짜(2026-11-21 ~ , 참고 — 12/04 폭락 주를 낀 3주).",
           "± 는 사건의 7일 묶음을 400번 다시 뽑아 낸 것이다. 1 ~ 30위는 참고다(이번 1년은 그 달 바스켓 종목만, 그 전 해는 내지 않는다).",
@@ -557,8 +575,8 @@ def main(DATA, HDIR2, HDIRP, OUT):
         if not picked:
             md += ["고른 값이 없다.", ""]
         else:
-            md += ["| 값 · 구간 | 이어짐 쪽이 | 경계 | 아래 / 가운데 / 위: 사건 · (오름 − 내림) (이번 1년) | 방향 맞춘 (위 − 아래) %p: 이번 1년 ± | 앞 절반 | 뒤 절반 | **그 전 해** (아래 / 가운데 / 위: 사건 · 값) | 새 날짜(참고) (위 · 아래 사건) | ±3 / ±7 / ±10%: 이번 1년 → 그 전 해 | 판정 |",
-                   "|---|---|---|---|---|---|---|---|---|---|---|"]
+            md += ["| 값 · 구간 | 이어짐 쪽이 | 경계 | 값 있는 사건 ÷ 사건: 이번 1년 · 그 전 해 | 아래 / 가운데 / 위: 사건 · (오름 − 내림) (이번 1년) | 방향 맞춘 (위 − 아래) %p: 이번 1년 ± | 앞 절반 | 뒤 절반 | **그 전 해** (아래 / 가운데 / 위: 사건 · 값) | 새 날짜(참고) (위 · 아래 사건) | ±3 / ±7 / ±10%: 이번 1년 → 그 전 해 | 판정 |",
+                   "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         ia, ipr = np.flatnonzero(gm), np.flatnonzero(gp)
         for vi, ki, sgn, dv, pm in picked:
             vk, vn, kind = VALS[vi]
@@ -581,20 +599,24 @@ def main(DATA, HDIR2, HDIRP, OUT):
             cells = " / ".join("%d · %s" % (int((my & (ter == b)).sum()), pp(float(s_all[my & (ter == b)].mean())) if (my & (ter == b)).any() else "-") for b in (0, 1, 2))
             cells_p = " / ".join("%d · %s" % (int((tp == b).sum()), pp(float(scp[MAIN_X][ipr][tp == b].mean())) if (tp == b).any() else "-") for b in (0, 1, 2)) if len(ipr) else "-"
             other = " / ".join("%s → %s" % (pp(tercile_gap(sc[x][ia], ter, my, sgn)), pp(tercile_gap(scp[x][ipr], tp, allp, sgn, n_min=PRIOR_MIN)) if len(ipr) else "-") for x in (0.03, 0.07, 0.10))
-            md.append("| %s · %s | %s | %s | %s | %s | %s | %s | **%s** (%s) | %s (%d · %d) | %s | %s |" % (
-                vn, IVS[ki][0], "큼" if sgn > 0 else "작음", "켜짐 / 꺼짐" if kind == "r" else "%s · %s" % (show(cuts[0], kind), show(cuts[1], kind)), cells,
+            have = "%s ÷ %s · %s" % (fmt(int(np.isfinite(v_all[my]).sum())), fmt(int(my.sum())),
+                                     ("%s ÷ %s" % (fmt(int(np.isfinite(Fp[ipr, ki, vi]).sum())), fmt(len(ipr)))) if len(ipr) else "-")
+            shown = (OVER + " — " + OVER_NOTE) if vd == OVER else vd
+            md.append("| %s · %s | %s | %s | %s | %s | %s | %s | %s | **%s** (%s) | %s (%d · %d) | %s | %s |" % (
+                vn, IVS[ki][0], "큼" if sgn > 0 else "작음", "켜짐 / 꺼짐" if kind == "r" else "%s · %s" % (show(cuts[0], kind), show(cuts[1], kind)), have, cells,
                 ppm(d1, p1), pp(df), pp(db), pp(dpr), cells_p, ("%+.2f" % (100 * dn)) if np.isfinite(dn) else "-", int(((prt == 2) & (ter == 2)).sum()), int(((prt == 2) & (ter == 0)).sum()),
-                other, vd))
+                other, shown))
             if g != 0:
                 summary.append((GROUPS[g], vn, IVS[ki][0], vd))
-                if vd == "통과":
+                if vd == OVER:
                     passed.append((g, vi, ki, sgn, cuts))
         md.append("")
     ok = [s for s in summary if not s[3].startswith("탈락")]
-    n_pass = sum(1 for s in ok if s[3] == "통과")
-    head = ["### 통과 기준에 댄 결과 (31 ~ 100위 · 그 밖)", "",
-            "통과(고문 판정 12/12 ③ F + ④ D) = 표 ② 에서 방향을 맞춘 (위 − 아래 3분의 1)의 차이가 이번 1년 두 절반과 그 전 해 모두에서 10%p 이상, 3분의 1 마다 이번 1년 사건 100 이상. 새 날짜는 참고 열이다.", "",
-            "표 ① 에서 고른 값 %d개 가운데 통과 %d, 보류 %d. %s" % (len(summary), n_pass, sum(1 for s in ok if s[3].startswith("보류")),
+    n_pass = sum(1 for s in ok if s[3] == OVER)
+    head = ["### 미리 정한 차이 기준에 댄 결과 (31 ~ 100위 · 그 밖)", "",
+            "차이 기준(고문 판정 12/12 ③ F + ④ D) = 표 ② 에서 방향을 맞춘 (위 − 아래 3분의 1)의 차이가 이번 1년 두 절반과 그 전 해 모두에서 10%p 이상, 3분의 1 마다 이번 1년 사건 100 이상. 새 날짜는 참고 열이다.",
+            "**기준을 넘은 값은 사는 조건이 아니다.** 뒤에 꺾임이 많은 출발을 가르는 쪽이라 '피하는 조건' 으로만 적고 규칙 후보로 올리지 않는다(고문 판정 12/14 ② C · E).", "",
+            "표 ① 에서 고른 값 %d개 가운데 차이 기준을 넘은 것 %d, 보류 %d. %s" % (len(summary), n_pass, sum(1 for s in ok if s[3].startswith("보류")),
                                                         ("→ " + " / ".join("%s · %s · %s — %s" % s for s in ok)) if ok else ""),
             "고른 값마다: " + (" / ".join("%s · %s · %s — %s" % s for s in summary) if summary else "없음") + ".", ""]
     chk = np.zeros(3, dtype=np.int64)
@@ -602,17 +624,17 @@ def main(DATA, HDIR2, HDIRP, OUT):
         idx, ip = np.flatnonzero(E["g"] == g), np.flatnonzero(Ep["g"] == g)
         chk += np.array(screen_count(F[idx], sc[MAIN_X][idx], E["part"][idx], E["week"][idx], BOOT, Fp[ip], scp[MAIN_X][ip]))
     cal = shuffle_calibration(F, sc[MAIN_X], E, Fp, scp[MAIN_X], Ep)
-    head += ["**눈금 — 결과를 섞어 같은 절차를 되풀이한 것(통과 기준은 그대로).** 값 112개(무리 둘 × 구간 8 × 값 7)를 훑어 고르고 같은 사건으로 표 ② 를 내므로, 아무 이어짐이 없어도 고른 값은 나온다.",
-             "결과(±5%% 먼저의 점수)를 사건끼리 섞어 값과의 이어짐을 끊고 고르기 · 판정을 %d번 되풀이했다(그 안의 ± 는 %d번 다시 뽑기). 섞지 않은 것을 같은 함수로 세면 고른 값 %d · 통과 %d · 보류 %d 다." % (
+    head += ["**눈금 — 결과를 섞어 같은 절차를 되풀이한 것(기준은 그대로).** 값 112개(무리 둘 × 구간 8 × 값 7)를 훑어 고르고 같은 사건으로 표 ② 를 내므로, 아무 이어짐이 없어도 고른 값은 나온다.",
+             "결과(±5%% 먼저의 점수)를 사건끼리 섞어 값과의 이어짐을 끊고 고르기 · 판정을 %d번 되풀이했다(그 안의 ± 는 %d번 다시 뽑기). 섞지 않은 것을 같은 함수로 세면 고른 값 %d · 기준을 넘음 %d · 보류 %d 다." % (
                  N_PERM, BOOT_PERM, chk[0], chk[1], chk[2]), "",
-             "| 섞는 법 | 고른 값 수(평균) | 통과 수(평균) | 통과가 하나라도 나온 횟수 |", "|---|---|---|---|"]
+             "| 섞는 법 | 고른 값 수(평균) | 기준을 넘은 수(평균) | 기준을 넘은 것이 하나라도 나온 횟수 |", "|---|---|---|---|"]
     for mode, rows in cal.items():
         a = np.array(rows)
         head.append("| %s | %.1f | %.2f | %d / %d |" % (mode, a[:, 0].mean(), a[:, 1].mean(), int((a[:, 1] >= 1).sum()), len(a)))
     head += ["", "'열 안' 은 이번 1년끼리 · 새 날짜끼리 · 그 전 해끼리 섞은 것, '주 안' 은 같은 무리 · 같은 7일 묶음 안에서만 섞은 것이다(주마다의 장세가 남으므로 더 엄하다).", ""]
-    if passed:                                                          # 통과한 값을 다른 무리에 같은 경계로 대 본다(참고)
-        head += ["**참고 — 통과한 값을 다른 무리에 같은 경계로 대 본 것(결과를 본 뒤 더한 것).** 방향 맞춘 (위 − 아래) %p, ±5% 먼저.", "",
-                 "| 값 · 구간 (통과한 무리) | 대 본 무리 | 이번 1년: 아래 / 가운데 / 위 사건 · (오름 − 내림) | 이번 1년 | 앞 절반 | 뒤 절반 | 그 전 해 (아래 / 가운데 / 위: 사건 · 값) |", "|---|---|---|---|---|---|---|"]
+    if passed:                                                          # 기준을 넘은 값을 다른 무리에 같은 경계로 대 본다(참고)
+        head += ["**참고 — 기준을 넘은 값을 다른 무리에 같은 경계로 대 본 것(결과를 본 뒤 더한 것).** 방향 맞춘 (위 − 아래) %p, ±5% 먼저.", "",
+                 "| 값 · 구간 (기준을 넘은 무리) | 대 본 무리 | 이번 1년: 아래 / 가운데 / 위 사건 · (오름 − 내림) | 이번 1년 | 앞 절반 | 뒤 절반 | 그 전 해 (아래 / 가운데 / 위: 사건 · 값) |", "|---|---|---|---|---|---|---|"]
         for g, vi, ki, sgn, cuts in passed:
             kind = VALS[vi][2]
             for g2 in (1, 2):
