@@ -1,0 +1,425 @@
+# -*- coding: utf-8 -*-
+"""ob_live(호가 점수 소액 시범의 실주문 쪽) 검사 — 가짜 거래소로: 번호를 먼저 적고 보냄, 실제 체결로 센 손익, 한도,
+bot.py 가 돌 때, 결과 모르는 주문 · 거절 · 들어가지 않은 주문, 다시 띄우기, 팔 수 없는 조각, 키 없음."""
+import json
+import os
+import socket
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "scalp", "pilot"))
+import ob_live as ol  # noqa: E402
+import ob_pilot as ob  # noqa: E402
+
+hx = ol.hx
+PARAMS = dict(ob.DEFAULTS)                     # 사용자 12/18 한도: 1만 원 · 동시 1 · 하루 10 · 그날 −1천 · 누적 −5천 · 10만 원 · 호가 차이 0.5%
+SC = {"score": 1.6, "r_bid": 0.9, "r_ask": 0.1, "r_share": 0.8}
+
+
+class FakeEx(object):
+    """시장가만 받는 가짜 거래소. 체결가는 px[종목](매수는 매도 1호가 쪽, 매도는 매수 1호가 쪽으로 테스트가 정한다)."""
+
+    def __init__(self, krw=100000.0):
+        self.bal, self.locked, self.orders, self.placed = {"KRW": krw}, {}, {}, []
+        self.px = {}
+        self.fail = None            # None | "reject" | "timeout_before" | "timeout_after" | "pending"
+        self.on_place = None
+        self.sell_only = None       # 매도 때 이만큼만 체결
+
+    def place(self, market, side, identifier, krw=None, volume=None):
+        if self.on_place:
+            self.on_place(identifier)
+        self.placed.append((market, side, identifier, krw, volume))
+        fail, self.fail = self.fail, None
+        if fail == "reject":
+            e = hx.H3Error("upbit POST /v1/orders -> 400 insufficient_funds")
+            e.code, e.name = 400, "insufficient_funds"
+            raise e
+        if fail == "timeout_before":
+            raise socket.timeout("timed out")
+        cur, px = market.split("-")[1], self.px[market]
+        if side == "bid":
+            vol, funds = krw / px, float(krw)
+            fee = funds * 0.0005
+            self.bal["KRW"] -= funds + fee
+            self.bal[cur] = self.bal.get(cur, 0.0) + vol
+            state = "cancel"                                   # 업비트의 금액 시장가 매수는 'cancel' 로 끝나기도 한다
+        else:
+            vol = float(volume) if self.sell_only is None else min(float(volume), self.sell_only)
+            funds = vol * px
+            fee = funds * 0.0005
+            self.bal[cur] -= vol
+            self.bal["KRW"] += funds - fee
+            state = "done"
+        o = {"uuid": "u-" + identifier, "state": "wait" if fail == "pending" else state, "executed_volume": repr(vol), "trades_count": 1,
+             "paid_fee": repr(fee), "trades": [{"price": repr(px), "volume": repr(vol), "funds": repr(funds)}]}
+        self.orders[identifier] = o
+        if fail == "timeout_after":
+            raise socket.timeout("timed out")
+        return {"uuid": o["uuid"]}
+
+    def order(self, identifier):
+        return self.orders.get(identifier)
+
+    def account(self, currency):
+        return self.bal.get(currency, 0.0), self.locked.get(currency, 0.0)
+
+
+def quotes(m="KRW-AAA", bb=100.0, ba=100.1):
+    return {m: (bb, ba, None, None)}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.dir = self.td.name
+        self.ex = FakeEx()
+        self.sent = []
+        self.pids = []
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def trader(self, **over):
+        return ol.LiveTrader(dict(PARAMS, **over), self.ex, self.dir, notify=lambda text: self.sent.append(text) or True,
+                             bot_pids=lambda: list(self.pids), sleep=lambda s: None, version="v-test")
+
+    def ledger(self):
+        path = os.path.join(self.dir, ol.LEDGER_NAME)
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(x) for x in f]
+
+    def buy(self, tr, t=1000.0, m="KRW-AAA", ba=100.1):
+        self.ex.px[m] = ba
+        tr.step(t, quotes(m, ba - 0.1, ba), [(m, SC)])
+
+
+class Buying(Base):
+    def test_the_order_number_is_saved_before_sending_and_the_fill_becomes_a_position(self):
+        tr = self.trader()
+        seen = {}
+
+        def look(identifier):
+            with open(os.path.join(self.dir, ol.STATE_NAME), encoding="utf-8") as f:
+                seen.update(json.load(f)["orders"])
+        self.ex.on_place = look
+        self.buy(tr)
+        oid = self.ex.placed[0][2]
+        self.assertEqual(seen[oid]["status"], "sent")                                   # 보내기 전에 디스크에 있었다
+        self.assertEqual(self.ex.placed[0][:2] + (self.ex.placed[0][3],), ("KRW-AAA", "bid", 10000))
+        pos = tr.s["pos"]["KRW-AAA"]
+        self.assertAlmostEqual(pos["qty"], 10000 / 100.1)
+        self.assertAlmostEqual(pos["cost"], 10000 * 1.0005)
+        self.assertAlmostEqual(pos["entry"], 100.1)
+        b = [e for e in self.ledger() if e["ev"] == "buy"][0]
+        self.assertEqual((b["ver"], b["slip_pct"], b["sig"]["score"]), ("v-test", 0.0, 1.6))
+        self.assertEqual(tr.s["orders"][oid]["status"], "done")
+        self.assertEqual(tr.s["day_entries"], 1)
+        self.assertTrue(any("매수" in x for x in self.sent))
+
+    def test_only_one_position_at_a_time_and_no_buy_without_a_signal_minute(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.px["KRW-BBB"] = 50.0
+        tr.step(1060.0, dict(quotes(), **quotes("KRW-BBB", 49.9, 50.0)), [("KRW-BBB", SC)])
+        self.assertEqual(len(self.ex.placed), 1)                                       # 동시 1
+        self.assertEqual(tr.s["skips"].get("max_open"), 1)
+        tr.step(1065.0, quotes(), None)                                                 # 판단하는 분이 아니다
+        self.assertEqual(len(self.ex.placed), 1)
+
+    def test_reasons_not_to_buy(self):
+        cases = [("spread", lambda tr: tr.step(1000.0, quotes(bb=99.0, ba=100.1), [("KRW-AAA", SC)])),      # 1.1% > 0.5%
+                 ("holds_coin", lambda tr: (self.ex.bal.__setitem__("AAA", 20.0), self.buy(tr))),           # 계좌에 2,000원어치
+                 ("krw", lambda tr: (self.ex.bal.__setitem__("KRW", 9000.0), self.buy(tr))),
+                 ("stop_file", lambda tr: (open(os.path.join(self.dir, ol.STOP_NAME), "w").close(), self.buy(tr))),
+                 ("bot_running", lambda tr: (self.pids.append(4242), self.buy(tr)))]
+        for why, do in cases:
+            with self.subTest(why=why):
+                self.tearDown()
+                self.setUp()
+                tr = self.trader()
+                do(tr)
+                self.assertEqual(self.ex.placed, [])
+                self.assertEqual(tr.s["skips"].get(why), 1)
+        self.assertTrue(any("bot.py" in x for x in self.sent))                            # 봇이 돌면 알린다
+
+    def test_day_entry_cap(self):
+        tr = self.trader(max_entries_per_day=1)
+        self.buy(tr)
+        tr.s["pos"].clear()                                                              # 자리를 비워도
+        self.buy(tr, t=1060.0)
+        self.assertEqual(len(self.ex.placed), 1)
+        self.assertEqual(tr.s["skips"].get("day_entries"), 1)
+
+
+class Selling(Base):
+    def test_target_exit_sells_the_held_quantity_and_counts_the_real_fill(self):
+        tr = self.trader()
+        self.buy(tr)
+        qty = tr.s["pos"]["KRW-AAA"]["qty"]
+        tr.step(1005.0, quotes(bb=101.0, ba=101.1), None)                                 # +1% 에 못 미침(101.101)
+        self.assertEqual(len(self.ex.placed), 1)
+        self.ex.px["KRW-AAA"] = 101.2
+        tr.step(1010.0, quotes(bb=101.2, ba=101.3), None)
+        m, side, oid, krw, vol = self.ex.placed[1]
+        self.assertEqual((side, krw), ("ask", None))
+        self.assertAlmostEqual(vol, qty)
+        want = qty * 101.2 * (1 - 0.0005) - 10000 * 1.0005
+        self.assertAlmostEqual(tr.s["cum_pnl"], want)
+        self.assertAlmostEqual(tr.s["day_pnl"], want)
+        self.assertEqual(tr.s["pos"], {})
+        s = [e for e in self.ledger() if e["ev"] == "sell"][0]
+        self.assertEqual((s["why"], s["closed"]), ("target", True))
+        self.assertAlmostEqual(s["pnl_krw"], round(want, 2))
+
+    def test_stop_and_time_exits(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.px["KRW-AAA"] = 99.0
+        tr.step(1005.0, quotes(bb=99.0, ba=99.1), None)                                  # 100.1 × 0.99 = 99.099 아래
+        self.assertEqual([e["why"] for e in self.ledger() if e["ev"] == "sell"], ["stop"])
+        tr2 = ol.LiveTrader(dict(PARAMS), self.ex, self.dir, notify=lambda t: True, bot_pids=lambda: [], sleep=lambda s: None)
+        tr2.s = ol.new_state()
+        self.buy(tr2, t=2000.0)
+        tr2.step(2000.0 + 1799, quotes(bb=100.0, ba=100.1), None)
+        self.assertIn("KRW-AAA", tr2.s["pos"])
+        tr2.step(2000.0 + 1800, quotes(bb=100.0, ba=100.1), None)
+        self.assertNotIn("KRW-AAA", tr2.s["pos"])
+
+    def test_daily_cap_blocks_buys_for_the_day_and_total_cap_halts(self):
+        tr = self.trader(daily_loss_cap_krw=150, loss_cap_krw=100000)
+        self.buy(tr)
+        self.ex.px["KRW-AAA"] = 98.0
+        tr.step(1005.0, quotes(bb=98.0, ba=98.1), None)                                  # ≈ −2% → 약 −220원
+        self.assertIn("day_halt", [e["ev"] for e in self.ledger()])
+        self.buy(tr, t=1060.0)
+        self.assertEqual(tr.s["skips"].get("day_cap"), 1)
+        self.buy(tr, t=86400 + 60.0)                                                     # 다음 UTC 날에는 산다
+        self.assertIn("KRW-AAA", tr.s["pos"])
+        tr3 = self.trader(loss_cap_krw=150)
+        tr3.s = ol.new_state()
+        tr3.s["pos"]["KRW-AAA"] = dict(tr.s["pos"]["KRW-AAA"], t_in=200000.0)
+        self.ex.px["KRW-AAA"] = 98.0
+        tr3.step(200005.0, quotes(bb=98.0, ba=98.1), None)
+        self.assertTrue(tr3.s["halted"])
+        self.buy(tr3, t=200060.0)
+        self.assertEqual(tr3.s["skips"].get("halted"), 1)
+
+    def test_bot_running_blocks_buys_but_not_exits(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.pids.append(4242)
+        self.ex.px["KRW-AAA"] = 102.0
+        tr.step(1005.0, quotes(bb=102.0, ba=102.1), None)
+        self.assertEqual(tr.s["pos"], {})                                                # 나오는 매도는 한다
+
+    def test_selling_less_than_the_minimum_marks_it_stuck_and_forget_removes_it(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.bal["AAA"] = 40.0                                                         # 밖에서 팔려 4,000원어치만 남음
+        tr.step(1000.0 + 1800, quotes(bb=100.0, ba=100.1), None)
+        self.assertEqual(len(self.ex.placed), 1)                                          # 팔지 않는다
+        self.assertTrue(tr.s["pos"]["KRW-AAA"]["stuck"])
+        self.assertTrue(any("팔 수 없다" in x for x in self.sent))
+        self.assertTrue(ol.forget(self.dir, "KRW-AAA"))
+        self.assertEqual(ol.load_state(self.dir)["pos"], {})
+        self.assertFalse(ol.forget(self.dir, "KRW-AAA"))
+
+    def test_partial_sell_keeps_the_rest(self):
+        tr = self.trader()
+        self.buy(tr)
+        qty = tr.s["pos"]["KRW-AAA"]["qty"]
+        self.ex.sell_only = qty / 3                                                       # 남는 3분의 2(약 6,660원)는 아직 팔 수 있다
+        tr.step(1000.0 + 1800, quotes(bb=100.0, ba=100.1), None)
+        self.assertAlmostEqual(tr.s["pos"]["KRW-AAA"]["qty"], qty * 2 / 3)
+        self.assertAlmostEqual(tr.s["pos"]["KRW-AAA"]["cost"], 10000 * 1.0005 * 2 / 3)
+        self.assertTrue(any("일부만 팔렸다" in x for x in self.sent))
+        self.ex.sell_only = None
+        tr.step(1000.0 + 1805, quotes(bb=100.0, ba=100.1), None)                           # 남은 것을 새 번호로
+        self.assertEqual(tr.s["pos"], {})
+        self.assertEqual(len({p[2] for p in self.ex.placed}), 3)
+
+    def test_partial_sell_that_leaves_less_than_the_minimum_is_stuck(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.sell_only = tr.s["pos"]["KRW-AAA"]["qty"] / 2                              # 남는 절반은 4,995원 — 팔 수 없다
+        tr.step(1000.0 + 1800, quotes(bb=100.0, ba=100.1), None)
+        tr.step(1000.0 + 1805, quotes(bb=100.0, ba=100.1), None)
+        self.assertTrue(tr.s["pos"]["KRW-AAA"]["stuck"])
+        self.assertEqual(len(self.ex.placed), 2)
+
+
+class Uncertain(Base):
+    def test_rejected_sell_waits_before_trying_again(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.fail = "reject"
+        tr.step(1000.0 + 1800, quotes(bb=100.0, ba=100.1), None)
+        self.assertEqual(len(self.ex.placed), 2)
+        tr.step(1000.0 + 1805, quotes(bb=100.0, ba=100.1), None)
+        self.assertEqual(len(self.ex.placed), 2)                                          # 읽기마다 다시 보내지 않는다
+        tr.step(1000.0 + 1860, quotes(bb=100.0, ba=100.1), None)
+        self.assertEqual(len(self.ex.placed), 3)                                          # 60초 뒤 새 번호로
+        self.assertEqual(tr.s["pos"], {})
+        self.assertEqual(sum(1 for x in self.sent if "거절" in x), 1)                     # 같은 거절 알림은 10분에 한 번
+
+    def test_rejected_order_makes_no_position_and_is_not_resent(self):
+        tr = self.trader()
+        self.ex.fail = "reject"
+        self.buy(tr)
+        self.assertEqual(tr.s["pos"], {})
+        oid = self.ex.placed[0][2]
+        self.assertEqual(tr.s["orders"][oid]["status"], "rejected")
+        self.assertFalse(tr.unresolved())
+        self.buy(tr, t=1060.0)                                                            # 다음 신호는 새 번호로
+        self.assertEqual(len(self.ex.placed), 2)
+        self.assertNotEqual(self.ex.placed[1][2], oid)
+
+    def test_unknown_order_blocks_buys_until_found_then_counts_the_late_fill(self):
+        tr = self.trader()
+        self.ex.fail = "timeout_after"                                                    # 거래소에는 들어갔는데 응답을 못 받음
+        self.buy(tr)
+        oid = self.ex.placed[0][2]
+        self.assertEqual(tr.s["orders"][oid]["status"], "unknown")
+        self.assertEqual(tr.s["pos"], {})
+        self.ex.px["KRW-BBB"] = 50.0
+        tr.step(1060.0, dict(quotes(), **quotes("KRW-BBB", 49.95, 50.0)), [("KRW-BBB", SC)])   # 이번 읽기에서 먼저 조회해 찾는다
+        self.assertIn("KRW-AAA", tr.s["pos"])                                             # 늦게 확인한 체결
+        self.assertTrue([e for e in self.ledger() if e["ev"] == "buy"][0]["late"])
+        self.assertEqual(len(self.ex.placed), 1)                                          # 동시 1 이라 BBB 는 사지 않는다
+
+    def test_unknown_order_still_blocks_while_not_found(self):
+        tr = self.trader()
+        self.ex.fail = "pending"                                                          # 끝나지 않은 주문
+        self.buy(tr)
+        self.ex.px["KRW-BBB"] = 50.0
+        tr.step(1060.0, dict(quotes(), **quotes("KRW-BBB", 49.95, 50.0)), [("KRW-BBB", SC)])
+        self.assertEqual(tr.s["skips"].get("unresolved"), 1)
+        self.assertEqual(len(self.ex.placed), 1)
+
+    def test_order_that_never_arrived_is_cleared_after_three_misses_if_the_account_agrees(self):
+        tr = self.trader()
+        self.ex.fail = "timeout_before"
+        self.buy(tr)
+        oid = self.ex.placed[0][2]
+        for t in (1010.0, 1020.0, 1030.0, 1045.0):                                       # 1020 은 15초 안이라 세지 않는다
+            tr.step(t, quotes(), None)
+        self.assertEqual(tr.s["orders"][oid]["status"], "unknown")                        # 60초가 아직 안 됐다
+        tr.step(1070.0, quotes(), None)
+        self.assertEqual(tr.s["orders"][oid]["status"], "absent")
+        self.buy(tr, t=1080.0)
+        self.assertEqual(len(self.ex.placed), 2)
+
+    def test_absent_is_not_accepted_when_the_coin_is_in_the_account(self):
+        tr = self.trader()
+        self.ex.fail = "timeout_before"
+        self.buy(tr)
+        oid = self.ex.placed[0][2]
+        self.ex.bal["AAA"] = 99.0                                                          # 계좌에는 코인이 있다(장부와 안 맞음)
+        for t in (1020.0, 1040.0, 1060.0, 1080.0):
+            tr.step(t, quotes(), None)
+        self.assertEqual(tr.s["orders"][oid]["status"], "unknown")
+        self.assertTrue(any("사람이 확인" in x for x in self.sent))
+
+    def test_restart_settles_sent_orders_first(self):
+        tr = self.trader()
+        self.ex.px["KRW-AAA"] = 100.1
+        oid = "obp-x-AAA-b-1"
+        tr.s["orders"][oid] = {"m": "KRW-AAA", "side": "bid", "t": 900.0, "status": "sent", "krw": 10000, "volume": None, "misses": [], "info": {"ba": 100.1}}
+        tr.save()
+        self.ex.place("KRW-AAA", "bid", oid, krw=10000)                                     # 죽기 전에 들어갔던 주문
+        tr2 = self.trader()
+        tr2.s = ol.load_state(self.dir)
+        tr2.startup(1000.0)
+        self.assertIn("KRW-AAA", tr2.s["pos"])
+        self.assertEqual(tr2.s["orders"][oid]["status"], "done")
+        self.assertTrue(any("실주문 시작" in x for x in self.sent))
+
+    def test_restart_warns_when_the_account_has_less_than_the_book(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.bal["AAA"] = 0.0
+        tr2 = self.trader()
+        tr2.s = ol.load_state(self.dir)
+        tr2.startup(1100.0)
+        self.assertTrue(any("밖에서 팔렸는지" in x for x in self.sent))
+        self.assertIn("KRW-AAA", tr2.s["pos"])                                             # 장부를 고치지 않는다
+
+
+class Loop(Base):
+    def test_main_loop_starts_the_trader_once_and_steps_it_every_poll(self):
+        calls = {"startup": 0, "steps": []}
+
+        class Stub(object):
+            def startup(self, now):
+                calls["startup"] += 1
+
+            def step(self, now, quotes, cands):
+                calls["steps"].append((sorted(quotes), cands))
+
+            def alert(self, *a, **k):
+                pass
+        with open(os.path.join(self.dir, "score.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": "t", "pilot": {"poll_sec": 0.01}, "markets": {"KRW-AAA": {
+                "bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1.0}}}, f)
+        units = [{"bid_price": 100.0, "ask_price": 100.1, "bid_size": 1.0, "ask_size": 1.0}] * 15
+        old = (ol.make_trader, ob.fetch_quotes, {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR")})
+        ol.make_trader = lambda params, state_dir, version="": (Stub(), "")
+        ob.fetch_quotes = lambda markets: {m: {"units": units, "trade_price": None, "trade_ts": None, "acc": 1.0} for m in markets}
+        os.environ.update({"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": self.dir})
+        try:
+            import io
+            from contextlib import redirect_stdout
+            with redirect_stdout(io.StringIO()) as buf:
+                rc = ob.main(["--max-polls", "2", "--markets", "KRW-AAA"])
+        finally:
+            ol.make_trader, ob.fetch_quotes = old[0], old[1]
+            for k, v in old[2].items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(rc, 0)
+        self.assertIn("실주문(LIVE) + 그림자", buf.getvalue())
+        self.assertEqual(calls["startup"], 1)
+        self.assertEqual(len(calls["steps"]), 2)
+        self.assertEqual(calls["steps"][0], (["KRW-AAA"], []))                             # 처음 읽기는 판단하는 분(값은 아직 없음)
+        self.assertEqual(calls["steps"][1][1], None)                                      # 같은 분의 다음 읽기
+
+
+class Making(Base):
+    def test_make_trader_needs_keys_and_never_prints_them(self):
+        env = {"OB_PILOT_ENV_FILE": os.path.join(self.dir, "없음.env")}
+        tr, why = ol.make_trader(PARAMS, self.dir, environ=env)
+        self.assertIsNone(tr)
+        self.assertIn("API 키가 없다", why)
+        with open(os.path.join(self.dir, "k.env"), "w", encoding="utf-8") as f:
+            f.write('UPBIT_ACCESS_KEY="abc-access"\nUPBIT_SECRET_KEY=xyz-secret\n')
+        tr, why = ol.make_trader(PARAMS, self.dir, version="v1", environ={"OB_PILOT_ENV_FILE": os.path.join(self.dir, "k.env")})
+        self.assertEqual(why, "")
+        self.assertIsInstance(tr.ex, hx.Upbit)
+        self.assertEqual((tr.ex.access, tr.ex.secret, tr.ver), ("abc-access", "xyz-secret", "v1"))
+        self.assertNotIn("xyz-secret", why)
+
+    def test_summary_and_reset_halt(self):
+        self.assertEqual(ol.summary(self.dir), "")
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.px["KRW-AAA"] = 99.0
+        tr.step(1005.0, quotes(bb=99.0, ba=99.1), None)
+        tr.s["halted"] = True
+        tr.save()
+        out = ol.summary(self.dir)
+        self.assertIn("산 것 1 · 판 것 1", out)
+        self.assertIn("손절 1", out)
+        self.assertIn("멈춤 예", out)
+        ol.reset_halt(self.dir)
+        self.assertFalse(ol.load_state(self.dir)["halted"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-r"""ob_pilot — 호가 점수 소액 시범의 '그림자' 실행기. **이 파일에는 주문 코드가 없다.**
-표준 라이브러리만 쓴다. bot.py · h3_executor · 녹화기(ws_recorder)를 import 하지도 건드리지도 않는다(별도 프로세스 · 별도 상태).
+r"""ob_pilot — 호가 점수 소액 시범의 실행기. **이 파일에는 주문 코드가 없다** — 실주문은 ob_live.py 에만 있고,
+OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때는 읽지도 않는다).
+표준 라이브러리만 쓴다. bot.py · 녹화기(ws_recorder)를 import 하지도 건드리지도 않는다(별도 프로세스 · 별도 상태).
 업비트의 공개 시세(키 없음)만 읽는다: 호가(/orderbook)와 현재가(/ticker)를 몇 초마다 한 번씩.
 
 왜 있나 (사용자 결정 2026-12-17: "일단 라이브로 소액 시작하면서 수정해나가고 싶다")
   호가 연구 1차(고문 판정 12/15 ②, 녹화 5일 · 작은 10종목)에서 '거래 많음 × 호가 점수 위 3분의 1' 칸이 오름 쪽으로 기울었다.
   그 칸도 실제 호가로 사고팔면 −0.30% 였다(탐색, 밖 표본 확인 전). 이 시범의 목적은 수익이 아니라 **실제 체결을 재는 것**이다 —
-  체결가, 매수 호가에 걸어 둔 주문이 체결되는 비율, 체결 뒤의 움직임. 1단계(이 파일)는 주문 없이 같은 판단을 실시간으로 내고
-  가상 매매를 기록한다. 실주문(2단계)은 고문 판정 뒤에 따로 만든다.
+  체결가, 매수 호가에 걸어 둔 주문이 체결되는 비율, 체결 뒤의 움직임. 이 파일은 주문 없이 같은 판단을 실시간으로 내고
+  가상 매매(그림자)를 기록한다. LIVE 이면 같은 신호를 ob_live 에 넘겨 실제로도 산다(사용자 12/18 "하게 해 줘") — 그림자는 그대로
+  함께 돌아 가상 · 실매매를 나란히 적는다.
 
 하는 일
   1) poll_sec(기본 5초)마다 종목들의 호가와 현재가를 읽어 표본을 쌓는다(종목마다 window + 여유만큼).
@@ -27,7 +29,8 @@ r"""ob_pilot — 호가 점수 소액 시범의 '그림자' 실행기. **이 파
               그래서 그림자의 maker 체결은 불리한 것만 남는다(가격이 내려올 때만 산다). 실제 체결 비율은 실주문으로만 안다.
      나오는 법은 하나: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
      수수료는 양쪽 fee(0.05%)씩. 닿았는지는 poll_sec 간격으로만 본다.
-  5) 한도(사용자 2026-12-18 '보수적으로 시작' — 첫 30건): 한 번 order_krw(1만 원), 한 종목에 하나, 동시에 max_open(1),
+  5) 호가 차이가 max_spread_pct(0.5%)를 넘는 종목에는 들어가지 않는다(실주문과 같게 — CP · BARD 처럼 한 칸이 큰 종목이 걸린다).
+  5') 한도(사용자 2026-12-18 '보수적으로 시작' — 첫 30건): 한 번 order_krw(1만 원), 한 종목에 하나, 동시에 max_open(1),
      UTC 하루 max_entries_per_day(10)번, 열린 금액의 합 ≤ budget_krw(10만 원).
      그날(UTC, 09:00 KST 에 바뀜) 손익이 −daily_loss_cap_krw(1천 원) 이하면 그날은 새로 들어가지 않고,
      누적 손익이 −loss_cap_krw(5천 원) 이하면 멈춘다(--reset-halt 로만 푼다). 열린 것은 어느 경우에도 끝까지 나온다.
@@ -49,14 +52,16 @@ r"""ob_pilot — 호가 점수 소액 시범의 '그림자' 실행기. **이 파
   decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보는 데 쓴다). keep_days 지난 파일은 지운다.
 
 환경변수
-  OB_PILOT_MODE=SHADOW (기본. 다른 값이면 아무것도 하지 않고 끝난다 — 이 파일에는 실주문이 없다)
-  OB_PILOT_STATE_DIR, OB_PILOT_CONFIG
+  OB_PILOT_MODE=SHADOW (기본) | LIVE (ob_live 로 실제 주문. 점수 설정 파일과 키가 있어야 한다). 다른 값이면 아무것도 하지 않고 끝난다.
+  OB_PILOT_STATE_DIR, OB_PILOT_CONFIG, (LIVE) OB_PILOT_ENV_FILE — 키를 찾을 .env (기본 /home/ubuntu/bot/.env)
 
 실행
   python3 ob_pilot.py                    계속 돈다(Ctrl-C · SIGTERM 으로 멈춘다. 같은 상태 폴더로 두 개는 못 띄운다)
   python3 ob_pilot.py --status           지금까지의 가상 매매 요약
   python3 ob_pilot.py --max-polls 12     몇 번만 읽고 끝낸다(점검용)
-  python3 ob_pilot.py --reset-halt       손실 한도로 멈춘 것을 푼다(누적 손익은 그대로 둔다)
+  python3 ob_pilot.py --reset-halt       손실 한도로 멈춘 것을 푼다(그림자 · 실주문 둘 다. 누적 손익은 그대로 둔다)
+  python3 ob_pilot.py --forget-live KRW-X 팔 수 없게 남은 실주문 포지션을, 사람이 앱에서 정리한 뒤 장부에서 뺀다(주문 없음)
+  새로 사지 않게 하려면 상태 폴더에 STOP 파일을 만든다(touch ~/ob_pilot_state/STOP). 열린 것은 규칙대로 나온다.
 """
 import argparse
 import bisect
@@ -84,6 +89,7 @@ DEFAULTS = {
     "hold_sec": 1800,              # 이 시간이 지나면 나온다
     "maker_wait_sec": 60,          # 걸어 둔 주문을 기다리는 시간
     "fee": 0.0005,                 # 한쪽 수수료
+    "max_spread_pct": 0.5,         # 호가 차이(%)가 이보다 크면 들어가지 않는다
     "poll_sec": 5, "window_sec": 1800, "gap_tol_sec": 20,
     "depth_levels": 15, "top_levels": 5, "depth_unit": "size",
     "keep_days": 14,
@@ -194,6 +200,8 @@ def check_config(cfg):
         p[k] = v
     if p["order_krw"] * (1 - p["stop"]) * (1 - 0.02) < MIN_ORDER_KRW:      # 손절 값에서 2% 더 밀려도 최소 주문 금액 위
         raise ValueError("order_krw 가 작다: 손절 뒤에 최소 주문 금액(%d원) 아래로 내려갈 수 있다" % MIN_ORDER_KRW)
+    if p["max_spread_pct"] <= 0:
+        raise ValueError("max_spread_pct 는 0 보다 커야 한다")
     if p["daily_loss_cap_krw"] <= 0 or p["loss_cap_krw"] <= 0:
         raise ValueError("daily_loss_cap_krw · loss_cap_krw 는 0 보다 커야 한다")
     if p["budget_krw"] < p["order_krw"]:
@@ -221,6 +229,7 @@ class Pilot:
         self.p = params
         self.mcfg = market_cfg or {}
         self.ver = str(version)
+        self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
         self.s.setdefault("day_halted", "")
@@ -246,6 +255,7 @@ class Pilot:
                 continue
             self.series[m].add(now, sums[:6], qt.get("acc"))
             live[m] = (sums[4], sums[5], qt.get("trade_price"), qt.get("trade_ts"))
+        self.last_quotes, self.decided = live, False
         for m in sorted(s["pending"]):                                   # 걸어 둔 가상 주문: 뚫렸으면 체결, 시간이 지나면 취소
             od = s["pending"][m]
             q = live.get(m)
@@ -287,6 +297,7 @@ class Pilot:
         if minute != s["last_minute"]:
             s["last_minute"] = minute
             rows = self.decide(now, live, ev)
+            self.decided = True
         return ev, rows
 
     def roll_day(self, now):
@@ -317,13 +328,19 @@ class Pilot:
             if mc:
                 sc = score_of(f, mc)
                 row.update(sc)
-                if sc["busy"] and sc["tier"] == 2 and m in live and m not in s["open"] and m not in s["pending"]:
+                if sc["busy"] and sc["tier"] == 2 and m in live:
                     cands.append((sc["score"], m, sc))
             rows.append(row)
-        for _score, m, sc in sorted(cands, key=lambda c: (-c[0], c[1])):   # 점수 높은 순, 같으면 이름 순
+        cands.sort(key=lambda c: (-c[0], c[1]))                             # 점수 높은 순, 같으면 이름 순
+        self.last_cands = [(m, sc) for _score, m, sc in cands]              # 실주문은 그림자의 열린 것과 상관없이 같은 신호를 받는다
+        for _score, m, sc in cands:
+            if m in s["open"] or m in s["pending"]:
+                continue
             if not self.can_enter():
                 break
             bb, ba = live[m][0], live[m][1]
+            if (ba - bb) / ((ba + bb) / 2) > p["max_spread_pct"] / 100.0:
+                continue
             sig = {"score": round(sc["score"], 4), "r_bid": round(sc["r_bid"], 4), "r_ask": round(sc["r_ask"], 4), "r_share": round(sc["r_share"], 4),
                    "spread_pct": round(100 * (ba - bb) / ((ba + bb) / 2), 4)}
             style = "taker" if s["n_entries"] % 2 == 0 else "maker"
@@ -414,15 +431,16 @@ def summarize(ledger_path, state):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="호가 점수 소액 시범의 그림자 실행기(주문 없음)")
+    ap = argparse.ArgumentParser(description="호가 점수 소액 시범의 실행기(그림자 · 실주문은 OB_PILOT_MODE=LIVE)")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--reset-halt", action="store_true")
+    ap.add_argument("--forget-live", default="")
     ap.add_argument("--max-polls", type=int, default=0)
     ap.add_argument("--markets", default="")
     a = ap.parse_args(argv)
     mode = os.environ.get("OB_PILOT_MODE", "SHADOW").strip().upper()
-    if mode != "SHADOW":
-        print("[ob_pilot] OB_PILOT_MODE=%s — 이 파일에는 실주문이 없다. SHADOW 로만 돈다. 아무것도 하지 않고 끝낸다." % mode, flush=True)
+    if mode not in ("SHADOW", "LIVE"):
+        print("[ob_pilot] OB_PILOT_MODE=%s — SHADOW 또는 LIVE 만 안다. 아무것도 하지 않고 끝낸다." % mode, flush=True)
         return 2
     state_dir = os.path.expanduser(os.environ.get("OB_PILOT_STATE_DIR", "~/ob_pilot_state"))
     cfg_path = os.path.expanduser(os.environ.get("OB_PILOT_CONFIG", os.path.join(state_dir, "score.json")))
@@ -432,8 +450,12 @@ def main(argv=None):
     if os.path.exists(state_path):
         with open(state_path, encoding="utf-8") as f:
             state = json.load(f)
+    live_exists = os.path.exists(os.path.join(state_dir, "state_live.json"))
     if a.status:
         print(summarize(ledger_path, state))
+        if live_exists:
+            import ob_live
+            print(ob_live.summary(state_dir))
         return 0
     cfg = {}
     if os.path.exists(cfg_path):
@@ -443,6 +465,9 @@ def main(argv=None):
         params = check_config(cfg)
     except ValueError as e:
         print("[ob_pilot] 설정이 틀렸다: %s — 아무것도 하지 않고 끝낸다." % e, flush=True)
+        return 2
+    if mode == "LIVE" and not cfg.get("markets") and not (a.reset_halt or a.forget_live):
+        print("[ob_pilot] LIVE 인데 점수 설정(%s 의 markets)이 없다 — 신호가 없으니 실주문을 하지 않는다. 끝낸다." % cfg_path, flush=True)
         return 2
     lock = open(os.path.join(state_dir, "lock"), "w")
     try:
@@ -454,19 +479,36 @@ def main(argv=None):
         if a.reset_halt:
             state["halted"] = False
             save_json(state_path, state)
-            print("[ob_pilot] 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % state["cum_pnl"], flush=True)
+            print("[ob_pilot] 그림자 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % state["cum_pnl"], flush=True)
+            if live_exists:
+                import ob_live
+                print("[ob_pilot] 실주문 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % ob_live.reset_halt(state_dir), flush=True)
             return 0
+        if a.forget_live:
+            import ob_live
+            ok = ob_live.forget(state_dir, a.forget_live)
+            print("[ob_pilot] %s %s" % (a.forget_live, "실주문 장부에서 뺐다(주문은 내지 않았다)." if ok else "는 실주문 장부에 없다."), flush=True)
+            return 0 if ok else 2
+        trader = None
+        if mode == "LIVE":
+            import ob_live
+            trader, why = ob_live.make_trader(params, state_dir, version=cfg.get("version", ""))
+            if trader is None:
+                print("[ob_pilot] 실주문을 시작하지 못한다: %s — 끝낸다." % why, flush=True)
+                return 2
         markets = [m.strip() for m in a.markets.split(",") if m.strip()] or list(MARKETS)
         scored = [m for m in markets if m in (cfg.get("markets") or {})]
         pilot = Pilot(params, cfg.get("markets"), markets, state, version=cfg.get("version", ""))
-        print("[ob_pilot] 그림자(주문 없음) · 종목 %d (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
+        print("[ob_pilot] %s · 종목 %d (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
               "하루 손실 한도 %d원 · 누적 손실 한도 %d원 · 시험 자금 %d원 · 설정 %s" % (
-                  len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
+                  "실주문(LIVE) + 그림자" if trader else "그림자(주문 없음)", len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
                   params["daily_loss_cap_krw"], params["loss_cap_krw"], params["budget_krw"], cfg.get("version", "없음")), flush=True)
         stop = {"now": False}
         old_handlers = {sg: signal.signal(sg, lambda *_: stop.update(now=True)) for sg in (signal.SIGTERM, signal.SIGINT)}
         n_poll = n_err = 0
         last_beat = time.time()
+        if trader:
+            trader.startup(time.time())
         while not stop["now"]:
             t0 = time.time()
             try:
@@ -477,6 +519,11 @@ def main(argv=None):
                 if n_err <= 3 or n_err % 60 == 0:
                     print("[ob_pilot] 시세를 못 읽음(%d번째): %s" % (n_err, type(e).__name__), flush=True)
             events, rows = pilot.on_poll(t0, quotes)
+            if trader:
+                try:
+                    trader.step(t0, pilot.last_quotes, pilot.last_cands if pilot.decided else None)
+                except Exception as e:                                       # 한 번의 실패가 돌기를 멈추지 않는다(상태는 주문마다 저장됐다)
+                    trader.alert("step", "실주문 처리 중 오류(%s) — 다음 읽기에 이어 간다" % type(e).__name__, t0)
             append_lines(ledger_path, events)
             if rows:
                 append_lines(os.path.join(state_dir, "decisions_%s.jsonl" % utc_day(t0).replace("-", "")), rows)
