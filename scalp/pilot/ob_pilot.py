@@ -27,7 +27,12 @@ r"""ob_pilot — 호가 점수 소액 시범의 '그림자' 실행기. **이 파
               그래서 그림자의 maker 체결은 불리한 것만 남는다(가격이 내려올 때만 산다). 실제 체결 비율은 실주문으로만 안다.
      나오는 법은 하나: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
      수수료는 양쪽 fee(0.05%)씩. 닿았는지는 poll_sec 간격으로만 본다.
-  5) 한도: 한 번 order_krw, 한 종목에 하나, 동시에 max_open, 하루 max_entries_per_day, 누적 손익이 −loss_cap_krw 이하면 새로 들어가지 않는다.
+  5) 한도(사용자 2026-12-18 '보수적으로 시작' — 첫 30건): 한 번 order_krw(1만 원), 한 종목에 하나, 동시에 max_open(1),
+     UTC 하루 max_entries_per_day(10)번, 열린 금액의 합 ≤ budget_krw(10만 원).
+     그날(UTC, 09:00 KST 에 바뀜) 손익이 −daily_loss_cap_krw(1천 원) 이하면 그날은 새로 들어가지 않고,
+     누적 손익이 −loss_cap_krw(5천 원) 이하면 멈춘다(--reset-halt 로만 푼다). 열린 것은 어느 경우에도 끝까지 나온다.
+     첫 30건 뒤 운영 오류가 없으면 고문 점검을 거쳐 동시 3 · 누적 3만 원으로 올리는 안이다(설정 파일의 pilot 로 바꾼다).
+  6) 모든 들어감 · 걸기 · 나옴 줄에 설정 파일의 version 을 찍는다(ver). 바꾸기 전후의 성과를 버전으로 가른다.
 
 설정 파일 (OB_PILOT_CONFIG, 기본 ~/ob_pilot_state/score.json — 저장소 밖. 녹화에서 낸 값이라 저장소에 올리지 않는다)
   {"version": "…", "depth_unit": "size" | "krw", "window_sec": 1800,
@@ -70,9 +75,11 @@ API = "https://api.upbit.com/v1"
 MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")   # 작은 10종목(고문 판정 12/16 ② B)
 DEFAULTS = {
     "order_krw": 10000,            # 한 번에 사는 금액(사용자 12/17)
-    "max_open": 3,                 # 동시에 여는 수(걸어 둔 것 포함)
-    "loss_cap_krw": 30000,         # 누적 손익이 −이 값 이하면 새로 들어가지 않는다
-    "max_entries_per_day": 60,     # UTC 하루의 들어가기 · 걸기 횟수
+    "max_open": 1,                 # 동시에 여는 수(걸어 둔 것 포함). 사용자 12/18: 첫 단계는 1
+    "loss_cap_krw": 5000,          # 누적 손익이 −이 값 이하면 멈춘다. 사용자 12/18: 첫 단계는 5천 원
+    "daily_loss_cap_krw": 1000,    # 그날(UTC) 손익이 −이 값 이하면 그날은 새로 들어가지 않는다. 사용자 12/18
+    "budget_krw": 100000,          # 열린 것 · 걸어 둔 것의 금액 합의 상한(시험 자금). 사용자 12/18
+    "max_entries_per_day": 10,     # UTC 하루의 들어가기 · 걸기 횟수. 사용자 12/18
     "target": 0.01, "stop": 0.01,  # 들어간 값 대비
     "hold_sec": 1800,              # 이 시간이 지나면 나온다
     "maker_wait_sec": 60,          # 걸어 둔 주문을 기다리는 시간
@@ -187,6 +194,10 @@ def check_config(cfg):
         p[k] = v
     if p["order_krw"] * (1 - p["stop"]) * (1 - 0.02) < MIN_ORDER_KRW:      # 손절 값에서 2% 더 밀려도 최소 주문 금액 위
         raise ValueError("order_krw 가 작다: 손절 뒤에 최소 주문 금액(%d원) 아래로 내려갈 수 있다" % MIN_ORDER_KRW)
+    if p["daily_loss_cap_krw"] <= 0 or p["loss_cap_krw"] <= 0:
+        raise ValueError("daily_loss_cap_krw · loss_cap_krw 는 0 보다 커야 한다")
+    if p["budget_krw"] < p["order_krw"]:
+        raise ValueError("budget_krw 가 order_krw 보다 작다: 한 번도 들어갈 수 없다")
     if p["max_open"] < 1 or p["poll_sec"] <= 0 or p["window_sec"] <= 0:
         raise ValueError("max_open · poll_sec · window_sec 는 0 보다 커야 한다")
     return p
@@ -194,7 +205,8 @@ def check_config(cfg):
 
 # ---------------------------------------------------------------- 가상 매매
 def new_state():
-    return {"version": 1, "open": {}, "pending": {}, "cum_pnl": 0.0, "halted": False, "n_entries": 0, "day": "", "day_entries": 0, "last_minute": -1,
+    return {"version": 1, "open": {}, "pending": {}, "cum_pnl": 0.0, "halted": False, "n_entries": 0, "day": "", "day_entries": 0, "day_pnl": 0.0,
+            "day_halted": "", "last_minute": -1,
             "stats": {"taker": 0, "maker_put": 0, "maker_fill": 0, "maker_cancel": 0, "exits": 0}}
 
 
@@ -205,10 +217,13 @@ def utc_day(ts):
 class Pilot:
     """그림자 실행기의 몸통. on_poll(now, quotes) 를 poll 마다 부른다 → (가상 매매 사건들, 그 분의 판단 줄들). 파일 · 네트워크를 만지지 않는다."""
 
-    def __init__(self, params, market_cfg, markets, state=None):
+    def __init__(self, params, market_cfg, markets, state=None, version=""):
         self.p = params
         self.mcfg = market_cfg or {}
+        self.ver = str(version)
         self.s = state if state is not None else new_state()
+        self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
+        self.s.setdefault("day_halted", "")
         self.markets = list(markets)
         for m in sorted(set(self.s["open"]) | set(self.s["pending"])):       # 종목 목록이 바뀌어도 열린 것 · 걸어 둔 것은 끝까지 본다
             if m not in self.markets:
@@ -220,6 +235,7 @@ class Pilot:
     def on_poll(self, now, quotes):
         """quotes = {종목: {'units': 호가 단들, 'trade_price', 'trade_ts'(초), 'acc'(누적 거래대금)}} — 못 읽은 종목은 없어도 된다."""
         p, s, ev = self.p, self.s, []
+        self.roll_day(now)
         live = {}
         for m in self.markets:
             qt = quotes.get(m)
@@ -236,7 +252,7 @@ class Pilot:
             hit = bool(q) and (q[1] <= od["limit"] or (q[2] is not None and q[3] is not None and q[3] > od["t_put"] and q[2] < od["limit"]))
             if hit:
                 del s["pending"][m]
-                s["open"][m] = {"style": "maker", "entry": od["limit"], "qty": p["order_krw"] / od["limit"], "t_in": now, "sig": od["sig"]}
+                s["open"][m] = {"style": "maker", "entry": od["limit"], "qty": p["order_krw"] / od["limit"], "t_in": now, "sig": od["sig"], "ver": od.get("ver", "")}
                 s["stats"]["maker_fill"] += 1
                 ev.append({"ev": "maker_fill", "m": m, "t": now, "px": od["limit"], "wait_sec": round(now - od["t_put"], 1)})
             elif now - od["t_put"] >= p["maker_wait_sec"]:
@@ -256,9 +272,13 @@ class Pilot:
             pnl = pos["qty"] * bb * (1 - p["fee"]) - cost
             del s["open"][m]
             s["cum_pnl"] += pnl
+            s["day_pnl"] += pnl
             s["stats"]["exits"] += 1
             ev.append({"ev": "exit", "m": m, "t": now, "style": pos["style"], "why": why, "px_in": pos["entry"], "px_out": bb, "pnl_krw": round(pnl, 2),
-                       "pnl_pct": round(100 * pnl / cost, 4), "hold_sec": round(now - pos["t_in"], 1), "sig": pos["sig"]})
+                       "pnl_pct": round(100 * pnl / cost, 4), "hold_sec": round(now - pos["t_in"], 1), "sig": pos["sig"], "ver": pos.get("ver", "")})
+            if s["day_pnl"] <= -p["daily_loss_cap_krw"] and s["day_halted"] != s["day"]:
+                s["day_halted"] = s["day"]
+                ev.append({"ev": "day_halt", "t": now, "day": s["day"], "day_pnl": round(s["day_pnl"], 2)})
             if not s["halted"] and s["cum_pnl"] <= -p["loss_cap_krw"]:
                 s["halted"] = True
                 ev.append({"ev": "halt", "t": now, "cum_pnl": round(s["cum_pnl"], 2)})
@@ -269,12 +289,23 @@ class Pilot:
             rows = self.decide(now, live, ev)
         return ev, rows
 
+    def roll_day(self, now):
+        """UTC 날이 바뀌었으면 그날의 횟수 · 손익을 0 으로."""
+        day = utc_day(now)
+        if day != self.s["day"]:
+            self.s["day"], self.s["day_entries"], self.s["day_pnl"] = day, 0, 0.0
+
+    def can_enter(self):
+        """새로 들어가도 되나 — 멈춤 · 그날 손실 한도 · 동시 수 · 시험 자금 · 하루 횟수."""
+        p, s = self.p, self.s
+        n_open = len(s["open"]) + len(s["pending"])
+        return not (s["halted"] or s["day_pnl"] <= -p["daily_loss_cap_krw"] or n_open >= p["max_open"]
+                    or (n_open + 1) * p["order_krw"] > p["budget_krw"] or s["day_entries"] >= p["max_entries_per_day"])
+
     # 분마다의 판단
     def decide(self, now, live, ev):
         p, s = self.p, self.s
-        day = utc_day(now)
-        if day != s["day"]:
-            s["day"], s["day_entries"] = day, 0
+        self.roll_day(now)
         rows, cands = [], []
         for m in self.markets:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
@@ -290,7 +321,7 @@ class Pilot:
                     cands.append((sc["score"], m, sc))
             rows.append(row)
         for _score, m, sc in sorted(cands, key=lambda c: (-c[0], c[1])):   # 점수 높은 순, 같으면 이름 순
-            if s["halted"] or len(s["open"]) + len(s["pending"]) >= p["max_open"] or s["day_entries"] >= p["max_entries_per_day"]:
+            if not self.can_enter():
                 break
             bb, ba = live[m][0], live[m][1]
             sig = {"score": round(sc["score"], 4), "r_bid": round(sc["r_bid"], 4), "r_ask": round(sc["r_ask"], 4), "r_share": round(sc["r_share"], 4),
@@ -299,13 +330,13 @@ class Pilot:
             s["n_entries"] += 1
             s["day_entries"] += 1
             if style == "taker":
-                s["open"][m] = {"style": "taker", "entry": ba, "qty": p["order_krw"] / ba, "t_in": now, "sig": sig}
+                s["open"][m] = {"style": "taker", "entry": ba, "qty": p["order_krw"] / ba, "t_in": now, "sig": sig, "ver": self.ver}
                 s["stats"]["taker"] += 1
-                ev.append({"ev": "entry", "m": m, "t": now, "style": "taker", "px": ba, "sig": sig})
+                ev.append({"ev": "entry", "m": m, "t": now, "style": "taker", "px": ba, "sig": sig, "ver": self.ver})
             else:
-                s["pending"][m] = {"limit": bb, "t_put": now, "sig": sig}
+                s["pending"][m] = {"limit": bb, "t_put": now, "sig": sig, "ver": self.ver}
                 s["stats"]["maker_put"] += 1
-                ev.append({"ev": "maker_put", "m": m, "t": now, "limit": bb, "sig": sig})
+                ev.append({"ev": "maker_put", "m": m, "t": now, "limit": bb, "sig": sig, "ver": self.ver})
         return rows
 
 
@@ -369,7 +400,8 @@ def summarize(ledger_path, state):
                 if e.get("ev") == "exit" and e.get("style") in by:
                     by[e["style"]].append(e)
     st = state["stats"]
-    out = ["[ob_pilot 그림자] 누적 손익 %+.0f원 · 멈춤 %s · 열린 것 %d · 걸어 둔 것 %d" % (state["cum_pnl"], "예" if state["halted"] else "아니오", len(state["open"]), len(state["pending"])),
+    out = ["[ob_pilot 그림자] 누적 손익 %+.0f원 · 그날(%s) %+.0f원 · 멈춤 %s · 열린 것 %d · 걸어 둔 것 %d" % (
+               state["cum_pnl"], state.get("day") or "-", state.get("day_pnl", 0.0), "예" if state["halted"] else "아니오", len(state["open"]), len(state["pending"])),
            "  taker 들어감 %d · maker 걸기 %d (체결 %d, 취소 %d)" % (st["taker"], st["maker_put"], st["maker_fill"], st["maker_cancel"])]
     for k in ("taker", "maker"):
         xs = by[k]
@@ -426,9 +458,11 @@ def main(argv=None):
             return 0
         markets = [m.strip() for m in a.markets.split(",") if m.strip()] or list(MARKETS)
         scored = [m for m in markets if m in (cfg.get("markets") or {})]
-        pilot = Pilot(params, cfg.get("markets"), markets, state)
-        print("[ob_pilot] 그림자(주문 없음) · 종목 %d (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 손실 한도 %d원 · 설정 %s" % (
-            len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["loss_cap_krw"], cfg.get("version", "없음")), flush=True)
+        pilot = Pilot(params, cfg.get("markets"), markets, state, version=cfg.get("version", ""))
+        print("[ob_pilot] 그림자(주문 없음) · 종목 %d (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
+              "하루 손실 한도 %d원 · 누적 손실 한도 %d원 · 시험 자금 %d원 · 설정 %s" % (
+                  len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
+                  params["daily_loss_cap_krw"], params["loss_cap_krw"], params["budget_krw"], cfg.get("version", "없음")), flush=True)
         stop = {"now": False}
         old_handlers = {sg: signal.signal(sg, lambda *_: stop.update(now=True)) for sg in (signal.SIGTERM, signal.SIGINT)}
         n_poll = n_err = 0
@@ -449,7 +483,7 @@ def main(argv=None):
             if events or rows:
                 save_json(state_path, pilot.s)
             for e in events:
-                if e["ev"] in ("entry", "maker_fill", "exit", "halt"):
+                if e["ev"] in ("entry", "maker_fill", "exit", "halt", "day_halt"):
                     print("[ob_pilot] %s" % json.dumps(e, ensure_ascii=False), flush=True)
             n_poll += 1
             if t0 - last_beat >= 600:
