@@ -69,12 +69,35 @@ class Values(unittest.TestCase):
 
     def test_traded_value_survives_the_daily_reset_and_a_missed_read(self):
         s = ob.Series(1000)
-        s.add(0.0, (1, 1, 1, 1, 1, 2), 900.0)
-        s.add(5.0, (1, 1, 1, 1, 1, 2), None)                                                              # 현재가를 못 읽은 읽기
-        s.add(10.0, (1, 1, 1, 1, 1, 2), 1000.0)
-        s.add(15.0, (1, 1, 1, 1, 1, 2), 40.0)                                                             # 날이 바뀌어 누적이 0 부터 다시 — 새 값 전체를 더한다
+        t0 = 86400 - 10.0                                                                                 # UTC 0시 10초 전
+        s.add(t0, (1, 1, 1, 1, 1, 2), 900.0)
+        s.add(t0 + 3, (1, 1, 1, 1, 1, 2), None)                                                           # 현재가를 못 읽은 읽기
+        s.add(t0 + 6, (1, 1, 1, 1, 1, 2), 1000.0)
+        s.add(t0 + 15, (1, 1, 1, 1, 1, 2), 40.0)                                                          # 0시를 넘어 누적이 0 부터 다시 — 새 값 전체를 더한다
         self.assertAlmostEqual(s.q[-1][7], 100.0 + 40.0)
         self.assertAlmostEqual(s.q[1][7], 0.0)
+        self.assertEqual([r[8] for r in s.q], [True, False, True, True])                                  # 읽기마다 새로 받았나
+
+    def test_a_late_stale_response_on_the_same_day_is_not_counted(self):
+        """제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가 9,999,999 의 거래로 세어졌다."""
+        s = ob.Series(1000)
+        s.add(100.0, (1, 1, 1, 1, 1, 2), 10000000.0)
+        s.add(105.0, (1, 1, 1, 1, 1, 2), 9999999.0)
+        self.assertAlmostEqual(s.q[-1][7], 0.0)
+        self.assertFalse(s.q[-1][8])
+        s.add(110.0, (1, 1, 1, 1, 1, 2), 10000500.0)                                                     # 다음 응답은 버린 값이 아니라 마지막으로 받은 값과 견준다
+        self.assertAlmostEqual(s.q[-1][7], 500.0)
+
+    def test_no_traded_value_when_the_ticker_was_not_read(self):
+        """제3세션 12/18: 현재가를 못 읽은 읽기에서 30분 거래대금이 0 으로 계산될 수 있었다 → 그 분은 값을 내지 않는다."""
+        s = ob.Series(200)
+        s.add(0.0, (100.0, 200.0, 30.0, 10.0, 99.0, 100.0), 1000.0)
+        s.add(60.0, (150.0, 100.0, 60.0, 20.0, 99.0, 100.0), None)
+        self.assertIsNone(s.features(60.0, 60, 10))
+        s2 = ob.Series(200)
+        s2.add(0.0, (100.0, 200.0, 30.0, 10.0, 99.0, 100.0), None)
+        s2.add(60.0, (150.0, 100.0, 60.0, 20.0, 99.0, 100.0), 1500.0)
+        self.assertIsNone(s2.features(60.0, 60, 10))                                                     # 30분 전 쪽을 못 읽었어도
 
     def test_pct_rank_and_score(self):
         q = [0.0, 1.0, 1.0, 3.0, 5.0]
@@ -103,9 +126,9 @@ class Config(unittest.TestCase):
         self.assertEqual(len(ob.MARKETS), 10)
 
     def test_bad_configs_are_refused(self):
-        ok = {"markets": {"KRW-AAA": MC}, "pilot": {"order_krw": 20000}, "depth_unit": "krw"}
+        ok = {"markets": {"KRW-AAA": MC}, "pilot": {"max_open": 3, "loss_cap_krw": 30000}, "depth_unit": "krw"}   # 사용자의 둘째 단계까지는 된다
         p = ob.check_config(ok)
-        self.assertEqual((p["order_krw"], p["depth_unit"]), (20000, "krw"))
+        self.assertEqual((p["max_open"], p["loss_cap_krw"], p["depth_unit"]), (3, 30000, "krw"))
         for bad in ({"depth_unit": "coins"},
                     {"markets": {"KRW-AAA": dict(MC, bid_chg_q=[1.0, 0.0])}},
                     {"markets": {"KRW-AAA": dict(MC, score_cuts=[0.9, 0.4])}},
@@ -113,6 +136,11 @@ class Config(unittest.TestCase):
                     {"pilot": {"order_size": 1}},
                     {"pilot": {"order_krw": 5100}},                                                        # 손절 뒤 최소 주문 금액 아래
                     {"pilot": {"max_open": 0}},
+                    {"pilot": {"order_krw": 20000}},                                                       # 제3세션 12/18: 설정으로 한도를 넓힐 수 있었다
+                    {"pilot": {"max_open": 4}},
+                    {"pilot": {"loss_cap_krw": 30001}},
+                    {"pilot": {"budget_krw": 200000}},
+                    {"pilot": {"max_entries_per_day": 61}},
                     {"pilot": {"daily_loss_cap_krw": 0}},
                     {"pilot": {"budget_krw": 5000}}):
             with self.assertRaises(ValueError):
@@ -183,7 +211,7 @@ class Trading(unittest.TestCase):
         ev, _ = p.on_poll(t + 10, dict(hold, **{"KRW-BBB": quote(99.0, 101.0, trade_price=99.5, trade_ts=t - 1)}))
         self.assertEqual(ev, [])                                                                           # 걸기 전의 체결
         ev, _ = p.on_poll(t + 15, dict(hold, **{"KRW-BBB": quote(99.5, 100.5, trade_price=99.5, trade_ts=t + 12)}))
-        self.assertEqual((ev[0]["ev"], ev[0]["px"], ev[0]["wait_sec"]), ("maker_fill", 100.0, 15.0))       # 건 뒤에 우리 값 아래에서 체결
+        self.assertEqual((ev[0]["ev"], ev[0]["px"], ev[0]["wait_sec"], ev[0]["by"]), ("maker_fill", 100.0, 12.0, "trade"))   # 건 뒤 12초에 우리 값 아래에서 체결
         self.assertEqual(p.s["open"]["KRW-BBB"]["style"], "maker")
         self.assertEqual((p.s["stats"]["maker_put"], p.s["stats"]["maker_fill"]), (1, 1))
 
@@ -288,6 +316,66 @@ class Trading(unittest.TestCase):
         p = ob.Pilot(dict(PARAMS), {}, ["KRW-AAA"], st)
         self.assertEqual((p.s["day_pnl"], p.s["day_halted"]), (0.0, ""))
 
+    def test_a_maker_order_cannot_fill_after_its_wait(self):
+        """제3세션 12/18: 60초 주문이 65 · 180초 뒤의 가격으로 체결됐다."""
+        ms = ["KRW-AAA", "KRW-BBB"]
+        p = self.make(ms)
+        t = warm(p, ms)
+        p.on_poll(t, signal_quotes(ms, t))                                                                  # BBB 는 maker, 100.0 에 걸림
+        ev, _ = p.on_poll(t + 65, {"KRW-BBB": quote(99.0, 99.5, trade_price=99.0, trade_ts=t + 64)})       # 늦은 읽기: 이제야 가격이 내려옴
+        self.assertEqual([(e["ev"], e.get("why")) for e in ev], [("maker_cancel", "timeout")])
+        self.assertNotIn("KRW-BBB", p.s["open"])
+        p2 = self.make(ms)
+        t = warm(p2, ms)
+        p2.on_poll(t, signal_quotes(ms, t))
+        ev, _ = p2.on_poll(t + 65, {"KRW-BBB": quote(100.5, 101.0, trade_price=99.5, trade_ts=t + 10)})    # 늦게 읽었지만 체결은 기다리는 시간(검사는 20초) 안에 났다
+        self.assertEqual((ev[0]["ev"], ev[0]["by"], ev[0]["wait_sec"]), ("maker_fill", "trade", 10.0))
+        self.assertEqual(p2.s["open"]["KRW-BBB"]["t_in"], t + 10)
+        p3 = self.make(ms)
+        t = warm(p3, ms)
+        p3.on_poll(t, signal_quotes(ms, t))
+        ev, _ = p3.on_poll(t + 65, {"KRW-BBB": quote(100.5, 101.0, trade_price=99.5, trade_ts=t + 30)})    # 체결이 기다리는 시간 뒤(30초)
+        self.assertEqual(ev[0]["ev"], "maker_cancel")
+
+    def test_halt_withdraws_waiting_orders_at_once(self):
+        """제3세션 12/18: 누적 손실 한도로 멈춘 뒤에도 걸어 둔 주문이 체결돼 새 포지션이 생겼다."""
+        ms = ["KRW-AAA", "KRW-BBB"]
+        p = self.make(ms, loss_cap_krw=50)
+        t = warm(p, ms)
+        p.on_poll(t, signal_quotes(ms, t))                                                                  # AAA taker, BBB maker
+        ev, _ = p.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0), "KRW-BBB": quote(100.0, 101.0)})          # AAA 손절 → 멈춤
+        self.assertEqual([e["ev"] for e in ev], ["exit", "halt", "maker_cancel"])
+        self.assertEqual(ev[-1]["why"], "halt")
+        ev, _ = p.on_poll(t + 10, {"KRW-BBB": quote(99.0, 99.5)})                                          # 가격이 내려와도
+        self.assertEqual(ev, [])
+        self.assertEqual(p.s["open"], {})
+        p2 = self.make(ms, daily_loss_cap_krw=50)                                                          # 그날 한도도 같다
+        t = warm(p2, ms)
+        p2.on_poll(t, signal_quotes(ms, t))
+        ev, _ = p2.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0), "KRW-BBB": quote(100.0, 101.0)})
+        self.assertEqual([e["ev"] for e in ev], ["exit", "day_halt", "maker_cancel"])
+
+    def test_an_exact_one_percent_move_is_not_missed(self):
+        """제3세션 12/18: 1.100 → 1.111 (정확히 +1%) 가 소수 오차로 목표 미달이 됐다."""
+        p = dict(PARAMS)
+        self.assertEqual(ob.exit_reason(1.111, 1.100, 0, p), "target")
+        self.assertEqual(ob.exit_reason(1.089, 1.100, 0, p), "stop")                                       # 정확히 −1%
+        self.assertIsNone(ob.exit_reason(1.1109, 1.100, 0, p))
+        self.assertEqual(ob.exit_reason(1.105, 1.100, 1800, dict(p, hold_sec=1800)), "time")
+        self.assertGreater(1.100 * 1.01, 1.111)                                                            # 고치기 전의 비교라면 놓쳤다
+
+    def test_the_same_signal_goes_to_both_books(self):
+        """제3세션 12/18: 번갈아 쓰면 방식의 차이와 시점의 차이가 섞인다 → taker · maker 장부에 같은 신호를 함께."""
+        books = {b: ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ["KRW-AAA"], style=b) for b in ob.BOOKS}
+        t = 0.0
+        for b in ob.BOOKS:
+            t = warm(books[b], ["KRW-AAA"])
+        q = signal_quotes(["KRW-AAA"], t)
+        evs = {b: books[b].on_poll(t, q)[0] for b in ob.BOOKS}
+        self.assertEqual([(e["ev"], e.get("style")) for e in evs["taker"]], [("entry", "taker")])
+        self.assertEqual([e["ev"] for e in evs["maker"]], ["maker_put"])
+        self.assertEqual(evs["taker"][0]["sig"], evs["maker"][0]["sig"])
+
     def test_open_positions_are_followed_even_if_the_market_list_changes(self):
         st = ob.new_state()
         st["open"]["KRW-OLD"] = {"style": "taker", "entry": 100.0, "qty": 100.0, "t_in": 0.0, "sig": {}}
@@ -386,11 +474,13 @@ class Program(unittest.TestCase):
             rc, out = self.run_main(["--max-polls", "3", "--markets", "KRW-AAA"], {"OB_PILOT_MODE": "SHADOW", "OB_PILOT_STATE_DIR": td}, fetch=fetch)
             self.assertEqual(rc, 0)
             self.assertIn("못 읽음", out)
-            with open(os.path.join(td, ob.STATE_NAME), encoding="utf-8") as f:
-                st = json.load(f)
-            self.assertEqual((st["open"], st["cum_pnl"], st["halted"]), ({}, 0.0, False))
+            for b in ob.BOOKS:
+                with open(os.path.join(td, ob.STATE_FMT % b), encoding="utf-8") as f:
+                    st = json.load(f)
+                self.assertEqual((st["open"], st["cum_pnl"], st["halted"]), ({}, 0.0, False))
             rc, out = self.run_main(["--status"], {"OB_PILOT_MODE": "SHADOW", "OB_PILOT_STATE_DIR": td})
-            self.assertIn("누적 손익 +0원", out)
+            self.assertIn("[ob_pilot 그림자 taker] 누적 손익 +0원", out)
+            self.assertIn("[ob_pilot 그림자 maker]", out)
 
     def test_fetch_merges_orderbook_and_ticker_and_tolerates_a_ticker_failure(self):
         def get(url):

@@ -24,6 +24,8 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   · bot.py 가 돌고 있다 — bot.py 는 자기가 사지 않은 코인을 '유령 포지션' 으로 넘겨받아 팔기 때문이다(나오는 매도는 막지 않는다)
   · 계좌에 그 코인이 이미 DUST_KRW(1,000원)어치 이상 있다 — 시범 것이 아닌 코인과 섞지 않는다
   · 원화가 모자라다
+  · 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC 의 기존 10종목(급락 연구의 검증 구간) — 고문이 허락하면 설정 pilot.blind_ok = true
+  설정이 실주문 최대(LIVE_MAX: 1회 1만 원 · 동시 3 · 누적 3만 원 · 그날 1만 원 · 시험 자금 10만 원 · 하루 60번)를 넘으면 시작하지 않는다.
 
 주문 안전 (H3 실행기와 같은 원칙)
   · 주문마다 새 번호(identifier)를 쓰고, 보내기 '전에' 상태 파일에 적고 저장한다. 같은 주문을 다시 보내지 않는다.
@@ -46,7 +48,17 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "trend"))
+
+
+def _h3_dir():
+    """h3_executor.py 가 있는 폴더: OB_PILOT_H3_DIR → 저장소 안(../../trend) → 서버의 봇 폴더. 저장소 밖에 따로 내려받아 둔 경우에도 찾게."""
+    for d in (os.environ.get("OB_PILOT_H3_DIR") or "", str(HERE.parents[1] / "trend"), "/home/ubuntu/bot/trend"):
+        if d and os.path.exists(os.path.join(d, "h3_executor.py")):
+            return d
+    raise ImportError("h3_executor.py 를 찾지 못했다 — OB_PILOT_H3_DIR 로 그 폴더를 알려 준다")
+
+
+sys.path.insert(0, _h3_dir())
 import h3_executor as hx  # noqa: E402  (주문 · 서명 · 체결 집계 · bot.py 확인 · 텔레그램)
 
 STATE_NAME, LEDGER_NAME, STOP_NAME = "state_live.json", "ledger_live.jsonl", "STOP"
@@ -55,7 +67,29 @@ CONFIRM_TRIES, CONFIRM_GAP = 10, 0.5            # 보낸 직후 체결 조회: 0
 DUST_KRW = 1000
 ALERT_GAP_SEC = 3600
 SELL_RETRY_SEC = 60                             # 매도가 거절 · 체결 0 으로 끝나면 이만큼 뒤에 새 번호로 다시
+TOL = 1e-9                                      # 문턱 비교의 상대 여유(ob_pilot 과 같다 — 정확히 +1% 에 닿은 것을 놓치지 않게)
+LIVE_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 실주문이 따로 지키는 최대
+            "budget_krw": 100000, "max_entries_per_day": 60}                                         # (ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
+BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")
+BLIND_FROM, BLIND_UNTIL = 1798070400, 1799884800   # 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC: 기존 10종목의 급락 연구 검증 구간(고문 12/09 ⑨ B).
+                                                   # 이 동안 이 종목들은 사지 않는다 — 고문이 허락하면 설정의 pilot.blind_ok = true
 GLOBAL_SKIPS = ("halted", "day_cap", "max_open", "budget", "day_entries", "unresolved", "stop_file", "bot_running", "account_error")
+
+
+def exit_reason(bb, entry, held_sec, p):
+    """ob_pilot.exit_reason 과 같다: 'target' | 'stop' | 'time' | None. 문턱은 TOL 만큼 넉넉히."""
+    if bb >= entry * (1 + p["target"]) * (1 - TOL):
+        return "target"
+    if bb <= entry * (1 - p["stop"]) * (1 + TOL):
+        return "stop"
+    if held_sec >= p["hold_sec"]:
+        return "time"
+    return None
+
+
+def over_limits(params):
+    """실주문이 따로 지키는 최대를 넘는 설정 이름들."""
+    return sorted(k for k, cap in LIVE_MAX.items() if params.get(k, 0) > cap)
 
 
 def utc_day(ts):
@@ -146,6 +180,8 @@ class LiveTrader(object):
         if pids:
             self.alert("bot", "bot.py 가 돌고 있어(pid %s) 사지 않는다 — 시범이 산 코인을 봇이 넘겨받아 판다. 끄려면: sudo systemctl stop upbit-bot" % pids, now)
             return False, "bot_running"
+        if market in BLIND_MARKETS and BLIND_FROM <= now < BLIND_UNTIL and not p.get("blind_ok"):
+            return False, "blind"
         q = quotes.get(market)
         if not q:
             return False, "no_quote"
@@ -353,8 +389,7 @@ class LiveTrader(object):
                     self.alert("noquote_" + m, "%s 시세를 못 읽어 나오지 못하고 있다" % m, now)
                 continue
             bb = q[0]
-            why = ("target" if bb >= pos["entry"] * (1 + p["target"]) else "stop" if bb <= pos["entry"] * (1 - p["stop"])
-                   else "time" if now - pos["t_in"] >= p["hold_sec"] else None)
+            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p)
             if why is None:
                 continue
             try:
@@ -416,6 +451,9 @@ class LiveTrader(object):
 # ---------------------------------------------------------------- 만들기 · 사람이 쓰는 것
 def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_pids=None, sleep=time.sleep):
     """→ (LiveTrader, "") 또는 (None, 까닭). 키는 환경변수 → OB_PILOT_ENV_FILE 순으로 찾는다. 값은 찍지 않는다."""
+    bad = over_limits(params)
+    if bad:
+        return None, "실주문 최대를 넘는 설정: %s (1회 1만 원 · 동시 3 · 누적 3만 원 · 그날 1만 원 · 시험 자금 10만 원 · 하루 60번까지)" % ", ".join(bad)
     env = dict(os.environ if environ is None else environ)
     hx.load_env_file(env.get("OB_PILOT_ENV_FILE") or "/home/ubuntu/bot/.env", env)
     if exchange is None:

@@ -22,7 +22,7 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
      30분 전 표본이 없거나(막 시작함 · 끊김) 지금 표본이 낡았으면 그 분은 값을 내지 않는다.
   3) 설정 파일(아래)이 그 종목의 분위 표를 주면 순위(0 ~ 1)로 바꿔 호가 점수 = 순위(bid_chg) − 순위(ask_chg) + 순위(share5),
      점수가 score_cuts[1] 을 넘으면 '위 3분의 1', value30 ≥ busy_cut 이면 '거래 많음' 이다. 설정에 없는 종목은 값만 적는다(모으기).
-  4) '거래 많음 × 위 3분의 1' 인 종목에 가상으로 들어간다. 들어가는 법은 번갈아 둘:
+  4) '거래 많음 × 위 3분의 1' 인 종목에 가상으로 들어간다. 같은 신호를 두 장부에 함께 적는다(제3세션 12/18 — 방식의 차이를 시점의 차이와 가르려고):
        taker  매도 1호가에 바로 산다.
        maker  매수 1호가에 걸어 둔다. maker_wait_sec 안에 **가격이 우리 값을 뚫고 내려갔을 때만** 체결로 친다
               (매도 1호가 ≤ 우리 값, 또는 건 뒤의 체결가 < 우리 값). 우리 값에서 난 체결은 줄의 앞뒤를 몰라 치지 않는다 — 보수적이다.
@@ -47,8 +47,8 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   판단은 1분마다인가. 다르면 여기와 설정의 꼴을 고친다.
 
 파일 (OB_PILOT_STATE_DIR, 기본 ~/ob_pilot_state)
-  state_shadow.json        열린 가상 포지션, 걸어 둔 가상 주문, 누적 손익, 세는 값. 다시 띄우면 이어 간다.
-  ledger_shadow.jsonl      가상 매매의 사건(들어감 · 걸어 둠 · 체결 · 취소 · 나옴 · 멈춤) 한 줄씩.
+  state_shadow_taker.json · state_shadow_maker.json   장부마다 열린 가상 포지션, 걸어 둔 가상 주문, 누적 손익, 세는 값. 다시 띄우면 이어 간다.
+  ledger_shadow_taker.jsonl · ledger_shadow_maker.jsonl  가상 매매의 사건(들어감 · 걸어 둠 · 체결 · 취소 · 나옴 · 멈춤) 한 줄씩.
   decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보는 데 쓴다). keep_days 지난 파일은 지운다.
 
 환경변수
@@ -90,12 +90,17 @@ DEFAULTS = {
     "maker_wait_sec": 60,          # 걸어 둔 주문을 기다리는 시간
     "fee": 0.0005,                 # 한쪽 수수료
     "max_spread_pct": 0.5,         # 호가 차이(%)가 이보다 크면 들어가지 않는다
+    "blind_ok": False,             # 실주문: 2026-12-24 ~ 2027-01-13 기존 10종목(급락 연구 검증 구간)에서도 사도 되나. 고문이 정한다(ob_live)
     "poll_sec": 5, "window_sec": 1800, "gap_tol_sec": 20,
     "depth_levels": 15, "top_levels": 5, "depth_unit": "size",
     "keep_days": 14,
 }
 MIN_ORDER_KRW = 5000               # 업비트 최소 주문 금액. −stop 뒤에도 이 위여야 팔 수 있다
-STATE_NAME, LEDGER_NAME = "state_shadow.json", "ledger_shadow.jsonl"
+TOL = 1e-9                         # 문턱 비교의 상대 여유: 1.1 × 1.01 = 1.1110000000000002 같은 소수 오차로 정확히 닿은 것을 놓치지 않게(연구의 #656 과 같은 고침)
+HARD_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 설정 파일로도 넘을 수 없는 값.
+            "budget_krw": 100000, "max_entries_per_day": 60}                                         # 사용자가 정한 둘째 단계(동시 3 · 누적 3만 원)까지만. 넘기려면 코드를 고친다
+BOOKS = ("taker", "maker")         # 같은 신호를 두 장부에 함께 적는다: 매도 1호가에 바로 산 것 / 매수 1호가에 걸어 둔 것
+STATE_FMT, LEDGER_FMT = "state_shadow_%s.json", "ledger_shadow_%s.jsonl"
 
 
 # ---------------------------------------------------------------- 값
@@ -118,15 +123,28 @@ class Series:
         self.q = deque()
         self.cumv = 0.0
         self.last_acc = None
+        self.last_acc_ts = None
 
     def add(self, ts, sums, acc_value):
-        """acc_value = 현재가의 누적 거래대금(UTC 0시부터). 줄었으면 날이 바뀐 것이라 새 값 전체를 더한다. None 이면 이번에는 못 읽은 것."""
+        """acc_value = 현재가의 누적 거래대금(UTC 0시부터). None 이면 이번에는 못 읽은 것.
+        늘었으면 그 차를 더한다. 줄었으면: UTC 날이 바뀌었으면 새 값 전체를 더하고(0시에 0 부터 다시 센다),
+        같은 날이면 늦게 도착한 옛 응답으로 보고 버린다(제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가 9,999,999 의 거래로 세어졌다).
+        표본마다 이번 읽기에서 거래대금을 새로 받았는지(fresh)를 적는다 — 30분 거래대금은 양 끝이 모두 새로 받은 값일 때만 낸다."""
+        fresh = False
         if acc_value is not None:
-            if self.last_acc is not None:
+            if self.last_acc is None:
+                fresh = True
+            else:
                 d = acc_value - self.last_acc
-                self.cumv += d if d >= 0 else acc_value
-            self.last_acc = acc_value
-        self.q.append((ts,) + tuple(sums) + (self.cumv,))
+                if d >= 0:
+                    self.cumv += d
+                    fresh = True
+                elif utc_day(ts) != utc_day(self.last_acc_ts):
+                    self.cumv += acc_value
+                    fresh = True
+            if fresh:
+                self.last_acc, self.last_acc_ts = acc_value, ts
+        self.q.append((ts,) + tuple(sums) + (self.cumv, fresh))
         while self.q and self.q[0][0] < ts - self.keep:
             self.q.popleft()
 
@@ -151,6 +169,8 @@ class Series:
         if then is None or (now - window_sec) - then[0] > gap_tol_sec:
             return None
         if then[1] <= 0 or then[2] <= 0 or cur[3] + cur[4] <= 0:
+            return None
+        if not (cur[8] and then[8]):                                     # 어느 한쪽에서 현재가를 못 읽었다 → 거래대금을 0 으로 치지 않고 그 분은 건너뛴다
             return None
         return {"bid_chg": cur[1] / then[1] - 1, "ask_chg": cur[2] / then[2] - 1, "share5": cur[3] / (cur[3] + cur[4]),
                 "value30": cur[7] - then[7], "bid_sum": cur[1], "ask_sum": cur[2], "bb": cur[5], "ba": cur[6]}
@@ -198,6 +218,9 @@ def check_config(cfg):
         if k not in DEFAULTS:
             raise ValueError("pilot 의 %s: 모르는 이름" % k)
         p[k] = v
+    for k, cap in HARD_MAX.items():
+        if p[k] > cap:
+            raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(사용자가 정한 둘째 단계까지만 — 넘기려면 코드를 고친다)" % (k, p[k], cap))
     if p["order_krw"] * (1 - p["stop"]) * (1 - 0.02) < MIN_ORDER_KRW:      # 손절 값에서 2% 더 밀려도 최소 주문 금액 위
         raise ValueError("order_krw 가 작다: 손절 뒤에 최소 주문 금액(%d원) 아래로 내려갈 수 있다" % MIN_ORDER_KRW)
     if p["max_spread_pct"] <= 0:
@@ -209,6 +232,17 @@ def check_config(cfg):
     if p["max_open"] < 1 or p["poll_sec"] <= 0 or p["window_sec"] <= 0:
         raise ValueError("max_open · poll_sec · window_sec 는 0 보다 커야 한다")
     return p
+
+
+def exit_reason(bb, entry, held_sec, p):
+    """매수 1호가 bb · 들어간 값 entry · 들고 있은 시간 → 'target' | 'stop' | 'time' | None. 문턱은 TOL 만큼 넉넉히 본다(정확히 닿은 것을 놓치지 않게)."""
+    if bb >= entry * (1 + p["target"]) * (1 - TOL):
+        return "target"
+    if bb <= entry * (1 - p["stop"]) * (1 + TOL):
+        return "stop"
+    if held_sec >= p["hold_sec"]:
+        return "time"
+    return None
 
 
 # ---------------------------------------------------------------- 가상 매매
@@ -225,8 +259,10 @@ def utc_day(ts):
 class Pilot:
     """그림자 실행기의 몸통. on_poll(now, quotes) 를 poll 마다 부른다 → (가상 매매 사건들, 그 분의 판단 줄들). 파일 · 네트워크를 만지지 않는다."""
 
-    def __init__(self, params, market_cfg, markets, state=None, version=""):
+    def __init__(self, params, market_cfg, markets, state=None, version="", style=None):
+        """style = 'taker' | 'maker' 면 그 장부는 그 방식으로만 들어간다. None 이면 번갈아(예전 방식 — 검사용)."""
         self.p = params
+        self.style = style
         self.mcfg = market_cfg or {}
         self.ver = str(version)
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
@@ -256,26 +292,32 @@ class Pilot:
             self.series[m].add(now, sums[:6], qt.get("acc"))
             live[m] = (sums[4], sums[5], qt.get("trade_price"), qt.get("trade_ts"))
         self.last_quotes, self.decided = live, False
-        for m in sorted(s["pending"]):                                   # 걸어 둔 가상 주문: 뚫렸으면 체결, 시간이 지나면 취소
+        if s["pending"] and not self.can_hold_orders():                  # 멈췄거나 그날 한도에 닿았다 → 걸어 둔 것을 거둔다(실주문이라면 취소)
+            self.cancel_pending(now, live, ev, "halt")
+        for m in sorted(s["pending"]):                                   # 걸어 둔 가상 주문: 기다리는 시간 안에 뚫렸으면 체결, 시간이 지나면 취소
             od = s["pending"][m]
             q = live.get(m)
-            hit = bool(q) and (q[1] <= od["limit"] or (q[2] is not None and q[3] is not None and q[3] > od["t_put"] and q[2] < od["limit"]))
-            if hit:
+            age, wait = now - od["t_put"], p["maker_wait_sec"]
+            # 시간이 지난 뒤의 가격으로는 체결로 치지 않는다(제3세션 12/18: 60초 주문이 65 · 180초 뒤 가격으로 체결됐다).
+            # 지금의 매도 1호가는 기다리는 시간 안에 읽었을 때만, 체결 증거(우리 값 아래의 마지막 체결)는 그 체결 시각이 기다리는 시간 안일 때만 센다.
+            by_book = age <= wait and bool(q) and q[1] <= od["limit"]
+            by_trade = bool(q) and q[2] is not None and q[3] is not None and od["t_put"] < q[3] <= od["t_put"] + wait and q[2] < od["limit"]
+            if by_book or by_trade:
+                t_fill = now if by_book else q[3]
                 del s["pending"][m]
-                s["open"][m] = {"style": "maker", "entry": od["limit"], "qty": p["order_krw"] / od["limit"], "t_in": now, "sig": od["sig"], "ver": od.get("ver", "")}
+                s["open"][m] = {"style": "maker", "entry": od["limit"], "qty": p["order_krw"] / od["limit"], "t_in": t_fill, "sig": od["sig"], "ver": od.get("ver", "")}
                 s["stats"]["maker_fill"] += 1
-                ev.append({"ev": "maker_fill", "m": m, "t": now, "px": od["limit"], "wait_sec": round(now - od["t_put"], 1)})
-            elif now - od["t_put"] >= p["maker_wait_sec"]:
+                ev.append({"ev": "maker_fill", "m": m, "t": now, "px": od["limit"], "wait_sec": round(t_fill - od["t_put"], 1), "by": "book" if by_book else "trade"})
+            elif age >= wait:
                 del s["pending"][m]
                 s["stats"]["maker_cancel"] += 1
-                ev.append({"ev": "maker_cancel", "m": m, "t": now, "limit": od["limit"], "bb": q[0] if q else None, "ba": q[1] if q else None})
+                ev.append({"ev": "maker_cancel", "m": m, "t": now, "why": "timeout", "limit": od["limit"], "bb": q[0] if q else None, "ba": q[1] if q else None})
         for m in sorted(s["open"]):                                      # 열린 가상 포지션: 매수 1호가로 나온다
             q = live.get(m)
             if not q:
                 continue
             pos, bb = s["open"][m], q[0]
-            why = ("target" if bb >= pos["entry"] * (1 + p["target"]) else "stop" if bb <= pos["entry"] * (1 - p["stop"])
-                   else "time" if now - pos["t_in"] >= p["hold_sec"] else None)
+            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p)
             if why is None:
                 continue
             cost = pos["qty"] * pos["entry"] * (1 + p["fee"])
@@ -292,6 +334,8 @@ class Pilot:
             if not s["halted"] and s["cum_pnl"] <= -p["loss_cap_krw"]:
                 s["halted"] = True
                 ev.append({"ev": "halt", "t": now, "cum_pnl": round(s["cum_pnl"], 2)})
+            if s["pending"] and not self.can_hold_orders():                  # 한도에 닿은 바로 그 읽기에서 걸어 둔 것을 거둔다
+                self.cancel_pending(now, live, ev, "halt")
         rows = []
         minute = int(now // 60)
         if minute != s["last_minute"]:
@@ -305,6 +349,17 @@ class Pilot:
         day = utc_day(now)
         if day != self.s["day"]:
             self.s["day"], self.s["day_entries"], self.s["day_pnl"] = day, 0, 0.0
+
+    def can_hold_orders(self):
+        """걸어 둔 주문을 그대로 둬도 되나 — 멈춤 · 그날 손실 한도에 닿지 않았을 때만."""
+        return not (self.s["halted"] or self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"])
+
+    def cancel_pending(self, now, live, ev, why):
+        for m in sorted(self.s["pending"]):
+            od = self.s["pending"].pop(m)
+            q = live.get(m)
+            self.s["stats"]["maker_cancel"] += 1
+            ev.append({"ev": "maker_cancel", "m": m, "t": now, "why": why, "limit": od["limit"], "bb": q[0] if q else None, "ba": q[1] if q else None})
 
     def can_enter(self):
         """새로 들어가도 되나 — 멈춤 · 그날 손실 한도 · 동시 수 · 시험 자금 · 하루 횟수."""
@@ -343,7 +398,7 @@ class Pilot:
                 continue
             sig = {"score": round(sc["score"], 4), "r_bid": round(sc["r_bid"], 4), "r_ask": round(sc["r_ask"], 4), "r_share": round(sc["r_share"], 4),
                    "spread_pct": round(100 * (ba - bb) / ((ba + bb) / 2), 4)}
-            style = "taker" if s["n_entries"] % 2 == 0 else "maker"
+            style = self.style or ("taker" if s["n_entries"] % 2 == 0 else "maker")
             s["n_entries"] += 1
             s["day_entries"] += 1
             if style == "taker":
@@ -404,7 +459,7 @@ def prune_decisions(state_dir, now, keep_days):
             os.remove(os.path.join(state_dir, fn))
 
 
-def summarize(ledger_path, state):
+def summarize(ledger_path, state, book=""):
     """장부 → 요약 글 한 덩이."""
     by = {"taker": [], "maker": []}
     if os.path.exists(ledger_path):
@@ -417,7 +472,8 @@ def summarize(ledger_path, state):
                 if e.get("ev") == "exit" and e.get("style") in by:
                     by[e["style"]].append(e)
     st = state["stats"]
-    out = ["[ob_pilot 그림자] 누적 손익 %+.0f원 · 그날(%s) %+.0f원 · 멈춤 %s · 열린 것 %d · 걸어 둔 것 %d" % (
+    out = ["[ob_pilot 그림자%s] 누적 손익 %+.0f원 · 그날(%s) %+.0f원 · 멈춤 %s · 열린 것 %d · 걸어 둔 것 %d" % (
+               (" " + book) if book else "",
                state["cum_pnl"], state.get("day") or "-", state.get("day_pnl", 0.0), "예" if state["halted"] else "아니오", len(state["open"]), len(state["pending"])),
            "  taker 들어감 %d · maker 걸기 %d (체결 %d, 취소 %d)" % (st["taker"], st["maker_put"], st["maker_fill"], st["maker_cancel"])]
     for k in ("taker", "maker"):
@@ -445,14 +501,18 @@ def main(argv=None):
     state_dir = os.path.expanduser(os.environ.get("OB_PILOT_STATE_DIR", "~/ob_pilot_state"))
     cfg_path = os.path.expanduser(os.environ.get("OB_PILOT_CONFIG", os.path.join(state_dir, "score.json")))
     os.makedirs(state_dir, exist_ok=True)
-    state_path, ledger_path = os.path.join(state_dir, STATE_NAME), os.path.join(state_dir, LEDGER_NAME)
-    state = new_state()
-    if os.path.exists(state_path):
-        with open(state_path, encoding="utf-8") as f:
-            state = json.load(f)
+    state_paths = {b: os.path.join(state_dir, STATE_FMT % b) for b in BOOKS}
+    ledger_paths = {b: os.path.join(state_dir, LEDGER_FMT % b) for b in BOOKS}
+    states = {}
+    for b in BOOKS:
+        states[b] = new_state()
+        if os.path.exists(state_paths[b]):
+            with open(state_paths[b], encoding="utf-8") as f:
+                states[b] = json.load(f)
     live_exists = os.path.exists(os.path.join(state_dir, "state_live.json"))
     if a.status:
-        print(summarize(ledger_path, state))
+        for b in BOOKS:
+            print(summarize(ledger_paths[b], states[b], b))
         if live_exists:
             import ob_live
             print(ob_live.summary(state_dir))
@@ -477,9 +537,10 @@ def main(argv=None):
         return 2
     try:
         if a.reset_halt:
-            state["halted"] = False
-            save_json(state_path, state)
-            print("[ob_pilot] 그림자 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % state["cum_pnl"], flush=True)
+            for b in BOOKS:
+                states[b]["halted"] = False
+                save_json(state_paths[b], states[b])
+                print("[ob_pilot] 그림자 %s 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % (b, states[b]["cum_pnl"]), flush=True)
             if live_exists:
                 import ob_live
                 print("[ob_pilot] 실주문 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % ob_live.reset_halt(state_dir), flush=True)
@@ -498,7 +559,8 @@ def main(argv=None):
                 return 2
         markets = [m.strip() for m in a.markets.split(",") if m.strip()] or list(MARKETS)
         scored = [m for m in markets if m in (cfg.get("markets") or {})]
-        pilot = Pilot(params, cfg.get("markets"), markets, state, version=cfg.get("version", ""))
+        pilots = {b: Pilot(params, cfg.get("markets"), markets, states[b], version=cfg.get("version", ""), style=b) for b in BOOKS}
+        lead = pilots[BOOKS[0]]                                          # 판단 줄 · 실주문에 넘길 신호는 이 장부에서(값은 두 장부가 같다)
         print("[ob_pilot] %s · 종목 %d (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
               "하루 손실 한도 %d원 · 누적 손실 한도 %d원 · 시험 자금 %d원 · 설정 %s" % (
                   "실주문(LIVE) + 그림자" if trader else "그림자(주문 없음)", len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
@@ -518,17 +580,22 @@ def main(argv=None):
                 quotes = {}
                 if n_err <= 3 or n_err % 60 == 0:
                     print("[ob_pilot] 시세를 못 읽음(%d번째): %s" % (n_err, type(e).__name__), flush=True)
-            events, rows = pilot.on_poll(t0, quotes)
+            events, rows = [], []
+            for b in BOOKS:
+                ev_b, rows_b = pilots[b].on_poll(t0, quotes)
+                append_lines(ledger_paths[b], ev_b)
+                if ev_b or rows_b:
+                    save_json(state_paths[b], pilots[b].s)
+                events += [dict(e, book=b) for e in ev_b]
+                if b == BOOKS[0]:
+                    rows = rows_b
             if trader:
                 try:
-                    trader.step(t0, pilot.last_quotes, pilot.last_cands if pilot.decided else None)
+                    trader.step(t0, lead.last_quotes, lead.last_cands if lead.decided else None)
                 except Exception as e:                                       # 한 번의 실패가 돌기를 멈추지 않는다(상태는 주문마다 저장됐다)
                     trader.alert("step", "실주문 처리 중 오류(%s) — 다음 읽기에 이어 간다" % type(e).__name__, t0)
-            append_lines(ledger_path, events)
             if rows:
                 append_lines(os.path.join(state_dir, "decisions_%s.jsonl" % utc_day(t0).replace("-", "")), rows)
-            if events or rows:
-                save_json(state_path, pilot.s)
             for e in events:
                 if e["ev"] in ("entry", "maker_fill", "exit", "halt", "day_halt"):
                     print("[ob_pilot] %s" % json.dumps(e, ensure_ascii=False), flush=True)
@@ -536,15 +603,16 @@ def main(argv=None):
             if t0 - last_beat >= 600:
                 last_beat = t0
                 prune_decisions(state_dir, t0, params["keep_days"])
-                print("[ob_pilot] 읽기 %d · 못 읽음 %d · 열린 것 %d · 걸어 둔 것 %d · 누적 %+.0f원%s" % (
-                    n_poll, n_err, len(pilot.s["open"]), len(pilot.s["pending"]), pilot.s["cum_pnl"], " · 멈춤" if pilot.s["halted"] else ""), flush=True)
+                print("[ob_pilot] 읽기 %d · 못 읽음 %d · " % (n_poll, n_err) + " · ".join("%s 열린 것 %d · 걸어 둔 것 %d · 누적 %+.0f원%s" % (
+                    b, len(pilots[b].s["open"]), len(pilots[b].s["pending"]), pilots[b].s["cum_pnl"], " · 멈춤" if pilots[b].s["halted"] else "") for b in BOOKS), flush=True)
             if a.max_polls and n_poll >= a.max_polls:
                 break
             left = params["poll_sec"] - (time.time() - t0)
             while left > 0 and not stop["now"]:
                 time.sleep(min(left, 0.5))
                 left = params["poll_sec"] - (time.time() - t0)
-        save_json(state_path, pilot.s)
+        for b in BOOKS:
+            save_json(state_paths[b], pilots[b].s)
         print("[ob_pilot] 끝. 읽기 %d · 못 읽음 %d" % (n_poll, n_err), flush=True)
         return 0
     finally:

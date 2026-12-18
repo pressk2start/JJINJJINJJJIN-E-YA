@@ -391,6 +391,42 @@ class Loop(Base):
         self.assertEqual(calls["steps"][1][1], None)                                      # 같은 분의 다음 읽기
 
 
+class Guards(Base):
+    def test_live_limits_match_the_shadow_limits_and_exact_targets_are_not_missed(self):
+        self.assertEqual(ol.LIVE_MAX, ob.HARD_MAX)
+        self.assertEqual(ol.exit_reason(1.111, 1.100, 0, PARAMS), "target")
+        self.assertEqual(ol.exit_reason(1.089, 1.100, 0, PARAMS), "stop")
+        self.assertEqual(ol.over_limits(dict(PARAMS, order_krw=20000, max_open=4)), ["max_open", "order_krw"])
+        tr, why = ol.make_trader(dict(PARAMS, order_krw=20000), self.dir, environ={}, exchange=self.ex)
+        self.assertIsNone(tr)
+        self.assertIn("order_krw", why)
+
+    def test_exact_target_sells_in_live_too(self):
+        tr = self.trader()
+        self.ex.px["KRW-AAA"] = 1.100
+        tr.step(1000.0, quotes(bb=1.099, ba=1.100), [("KRW-AAA", SC)])                                     # 호가 차이 0.09%
+        self.assertIn("KRW-AAA", tr.s["pos"])
+        self.ex.px["KRW-AAA"] = 1.111
+        tr.step(1005.0, quotes(bb=1.111, ba=1.112), None)
+        self.assertEqual([e["why"] for e in self.ledger() if e["ev"] == "sell"], ["target"])
+
+    def test_the_ten_research_coins_are_not_bought_in_the_blind_window_unless_allowed(self):
+        tr = self.trader()
+        self.ex.px["KRW-SANC"] = 100.1
+        t = ol.BLIND_FROM + 60.0
+        tr.step(t, quotes("KRW-SANC"), [("KRW-SANC", SC)])
+        self.assertEqual(self.ex.placed, [])
+        self.assertEqual(tr.s["skips"].get("blind"), 1)
+        tr.step(ol.BLIND_UNTIL + 60.0, quotes("KRW-SANC"), [("KRW-SANC", SC)])                              # 1/14 부터는 산다
+        self.assertEqual(len(self.ex.placed), 1)
+        tr2 = self.trader(blind_ok=True)
+        tr2.s = ol.new_state()
+        self.ex.bal.pop("SANC", None)
+        tr2.step(t, quotes("KRW-SANC"), [("KRW-SANC", SC)])                                                 # 고문이 허락하면
+        self.assertEqual(len(self.ex.placed), 2)
+        self.assertEqual(sorted(ol.BLIND_MARKETS), sorted(ob.MARKETS))
+
+
 class Making(Base):
     def test_make_trader_needs_keys_and_never_prints_them(self):
         env = {"OB_PILOT_ENV_FILE": os.path.join(self.dir, "없음.env")}
