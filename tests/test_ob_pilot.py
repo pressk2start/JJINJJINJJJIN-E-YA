@@ -27,7 +27,9 @@ def quote(bb, ba, bid=10.0, ask=10.0, trade_price=None, trade_ts=None, acc=None)
 
 # 순위가 손으로 셈하기 쉬운 설정: 순위(bid_chg) = (v + 1) / 2, 순위(share5) = v
 MC = {"bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1000.0}
-PARAMS = dict(ob.DEFAULTS, window_sec=60, gap_tol_sec=10, poll_sec=5, hold_sec=300, maker_wait_sec=20)
+PARAMS = dict(ob.DEFAULTS, window_sec=60, gap_tol_sec=10, poll_sec=5, hold_sec=300, maker_wait_sec=20,
+              max_open=3, max_entries_per_day=60, loss_cap_krw=30000, daily_loss_cap_krw=30000,          # 매매 검사는 한도를 넉넉히 두고, 한도는 따로 본다
+              max_spread_pct=5.0)                                                                            # 검사 호가(100 / 101)는 호가 차이가 1% 다
 
 
 def warm(pilot, markets, t0=0.0, bid0=10.0, ask0=10.0, acc0=0.0):
@@ -67,12 +69,35 @@ class Values(unittest.TestCase):
 
     def test_traded_value_survives_the_daily_reset_and_a_missed_read(self):
         s = ob.Series(1000)
-        s.add(0.0, (1, 1, 1, 1, 1, 2), 900.0)
-        s.add(5.0, (1, 1, 1, 1, 1, 2), None)                                                              # 현재가를 못 읽은 읽기
-        s.add(10.0, (1, 1, 1, 1, 1, 2), 1000.0)
-        s.add(15.0, (1, 1, 1, 1, 1, 2), 40.0)                                                             # 날이 바뀌어 누적이 0 부터 다시 — 새 값 전체를 더한다
+        t0 = 86400 - 10.0                                                                                 # UTC 0시 10초 전
+        s.add(t0, (1, 1, 1, 1, 1, 2), 900.0)
+        s.add(t0 + 3, (1, 1, 1, 1, 1, 2), None)                                                           # 현재가를 못 읽은 읽기
+        s.add(t0 + 6, (1, 1, 1, 1, 1, 2), 1000.0)
+        s.add(t0 + 15, (1, 1, 1, 1, 1, 2), 40.0)                                                          # 0시를 넘어 누적이 0 부터 다시 — 새 값 전체를 더한다
         self.assertAlmostEqual(s.q[-1][7], 100.0 + 40.0)
         self.assertAlmostEqual(s.q[1][7], 0.0)
+        self.assertEqual([r[8] for r in s.q], [True, False, True, True])                                  # 읽기마다 새로 받았나
+
+    def test_a_late_stale_response_on_the_same_day_is_not_counted(self):
+        """제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가 9,999,999 의 거래로 세어졌다."""
+        s = ob.Series(1000)
+        s.add(100.0, (1, 1, 1, 1, 1, 2), 10000000.0)
+        s.add(105.0, (1, 1, 1, 1, 1, 2), 9999999.0)
+        self.assertAlmostEqual(s.q[-1][7], 0.0)
+        self.assertFalse(s.q[-1][8])
+        s.add(110.0, (1, 1, 1, 1, 1, 2), 10000500.0)                                                     # 다음 응답은 버린 값이 아니라 마지막으로 받은 값과 견준다
+        self.assertAlmostEqual(s.q[-1][7], 500.0)
+
+    def test_no_traded_value_when_the_ticker_was_not_read(self):
+        """제3세션 12/18: 현재가를 못 읽은 읽기에서 30분 거래대금이 0 으로 계산될 수 있었다 → 그 분은 값을 내지 않는다."""
+        s = ob.Series(200)
+        s.add(0.0, (100.0, 200.0, 30.0, 10.0, 99.0, 100.0), 1000.0)
+        s.add(60.0, (150.0, 100.0, 60.0, 20.0, 99.0, 100.0), None)
+        self.assertIsNone(s.features(60.0, 60, 10))
+        s2 = ob.Series(200)
+        s2.add(0.0, (100.0, 200.0, 30.0, 10.0, 99.0, 100.0), None)
+        s2.add(60.0, (150.0, 100.0, 60.0, 20.0, 99.0, 100.0), 1500.0)
+        self.assertIsNone(s2.features(60.0, 60, 10))                                                     # 30분 전 쪽을 못 읽었어도
 
     def test_pct_rank_and_score(self):
         q = [0.0, 1.0, 1.0, 3.0, 5.0]
@@ -95,21 +120,29 @@ class Values(unittest.TestCase):
 class Config(unittest.TestCase):
     def test_defaults_are_the_amounts_the_user_set(self):
         p = ob.check_config({})
-        self.assertEqual((p["order_krw"], p["max_open"], p["loss_cap_krw"]), (10000, 3, 30000))             # 사용자 12/17
+        self.assertEqual((p["order_krw"], p["max_open"], p["max_entries_per_day"]), (10000, 1, 10))            # 사용자 12/18 '보수적으로 시작'
+        self.assertEqual((p["daily_loss_cap_krw"], p["loss_cap_krw"], p["budget_krw"]), (1000, 5000, 100000))
         self.assertEqual((p["target"], p["stop"], p["hold_sec"], p["depth_levels"], p["top_levels"]), (0.01, 0.01, 1800, 15, 5))
         self.assertEqual(len(ob.MARKETS), 10)
 
     def test_bad_configs_are_refused(self):
-        ok = {"markets": {"KRW-AAA": MC}, "pilot": {"order_krw": 20000}, "depth_unit": "krw"}
+        ok = {"markets": {"KRW-AAA": MC}, "pilot": {"max_open": 3, "loss_cap_krw": 30000}, "depth_unit": "krw"}   # 사용자의 둘째 단계까지는 된다
         p = ob.check_config(ok)
-        self.assertEqual((p["order_krw"], p["depth_unit"]), (20000, "krw"))
+        self.assertEqual((p["max_open"], p["loss_cap_krw"], p["depth_unit"]), (3, 30000, "krw"))
         for bad in ({"depth_unit": "coins"},
                     {"markets": {"KRW-AAA": dict(MC, bid_chg_q=[1.0, 0.0])}},
                     {"markets": {"KRW-AAA": dict(MC, score_cuts=[0.9, 0.4])}},
                     {"markets": {"KRW-AAA": {k: v for k, v in MC.items() if k != "busy_cut"}}},
                     {"pilot": {"order_size": 1}},
                     {"pilot": {"order_krw": 5100}},                                                        # 손절 뒤 최소 주문 금액 아래
-                    {"pilot": {"max_open": 0}}):
+                    {"pilot": {"max_open": 0}},
+                    {"pilot": {"order_krw": 20000}},                                                       # 제3세션 12/18: 설정으로 한도를 넓힐 수 있었다
+                    {"pilot": {"max_open": 4}},
+                    {"pilot": {"loss_cap_krw": 30001}},
+                    {"pilot": {"budget_krw": 200000}},
+                    {"pilot": {"max_entries_per_day": 61}},
+                    {"pilot": {"daily_loss_cap_krw": 0}},
+                    {"pilot": {"budget_krw": 5000}}):
             with self.assertRaises(ValueError):
                 ob.check_config(bad)
 
@@ -178,7 +211,7 @@ class Trading(unittest.TestCase):
         ev, _ = p.on_poll(t + 10, dict(hold, **{"KRW-BBB": quote(99.0, 101.0, trade_price=99.5, trade_ts=t - 1)}))
         self.assertEqual(ev, [])                                                                           # 걸기 전의 체결
         ev, _ = p.on_poll(t + 15, dict(hold, **{"KRW-BBB": quote(99.5, 100.5, trade_price=99.5, trade_ts=t + 12)}))
-        self.assertEqual((ev[0]["ev"], ev[0]["px"], ev[0]["wait_sec"]), ("maker_fill", 100.0, 15.0))       # 건 뒤에 우리 값 아래에서 체결
+        self.assertEqual((ev[0]["ev"], ev[0]["px"], ev[0]["wait_sec"], ev[0]["by"]), ("maker_fill", 100.0, 12.0, "trade"))   # 건 뒤 12초에 우리 값 아래에서 체결
         self.assertEqual(p.s["open"]["KRW-BBB"]["style"], "maker")
         self.assertEqual((p.s["stats"]["maker_put"], p.s["stats"]["maker_fill"]), (1, 1))
 
@@ -238,6 +271,111 @@ class Trading(unittest.TestCase):
         self.assertTrue(any(r.get("tier") == 2 and r.get("busy") for r in rows))                           # 신호는 있지만
         self.assertEqual(ev, [])                                                                           # 들어가지 않는다
 
+    def test_daily_loss_cap_stops_new_entries_until_the_next_utc_day(self):
+        p = self.make(daily_loss_cap_krw=150)
+        t0 = 86400 - 420                                                                                  # 1970-01-01 의 끝 무렵(분의 처음에 맞춤)
+        t = warm(p, ["KRW-AAA"], t0=t0)
+        self.assertEqual(p.on_poll(t, signal_quotes(["KRW-AAA"], t))[0][0]["ev"], "entry")
+        ev, _ = p.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0)})                                         # 손절 ≈ −208원
+        self.assertEqual([e["ev"] for e in ev], ["exit", "day_halt"])
+        self.assertFalse(p.s["halted"])                                                                   # 누적 한도(3만 원)는 아니다
+        tt, acc, seen = t + 10, 6000.0, 0
+        while tt < 86400 + 120:                                                                           # 같은 날 다시 신호가 와도 들어가지 않는다
+            q = signal_quotes(["KRW-AAA"], tt, acc=acc) if tt % 120 == 0 else {"KRW-AAA": quote(100.0, 101.0, acc=acc)}   # 신호는 2분에 한 번(1분 전 표본은 평범하게)
+            ev, rows = p.on_poll(float(tt), q)
+            day = ob.utc_day(tt)
+            if day == "1970-01-01":
+                self.assertEqual([e for e in ev if e["ev"] in ("entry", "maker_put")], [])
+                seen += sum(1 for r in rows if r.get("tier") == 2 and r.get("busy"))
+            elif [e for e in ev if e["ev"] in ("entry", "maker_put")]:
+                break                                                                                     # 다음 날에는 들어간다
+            tt += 5
+            acc += 2000.0
+        else:
+            self.fail("다음 날에도 들어가지 않았다")
+        self.assertGreaterEqual(seen, 1)                                                                  # 그날 막힌 신호가 실제로 있었다
+        self.assertEqual((p.s["day"], p.s["day_pnl"]), ("1970-01-02", 0.0))
+        self.assertLess(p.s["cum_pnl"], -150)                                                             # 누적은 그대로 이어진다
+
+    def test_budget_caps_the_money_out(self):
+        ms = ["KRW-AAA", "KRW-BBB", "KRW-CCC"]
+        p = self.make(ms, budget_krw=20000)
+        t = warm(p, ms)
+        ev, _ = p.on_poll(t, signal_quotes(ms, t))
+        self.assertEqual(len(ev), 2)                                                                       # 1만 원씩 둘이면 2만 원
+
+    def test_every_entry_and_exit_carries_the_config_version(self):
+        p = ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ["KRW-AAA"], version="v1218")
+        t = warm(p, ["KRW-AAA"])
+        self.assertEqual(p.on_poll(t, signal_quotes(["KRW-AAA"], t))[0][0]["ver"], "v1218")
+        self.assertEqual(p.on_poll(t + 5, {"KRW-AAA": quote(103.0, 104.0)})[0][0]["ver"], "v1218")
+
+    def test_old_state_files_without_day_fields_still_load(self):
+        st = ob.new_state()
+        del st["day_pnl"], st["day_halted"]
+        p = ob.Pilot(dict(PARAMS), {}, ["KRW-AAA"], st)
+        self.assertEqual((p.s["day_pnl"], p.s["day_halted"]), (0.0, ""))
+
+    def test_a_maker_order_cannot_fill_after_its_wait(self):
+        """제3세션 12/18: 60초 주문이 65 · 180초 뒤의 가격으로 체결됐다."""
+        ms = ["KRW-AAA", "KRW-BBB"]
+        p = self.make(ms)
+        t = warm(p, ms)
+        p.on_poll(t, signal_quotes(ms, t))                                                                  # BBB 는 maker, 100.0 에 걸림
+        ev, _ = p.on_poll(t + 65, {"KRW-BBB": quote(99.0, 99.5, trade_price=99.0, trade_ts=t + 64)})       # 늦은 읽기: 이제야 가격이 내려옴
+        self.assertEqual([(e["ev"], e.get("why")) for e in ev], [("maker_cancel", "timeout")])
+        self.assertNotIn("KRW-BBB", p.s["open"])
+        p2 = self.make(ms)
+        t = warm(p2, ms)
+        p2.on_poll(t, signal_quotes(ms, t))
+        ev, _ = p2.on_poll(t + 65, {"KRW-BBB": quote(100.5, 101.0, trade_price=99.5, trade_ts=t + 10)})    # 늦게 읽었지만 체결은 기다리는 시간(검사는 20초) 안에 났다
+        self.assertEqual((ev[0]["ev"], ev[0]["by"], ev[0]["wait_sec"]), ("maker_fill", "trade", 10.0))
+        self.assertEqual(p2.s["open"]["KRW-BBB"]["t_in"], t + 10)
+        p3 = self.make(ms)
+        t = warm(p3, ms)
+        p3.on_poll(t, signal_quotes(ms, t))
+        ev, _ = p3.on_poll(t + 65, {"KRW-BBB": quote(100.5, 101.0, trade_price=99.5, trade_ts=t + 30)})    # 체결이 기다리는 시간 뒤(30초)
+        self.assertEqual(ev[0]["ev"], "maker_cancel")
+
+    def test_halt_withdraws_waiting_orders_at_once(self):
+        """제3세션 12/18: 누적 손실 한도로 멈춘 뒤에도 걸어 둔 주문이 체결돼 새 포지션이 생겼다."""
+        ms = ["KRW-AAA", "KRW-BBB"]
+        p = self.make(ms, loss_cap_krw=50)
+        t = warm(p, ms)
+        p.on_poll(t, signal_quotes(ms, t))                                                                  # AAA taker, BBB maker
+        ev, _ = p.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0), "KRW-BBB": quote(100.0, 101.0)})          # AAA 손절 → 멈춤
+        self.assertEqual([e["ev"] for e in ev], ["exit", "halt", "maker_cancel"])
+        self.assertEqual(ev[-1]["why"], "halt")
+        ev, _ = p.on_poll(t + 10, {"KRW-BBB": quote(99.0, 99.5)})                                          # 가격이 내려와도
+        self.assertEqual(ev, [])
+        self.assertEqual(p.s["open"], {})
+        p2 = self.make(ms, daily_loss_cap_krw=50)                                                          # 그날 한도도 같다
+        t = warm(p2, ms)
+        p2.on_poll(t, signal_quotes(ms, t))
+        ev, _ = p2.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0), "KRW-BBB": quote(100.0, 101.0)})
+        self.assertEqual([e["ev"] for e in ev], ["exit", "day_halt", "maker_cancel"])
+
+    def test_an_exact_one_percent_move_is_not_missed(self):
+        """제3세션 12/18: 1.100 → 1.111 (정확히 +1%) 가 소수 오차로 목표 미달이 됐다."""
+        p = dict(PARAMS)
+        self.assertEqual(ob.exit_reason(1.111, 1.100, 0, p), "target")
+        self.assertEqual(ob.exit_reason(1.089, 1.100, 0, p), "stop")                                       # 정확히 −1%
+        self.assertIsNone(ob.exit_reason(1.1109, 1.100, 0, p))
+        self.assertEqual(ob.exit_reason(1.105, 1.100, 1800, dict(p, hold_sec=1800)), "time")
+        self.assertGreater(1.100 * 1.01, 1.111)                                                            # 고치기 전의 비교라면 놓쳤다
+
+    def test_the_same_signal_goes_to_both_books(self):
+        """제3세션 12/18: 번갈아 쓰면 방식의 차이와 시점의 차이가 섞인다 → taker · maker 장부에 같은 신호를 함께."""
+        books = {b: ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ["KRW-AAA"], style=b) for b in ob.BOOKS}
+        t = 0.0
+        for b in ob.BOOKS:
+            t = warm(books[b], ["KRW-AAA"])
+        q = signal_quotes(["KRW-AAA"], t)
+        evs = {b: books[b].on_poll(t, q)[0] for b in ob.BOOKS}
+        self.assertEqual([(e["ev"], e.get("style")) for e in evs["taker"]], [("entry", "taker")])
+        self.assertEqual([e["ev"] for e in evs["maker"]], ["maker_put"])
+        self.assertEqual(evs["taker"][0]["sig"], evs["maker"][0]["sig"])
+
     def test_open_positions_are_followed_even_if_the_market_list_changes(self):
         st = ob.new_state()
         st["open"]["KRW-OLD"] = {"style": "taker", "entry": 100.0, "qty": 100.0, "t_in": 0.0, "sig": {}}
@@ -249,7 +387,7 @@ class Trading(unittest.TestCase):
 
 class Program(unittest.TestCase):
     def run_main(self, argv, env, fetch=None):
-        old_env = {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR", "OB_PILOT_CONFIG")}
+        old_env = {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR", "OB_PILOT_CONFIG", "OB_PILOT_ENV_FILE")}
         old_fetch = ob.fetch_quotes
         os.environ.update(env)
         if fetch:
@@ -267,19 +405,51 @@ class Program(unittest.TestCase):
                     os.environ[k] = v
         return rc, buf.getvalue()
 
+    def test_wide_spread_markets_are_skipped_but_still_signal(self):
+        p = self.make_pilot = ob.Pilot(dict(PARAMS, max_spread_pct=0.5), {"KRW-AAA": MC}, ["KRW-AAA"])
+        t = warm(p, ["KRW-AAA"])
+        ev, rows = p.on_poll(t, signal_quotes(["KRW-AAA"], t))                                             # 호가 차이 1% > 0.5%
+        self.assertEqual(ev, [])
+        self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA"])                                        # 신호는 실주문 쪽에 그대로 넘긴다
+        self.assertTrue(p.decided)
+        self.assertEqual(p.last_quotes["KRW-AAA"][:2], (100.0, 101.0))
+        p.on_poll(t + 5, signal_quotes(["KRW-AAA"], t + 5))
+        self.assertFalse(p.decided)                                                                        # 같은 분에는 판단하지 않는다
+
     def test_this_file_has_no_order_code(self):
         with open(os.path.join(SRC, "ob_pilot.py"), encoding="utf-8") as f:
             src = f.read()
         for word in ("/orders", "Authorization", "ACCESS_KEY", "SECRET_KEY", "jwt", "POST", "hmac", "/accounts"):
             self.assertNotIn(word, src)                                                                    # 주문 · 계좌 · 키를 쓰는 코드가 없다
 
-    def test_any_mode_but_shadow_does_nothing(self):
+    def test_unknown_mode_does_nothing(self):
         with tempfile.TemporaryDirectory() as td:
-            rc, out = self.run_main([], {"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": os.path.join(td, "st")},
+            rc, out = self.run_main([], {"OB_PILOT_MODE": "PAPER", "OB_PILOT_STATE_DIR": os.path.join(td, "st")},
                                     fetch=lambda m: self.fail("시세를 읽으면 안 된다"))
             self.assertEqual(rc, 2)
-            self.assertIn("실주문이 없다", out)
+            self.assertIn("SHADOW 또는 LIVE", out)
             self.assertFalse(os.path.exists(os.path.join(td, "st")))
+
+    def test_live_without_score_settings_does_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, out = self.run_main(["--max-polls", "1"], {"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": td},
+                                    fetch=lambda m: self.fail("시세를 읽으면 안 된다"))
+            self.assertEqual(rc, 2)
+            self.assertIn("점수 설정", out)
+
+    def test_live_without_keys_does_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "score.json"), "w", encoding="utf-8") as f:
+                json.dump({"version": "t", "markets": {"KRW-AAA": MC}}, f)
+            env = {"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": td, "OB_PILOT_ENV_FILE": os.path.join(td, "없는.env")}
+            saved = {k: os.environ.pop(k) for k in ("OB_PILOT_ACCESS_KEY", "OB_PILOT_SECRET_KEY", "UPBIT_ACCESS_KEY", "UPBIT_SECRET_KEY") if k in os.environ}
+            try:
+                rc, out = self.run_main(["--max-polls", "1"], env, fetch=lambda m: self.fail("시세를 읽으면 안 된다"))
+            finally:
+                os.environ.update(saved)
+            self.assertEqual(rc, 2)
+            self.assertIn("API 키가 없다", out)
+            self.assertFalse(os.path.exists(os.path.join(td, "state_live.json")))
 
     def test_bad_config_does_nothing(self):
         with tempfile.TemporaryDirectory() as td:
@@ -304,11 +474,13 @@ class Program(unittest.TestCase):
             rc, out = self.run_main(["--max-polls", "3", "--markets", "KRW-AAA"], {"OB_PILOT_MODE": "SHADOW", "OB_PILOT_STATE_DIR": td}, fetch=fetch)
             self.assertEqual(rc, 0)
             self.assertIn("못 읽음", out)
-            with open(os.path.join(td, ob.STATE_NAME), encoding="utf-8") as f:
-                st = json.load(f)
-            self.assertEqual((st["open"], st["cum_pnl"], st["halted"]), ({}, 0.0, False))
+            for b in ob.BOOKS:
+                with open(os.path.join(td, ob.STATE_FMT % b), encoding="utf-8") as f:
+                    st = json.load(f)
+                self.assertEqual((st["open"], st["cum_pnl"], st["halted"]), ({}, 0.0, False))
             rc, out = self.run_main(["--status"], {"OB_PILOT_MODE": "SHADOW", "OB_PILOT_STATE_DIR": td})
-            self.assertIn("누적 손익 +0원", out)
+            self.assertIn("[ob_pilot 그림자 taker] 누적 손익 +0원", out)
+            self.assertIn("[ob_pilot 그림자 maker]", out)
 
     def test_fetch_merges_orderbook_and_ticker_and_tolerates_a_ticker_failure(self):
         def get(url):

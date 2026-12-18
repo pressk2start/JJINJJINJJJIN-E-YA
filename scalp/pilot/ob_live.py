@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE 일 때만 불러 쓴다(그림자만 쓸 때는 이 파일을 읽지도 않는다).
+
+왜 있나 (사용자 2026-12-18 "하게 해 줘"): 소액으로 실제로 사고팔면서 고쳐 나간다. 목적은 수익이 아니라 실제 체결을 재는 것이다 —
+  체결가, 신호 때 매도 1호가 대비 미끄러짐, 주문에서 체결까지 걸린 시간, 실제 수수료, 체결 뒤의 움직임.
+  첫 판은 **시장가로만 산다**(taker). 매수 호가에 걸어 두는 주문(maker)은 다음 판이다 — 일부만 체결되면 5,000원(최소 주문 금액)
+  아래 조각이 남아 팔 수 없게 되는 문제를 먼저 정해야 한다. 그림자(ob_pilot)는 같은 신호로 계속 돌며 taker · maker 가상 매매를 적는다.
+
+주문 코드는 H3 실행기(trend/h3_executor.py)의 것을 그대로 불러 쓴다: 서명, 시장가 주문, 주문 조회, 체결 집계(parse_fill),
+  bot.py 확인, 텔레그램. 복제하지 않는다.
+
+한도 (ob_pilot 의 pilot 설정과 같은 값 — 사용자 12/18 '보수적으로 시작'):
+  한 번 order_krw(1만 원)어치 시장가 매수, 동시 max_open(1), UTC 하루 max_entries_per_day(10)번(보낸 매수 주문 수),
+  열린 금액 ≤ budget_krw(10만 원), 그날(UTC, 09:00 KST 에 바뀜) 실현 손익 ≤ −daily_loss_cap_krw(1천 원)이면 그날은 새로 사지 않음,
+  누적 실현 손익 ≤ −loss_cap_krw(5천 원)이면 멈춤(--reset-halt 로만 푼다). 호가 차이가 max_spread_pct(0.5%)를 넘으면 사지 않음.
+  손익은 실제 체결(체결 금액 · 낸 수수료)로만 센다. 나오는 법은 그림자와 같다: 매수 1호가가 체결 평균가의 +target / −stop 에 닿거나
+  hold_sec 이 지나면 시장가로 판다.
+
+사지 않는 때 (하나라도)
+  · 멈춤 · 그날 한도 · 동시 수 · 시험 자금 · 하루 횟수 · 호가 차이
+  · 상태 폴더에 STOP 파일이 있다 (사람이 만든다: touch ~/ob_pilot_state/STOP — 지우면 다시 산다. 나오는 매도는 그대로 한다)
+  · 결과를 모르는 주문이 하나라도 있다
+  · bot.py 가 돌고 있다 — bot.py 는 자기가 사지 않은 코인을 '유령 포지션' 으로 넘겨받아 팔기 때문이다(나오는 매도는 막지 않는다)
+  · 계좌에 그 코인이 이미 DUST_KRW(1,000원)어치 이상 있다 — 시범 것이 아닌 코인과 섞지 않는다
+  · 원화가 모자라다
+  · 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC 의 기존 10종목(급락 연구의 검증 구간) — 고문이 허락하면 설정 pilot.blind_ok = true
+  설정이 실주문 최대(LIVE_MAX: 1회 1만 원 · 동시 3 · 누적 3만 원 · 그날 1만 원 · 시험 자금 10만 원 · 하루 60번)를 넘으면 시작하지 않는다.
+
+주문 안전 (H3 실행기와 같은 원칙)
+  · 주문마다 새 번호(identifier)를 쓰고, 보내기 '전에' 상태 파일에 적고 저장한다. 같은 주문을 다시 보내지 않는다.
+  · 보낸 뒤 체결을 조회해 반영한다. 조회로 끝난 것을 못 보면 '결과 모름' 으로 남기고 읽기마다 다시 조회한다(그동안 새로 사지 않는다).
+  · 거래소가 요청을 거절(4xx)했으면 주문은 없는 것이다.
+  · '없음' 이 ABSENT_NEEDED(3)번(MISS_GAP_SEC 넘게 떨어진 확인만 센다), 보낸 뒤 ABSENT_AFTER_SEC 넘어 확인되고 계좌가 맞으면
+    (매수: 그 코인이 계좌에 없음, 매도: 장부 수량이 계좌에 그대로 있음) 들어가지 않은 주문으로 본다. 계좌가 안 맞으면 사람을 기다린다(알림).
+  · 다시 띄우면 결과 모르는 주문부터 조회하고, 열린 포지션의 수량을 계좌와 대조한다(장부를 자동으로 고치지 않는다 — 알린다).
+  · 팔 수량은 장부 수량과 계좌의 팔 수 있는 수량 가운데 작은 것. 5,000원 아래면 팔지 못한다 → 알리고 그대로 둔다
+    (사람이 앱에서 정리한 뒤 --forget-live 로 장부에서 뺀다).
+
+파일 (ob_pilot 과 같은 상태 폴더): state_live.json, ledger_live.jsonl(사건 한 줄씩: buy · sell · no_fill · absent · rejected · day_halt · halt · forget).
+키: OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 없으면 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY. 환경변수에 없으면 OB_PILOT_ENV_FILE
+  (기본 /home/ubuntu/bot/.env)에서 읽는다. 키 값은 어디에도 찍지 않는다. 텔레그램은 H3 와 같은 변수(TELEGRAM_TOKEN · TG_CHATS 등).
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def _h3_dir():
+    """h3_executor.py 가 있는 폴더: OB_PILOT_H3_DIR → 저장소 안(../../trend) → 서버의 봇 폴더. 저장소 밖에 따로 내려받아 둔 경우에도 찾게."""
+    for d in (os.environ.get("OB_PILOT_H3_DIR") or "", str(HERE.parents[1] / "trend"), "/home/ubuntu/bot/trend"):
+        if d and os.path.exists(os.path.join(d, "h3_executor.py")):
+            return d
+    raise ImportError("h3_executor.py 를 찾지 못했다 — OB_PILOT_H3_DIR 로 그 폴더를 알려 준다")
+
+
+sys.path.insert(0, _h3_dir())
+import h3_executor as hx  # noqa: E402  (주문 · 서명 · 체결 집계 · bot.py 확인 · 텔레그램)
+
+STATE_NAME, LEDGER_NAME, STOP_NAME = "state_live.json", "ledger_live.jsonl", "STOP"
+ABSENT_NEEDED, ABSENT_AFTER_SEC, MISS_GAP_SEC = 3, 60, 15
+CONFIRM_TRIES, CONFIRM_GAP = 10, 0.5            # 보낸 직후 체결 조회: 0.5초 간격 10번
+DUST_KRW = 1000
+ALERT_GAP_SEC = 3600
+SELL_RETRY_SEC = 60                             # 매도가 거절 · 체결 0 으로 끝나면 이만큼 뒤에 새 번호로 다시
+TOL = 1e-9                                      # 문턱 비교의 상대 여유(ob_pilot 과 같다 — 정확히 +1% 에 닿은 것을 놓치지 않게)
+LIVE_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 실주문이 따로 지키는 최대
+            "budget_krw": 100000, "max_entries_per_day": 60}                                         # (ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
+BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")
+BLIND_FROM, BLIND_UNTIL = 1798070400, 1799884800   # 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC: 기존 10종목의 급락 연구 검증 구간(고문 12/09 ⑨ B).
+                                                   # 이 동안 이 종목들은 사지 않는다 — 고문이 허락하면 설정의 pilot.blind_ok = true
+GLOBAL_SKIPS = ("halted", "day_cap", "max_open", "budget", "day_entries", "unresolved", "stop_file", "bot_running", "account_error")
+
+
+def exit_reason(bb, entry, held_sec, p):
+    """ob_pilot.exit_reason 과 같다: 'target' | 'stop' | 'time' | None. 문턱은 TOL 만큼 넉넉히."""
+    if bb >= entry * (1 + p["target"]) * (1 - TOL):
+        return "target"
+    if bb <= entry * (1 - p["stop"]) * (1 + TOL):
+        return "stop"
+    if held_sec >= p["hold_sec"]:
+        return "time"
+    return None
+
+
+def over_limits(params):
+    """실주문이 따로 지키는 최대를 넘는 설정 이름들."""
+    return sorted(k for k, cap in LIVE_MAX.items() if params.get(k, 0) > cap)
+
+
+def utc_day(ts):
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def new_state():
+    return {"version": 1, "pos": {}, "orders": {}, "seq": 0, "cum_pnl": 0.0, "halted": False, "day": "", "day_pnl": 0.0,
+            "day_entries": 0, "day_halted": "", "alerts": {}, "skips": {}, "n_buys": 0, "n_sells": 0}
+
+
+def load_state(state_dir):
+    path = Path(state_dir) / STATE_NAME
+    if path.exists():
+        with open(path, encoding="utf-8") as f:
+            st = json.load(f)
+        for k, v in new_state().items():
+            st.setdefault(k, v)
+        return st
+    return new_state()
+
+
+class LiveTrader(object):
+    """실주문. step(now, quotes, cands) 를 읽기마다 부른다. quotes = {종목: (매수 1호가, 매도 1호가, …)}, cands = 그 분의 신호
+    [(종목, 점수 dict), …](점수 높은 순) 또는 None(이번 읽기는 판단하는 분이 아니다)."""
+
+    def __init__(self, params, exchange, state_dir, state=None, notify=None, bot_pids=None, sleep=time.sleep, version=""):
+        self.p, self.ex, self.dir = params, exchange, Path(state_dir)
+        self.s = state if state is not None else new_state()
+        self.notify = notify or (lambda text: True)
+        self.bot_pids = bot_pids or hx.running_bot_pids
+        self.sleep = sleep
+        self.ver = str(version)
+        self.max_spread = float(params.get("max_spread_pct", 0.5)) / 100.0
+
+    # ---------------------------------------------------------------- 파일 · 알림
+    def save(self):
+        tmp = self.dir / (STATE_NAME + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.s, f, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.dir / STATE_NAME)
+
+    def log(self, row):
+        row = dict(row)
+        row.setdefault("ver", self.ver)
+        with open(self.dir / LEDGER_NAME, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print("[ob_live] " + json.dumps(row, ensure_ascii=False), flush=True)
+
+    def alert(self, key, text, now, gap=ALERT_GAP_SEC):
+        """같은 key 의 알림은 gap 초에 한 번. 전달됐을 때만 '알렸음' 으로 적는다."""
+        print("[ob_live] ⚠ " + text, flush=True)
+        if now - self.s["alerts"].get(key, -1e18) < gap:
+            return
+        if self.notify("⚠ [시범] " + text):
+            self.s["alerts"][key] = now
+
+    # ---------------------------------------------------------------- 하루 · 한도
+    def roll_day(self, now):
+        day = utc_day(now)
+        if day != self.s["day"]:
+            self.s["day"], self.s["day_pnl"], self.s["day_entries"] = day, 0.0, 0
+
+    def unresolved(self):
+        return {oid: o for oid, o in self.s["orders"].items() if o["status"] in ("sent", "unknown")}
+
+    def can_buy(self, now, market, quotes):
+        """→ (사도 되나, 안 되면 그 까닭). 계좌 조회는 앞의 조건을 다 넘은 뒤에만 한다."""
+        p, s = self.p, self.s
+        n_open = len(s["pos"])
+        if s["halted"]:
+            return False, "halted"
+        if s["day_pnl"] <= -p["daily_loss_cap_krw"]:
+            return False, "day_cap"
+        if n_open >= p["max_open"]:
+            return False, "max_open"
+        if (n_open + 1) * p["order_krw"] > p["budget_krw"]:
+            return False, "budget"
+        if s["day_entries"] >= p["max_entries_per_day"]:
+            return False, "day_entries"
+        if self.unresolved():
+            return False, "unresolved"
+        if (self.dir / STOP_NAME).exists():
+            return False, "stop_file"
+        pids = self.bot_pids()
+        if pids:
+            self.alert("bot", "bot.py 가 돌고 있어(pid %s) 사지 않는다 — 시범이 산 코인을 봇이 넘겨받아 판다. 끄려면: sudo systemctl stop upbit-bot" % pids, now)
+            return False, "bot_running"
+        if market in BLIND_MARKETS and BLIND_FROM <= now < BLIND_UNTIL and not p.get("blind_ok"):
+            return False, "blind"
+        q = quotes.get(market)
+        if not q:
+            return False, "no_quote"
+        bb, ba = q[0], q[1]
+        if not (0 < bb < ba) or (ba - bb) / ((ba + bb) / 2.0) > self.max_spread:
+            return False, "spread"
+        try:
+            krw, _ = self.ex.account("KRW")
+            cbal, clock = self.ex.account(market.split("-", 1)[1])
+        except Exception as exc:
+            self.alert("account", "계좌를 못 읽음(%s) — 사지 않는다" % type(exc).__name__, now)
+            return False, "account_error"
+        if (cbal + clock) * ba >= DUST_KRW:
+            return False, "holds_coin"
+        if krw < p["order_krw"] * (1 + hx.FEE) + 10:
+            self.alert("krw", "원화가 모자라 사지 않는다(필요 %.0f원)" % (p["order_krw"] * (1 + hx.FEE)), now)
+            return False, "krw"
+        return True, ""
+
+    # ---------------------------------------------------------------- 주문
+    def new_id(self, now, market, side):
+        self.s["seq"] += 1
+        return "obp-%s-%s-%s-%d" % (time.strftime("%y%m%d%H%M%S", time.gmtime(now)), market.split("-", 1)[-1], "b" if side == "bid" else "s", self.s["seq"])
+
+    def send(self, now, market, side, krw=None, volume=None, info=None):
+        """주문 하나: 번호를 적고 저장 → 보냄(한 번) → 체결 확인. → 반영한 체결 dict 또는 None(체결 없음 · 거절 · 결과 모름)."""
+        oid = self.new_id(now, market, side)
+        rec = {"m": market, "side": side, "t": now, "status": "sent", "krw": krw, "volume": volume, "misses": [], "info": info or {}}
+        self.s["orders"][oid] = rec
+        self.save()                                                     # 보내기 전에 적는다
+        t_place = time.time()
+        try:
+            if side == "bid":
+                self.ex.place(market, "bid", oid, krw=krw)
+            else:
+                self.ex.place(market, "ask", oid, volume=volume)
+        except Exception as exc:                                       # 시간 초과 등은 들어갔는지 모른다 → 조회로 확인, 다시 보내지 않는다
+            code = getattr(exc, "code", None) or 0
+            if isinstance(exc, hx.H3Error) and 400 <= code < 500:
+                rec["status"], rec["error"] = "rejected", str(exc)[:200]
+                self.log({"ev": "rejected", "m": market, "side": side, "t": now, "id": oid, "error": rec["error"]})
+                self.backoff(market, side, now)
+                self.save()
+                self.alert("rejected_%s_%s" % (market, side), "%s %s 주문을 거래소가 거절: %s" % (market, side, rec["error"][:120]), now, gap=600)
+                return None
+            rec["status"], rec["error"] = "unknown", type(exc).__name__
+            self.save()
+            self.alert("unknown", "%s %s 주문 결과 모름(%s) — 조회로 확인한다. 그동안 새로 사지 않는다" % (market, side, type(exc).__name__), now, gap=0)
+            return None
+        return self.confirm(oid, now, t_place)
+
+    def backoff(self, market, side, now):
+        """매도가 거절 · 체결 0 이면 SELL_RETRY_SEC 뒤에 다시 판다(읽기마다 다시 보내지 않게)."""
+        pos = self.s["pos"].get(market)
+        if side == "ask" and pos is not None:
+            pos["retry_after"] = now + SELL_RETRY_SEC
+
+    def confirm(self, oid, now, t_place=None):
+        rec = self.s["orders"][oid]
+        order = None
+        for i in range(CONFIRM_TRIES):
+            try:
+                order = self.ex.order(oid)
+            except Exception:
+                order = None
+            if order is not None and order.get("state") in ("done", "cancel"):
+                break
+            if i < CONFIRM_TRIES - 1:
+                self.sleep(CONFIRM_GAP)
+        if order is None or order.get("state") not in ("done", "cancel"):
+            rec["status"] = "unknown"
+            self.save()
+            self.alert("unknown", "%s %s 주문 %s 가 아직 끝나지 않았다 — 다음 읽기에 다시 조회한다" % (rec["m"], rec["side"], oid), now, gap=0)
+            return None
+        return self.finish(oid, order, now, t_place)
+
+    def finish(self, oid, order, now, t_place=None, late=False):
+        rec = self.s["orders"][oid]
+        try:
+            fill = hx.parse_fill(order)
+        except hx.H3Error as exc:                                       # 끝났다는데 체결 내역이 아직 덜 붙었다 → 다음에 다시
+            rec["status"] = "unknown"
+            self.save()
+            self.alert("partial_trades", str(exc)[:160], now)
+            return None
+        rec["status"], rec["uuid"] = "done", fill["uuid"]
+        rec["fill"] = {k: fill[k] for k in ("volume", "funds", "fee", "avg")}
+        if t_place is not None:
+            rec["latency_sec"] = round(time.time() - t_place, 3)
+        if fill["volume"] <= 0:
+            self.log({"ev": "no_fill", "m": rec["m"], "side": rec["side"], "t": now, "id": oid, "state": fill["state"]})
+            self.backoff(rec["m"], rec["side"], now)
+            self.save()
+            return None
+        self.apply(oid, rec, fill, now, late)
+        self.save()
+        return fill
+
+    def apply(self, oid, rec, fill, now, late=False):
+        m, info = rec["m"], rec["info"]
+        vol, funds, fee = fill["volume"], fill["funds"], fill["fee"]
+        if rec["side"] == "bid":
+            pos = self.s["pos"].get(m)
+            if pos:                                                     # 있으면 안 되지만(같은 종목은 하나), 체결은 잃지 않는다
+                pos["qty"] += vol
+                pos["cost"] += funds + fee
+                pos["entry"] = (pos["cost"]) / pos["qty"]
+            else:
+                self.s["pos"][m] = {"qty": vol, "cost": funds + fee, "entry": funds / vol, "t_in": now, "buy_id": oid,
+                                    "sig": info.get("sig"), "ver": info.get("ver", self.ver)}
+            self.s["n_buys"] += 1
+            ba = info.get("ba")
+            self.log({"ev": "buy", "m": m, "t": now, "id": oid, "late": late, "qty": vol, "funds": round(funds, 4), "fee": round(fee, 4),
+                      "avg": funds / vol, "bb": info.get("bb"), "ba": ba, "slip_pct": round(100 * (funds / vol / ba - 1), 4) if ba else None,
+                      "latency_sec": rec.get("latency_sec"), "sig": info.get("sig"), "ver": info.get("ver", self.ver)})
+            self.notify("🟢 [시범] %s 매수 %.0f원 (평균 %s, 수수료 %.1f원)%s" % (m, funds, ("%.8g" % (funds / vol)), fee, " — 늦게 확인한 체결" if late else ""))
+            return
+        pos = self.s["pos"].get(m)
+        if not pos:
+            self.log({"ev": "sell_without_position", "m": m, "t": now, "id": oid, "qty": vol, "funds": funds})
+            self.alert("orphan_sell", "%s 매도 체결이 있는데 장부에 포지션이 없다 — 확인 필요" % m, now, gap=0)
+            return
+        frac = min(1.0, vol / pos["qty"]) if pos["qty"] > 0 else 1.0
+        cost_part = pos["cost"] * frac
+        pnl = (funds - fee) - cost_part
+        pos["qty"] = max(0.0, pos["qty"] - vol)
+        pos["cost"] = max(0.0, pos["cost"] - cost_part)
+        done = frac >= 1.0 - 1e-9 or pos["qty"] * (funds / vol) < 1.0
+        if done:
+            del self.s["pos"][m]
+        self.s["cum_pnl"] += pnl
+        self.s["day_pnl"] += pnl
+        self.s["n_sells"] += 1
+        bb = info.get("bb")
+        self.log({"ev": "sell", "m": m, "t": now, "id": oid, "late": late, "why": info.get("why"), "qty": vol, "funds": round(funds, 4), "fee": round(fee, 4),
+                  "avg": funds / vol, "bb": bb, "slip_pct": round(100 * (funds / vol / bb - 1), 4) if bb else None, "pnl_krw": round(pnl, 2),
+                  "pnl_pct": round(100 * pnl / cost_part, 4) if cost_part > 0 else None, "hold_sec": round(now - pos["t_in"], 1), "closed": done,
+                  "latency_sec": rec.get("latency_sec"), "ver": pos.get("ver", self.ver)})
+        self.notify("%s [시범] %s 매도(%s) %+.0f원 · 누적 %+.0f원" % ("🔵" if pnl >= 0 else "🔴", m, info.get("why"), pnl, self.s["cum_pnl"]))
+        if not done:
+            self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
+        if self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"] and self.s["day_halted"] != self.s["day"]:
+            self.s["day_halted"] = self.s["day"]
+            self.log({"ev": "day_halt", "t": now, "day": self.s["day"], "day_pnl": round(self.s["day_pnl"], 2)})
+            self.alert("day_halt", "그날 손실 한도(−%d원)에 닿아 오늘(UTC)은 새로 사지 않는다. 그날 %+.0f원" % (self.p["daily_loss_cap_krw"], self.s["day_pnl"]), now, gap=0)
+        if not self.s["halted"] and self.s["cum_pnl"] <= -self.p["loss_cap_krw"]:
+            self.s["halted"] = True
+            self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
+            self.alert("halt", "누적 손실 한도(−%d원)에 닿아 멈췄다. 누적 %+.0f원. 다시 하려면 --reset-halt" % (self.p["loss_cap_krw"], self.s["cum_pnl"]), now, gap=0)
+
+    # ---------------------------------------------------------------- 결과 모르는 주문
+    def account_agrees(self, rec, quotes):
+        """'없음' 이 확인된 주문을 '들어가지 않음' 으로 볼 수 있게 계좌가 맞는가."""
+        m = rec["m"]
+        cbal, clock = self.ex.account(m.split("-", 1)[1])
+        held = cbal + clock
+        if rec["side"] == "bid":
+            q = quotes.get(m)
+            px = q[1] if q else (rec["info"].get("ba") or 0)
+            pos = self.s["pos"].get(m)
+            return (held - (pos["qty"] if pos else 0.0)) * px < DUST_KRW
+        pos = self.s["pos"].get(m)
+        return pos is not None and held >= pos["qty"] * 0.999
+
+    def settle(self, now, quotes):
+        for oid, rec in sorted(self.unresolved().items(), key=lambda kv: kv[1]["t"]):
+            try:
+                order = self.ex.order(oid)
+            except Exception as exc:
+                self.alert("query", "주문 %s 조회 실패(%s) — 다음 읽기에 다시" % (oid, type(exc).__name__), now)
+                continue
+            if order is None:
+                if not rec["misses"] or now - rec["misses"][-1] >= MISS_GAP_SEC:
+                    rec["misses"].append(now)
+                if len(rec["misses"]) >= ABSENT_NEEDED and now - rec["t"] >= ABSENT_AFTER_SEC:
+                    try:
+                        ok = self.account_agrees(rec, quotes)
+                    except Exception as exc:
+                        self.alert("account", "계좌를 못 읽음(%s) — 주문 %s 정리를 미룬다" % (type(exc).__name__, oid), now)
+                        continue
+                    if ok:
+                        rec["status"] = "absent"
+                        self.log({"ev": "absent", "m": rec["m"], "side": rec["side"], "t": now, "id": oid, "misses": len(rec["misses"])})
+                    else:
+                        self.alert("absent_mismatch_" + oid, "주문 %s 가 거래소에 없는데 계좌가 장부와 안 맞는다 — 사람이 확인해야 한다(새로 사지 않는다)" % oid, now)
+                continue
+            if order.get("state") not in ("done", "cancel"):
+                continue
+            self.finish(oid, order, now, late=True)
+
+    # ---------------------------------------------------------------- 나오기 · 들어가기
+    def exits(self, now, quotes):
+        p = self.p
+        selling = {o["m"] for o in self.unresolved().values() if o["side"] == "ask"}
+        for m in sorted(self.s["pos"]):
+            pos = self.s["pos"].get(m)
+            if pos is None or m in selling or now < pos.get("retry_after", 0):
+                continue
+            if pos.get("stuck"):
+                self.alert("stuck_" + m, "%s 를 팔 수 없다(%.8g, 최소 주문 금액 아래) — 앱에서 정리한 뒤 --forget-live %s" % (m, pos["qty"], m), now)
+                continue
+            q = quotes.get(m)
+            if not q:
+                if now - pos["t_in"] > p["hold_sec"] + 300:
+                    self.alert("noquote_" + m, "%s 시세를 못 읽어 나오지 못하고 있다" % m, now)
+                continue
+            bb = q[0]
+            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p)
+            if why is None:
+                continue
+            try:
+                cbal, _ = self.ex.account(m.split("-", 1)[1])
+            except Exception as exc:
+                self.alert("account", "계좌를 못 읽음(%s) — %s 매도를 다음 읽기로 미룬다" % (type(exc).__name__, m), now)
+                continue
+            vol = min(pos["qty"], cbal)
+            if cbal < pos["qty"] * 0.999:
+                self.alert("short_" + m, "%s 계좌의 팔 수 있는 수량 %.8g 가 장부 %.8g 보다 적다 — 있는 만큼 판다" % (m, cbal, pos["qty"]), now)
+            if vol * bb < hx.MIN_ORDER_KRW:
+                pos["stuck"] = True
+                self.save()
+                self.alert("stuck_" + m, "%s 를 팔 수 없다(%.8g × %s < 5,000원) — 앱에서 정리한 뒤 --forget-live %s" % (m, vol, bb, m), now, gap=0)
+                continue
+            self.send(now, m, "ask", volume=vol, info={"why": why, "bb": bb, "ba": q[1]})
+
+    def entries(self, now, quotes, cands):
+        if not cands:
+            return
+        for m, sc in cands:
+            ok, why = self.can_buy(now, m, quotes)
+            if not ok:
+                self.s["skips"][why] = self.s["skips"].get(why, 0) + 1
+                if why in GLOBAL_SKIPS:
+                    break
+                continue
+            bb, ba = quotes[m][0], quotes[m][1]
+            self.s["day_entries"] += 1
+            sig = {k: round(float(sc[k]), 4) for k in ("score", "r_bid", "r_ask", "r_share") if k in sc}
+            self.send(now, m, "bid", krw=self.p["order_krw"], info={"sig": sig, "bb": bb, "ba": ba, "ver": self.ver})
+
+    def step(self, now, quotes, cands):
+        self.roll_day(now)
+        self.settle(now, quotes)
+        self.exits(now, quotes)
+        if cands is not None:
+            self.entries(now, quotes, cands)
+        self.save()
+
+    def startup(self, now):
+        """다시 띄웠을 때: 결과 모르는 주문부터 조회하고, 열린 포지션 수량을 계좌와 대조한다(고치지 않고 알린다)."""
+        self.roll_day(now)
+        self.settle(now, {})
+        for m, pos in sorted(self.s["pos"].items()):
+            try:
+                cbal, clock = self.ex.account(m.split("-", 1)[1])
+            except Exception as exc:
+                self.alert("account", "계좌를 못 읽음(%s) — 대조를 다음으로 미룬다" % type(exc).__name__, now)
+                break
+            if cbal + clock < pos["qty"] * 0.999:
+                self.alert("reconcile_" + m, "%s 장부 %.8g 인데 계좌에 %.8g 뿐이다 — 밖에서 팔렸는지 확인" % (m, pos["qty"], cbal + clock), now, gap=0)
+        self.save()
+        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · 그날 −%d원 · 누적 −%d원 멈춤 · 누적 %+.0f원 · 열린 것 %d" % (
+            self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], self.p["daily_loss_cap_krw"], self.p["loss_cap_krw"],
+            self.s["cum_pnl"], len(self.s["pos"])))
+
+
+# ---------------------------------------------------------------- 만들기 · 사람이 쓰는 것
+def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_pids=None, sleep=time.sleep):
+    """→ (LiveTrader, "") 또는 (None, 까닭). 키는 환경변수 → OB_PILOT_ENV_FILE 순으로 찾는다. 값은 찍지 않는다."""
+    bad = over_limits(params)
+    if bad:
+        return None, "실주문 최대를 넘는 설정: %s (1회 1만 원 · 동시 3 · 누적 3만 원 · 그날 1만 원 · 시험 자금 10만 원 · 하루 60번까지)" % ", ".join(bad)
+    env = dict(os.environ if environ is None else environ)
+    hx.load_env_file(env.get("OB_PILOT_ENV_FILE") or "/home/ubuntu/bot/.env", env)
+    if exchange is None:
+        access = env.get("OB_PILOT_ACCESS_KEY") or env.get("UPBIT_ACCESS_KEY") or ""
+        secret = env.get("OB_PILOT_SECRET_KEY") or env.get("UPBIT_SECRET_KEY") or ""
+        if not (access and secret):
+            return None, "업비트 API 키가 없다(OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 또는 봇 .env 의 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY)"
+        exchange = hx.Upbit(access, secret)
+    token, chats = hx.telegram_settings(env)
+    return LiveTrader(params, exchange, state_dir, load_state(state_dir), notify=hx.telegram_to(token, chats), bot_pids=bot_pids,
+                      sleep=sleep, version=version), ""
+
+
+def save_state_file(state_dir, st):
+    LiveTrader({}, None, state_dir, st).save()
+
+
+def reset_halt(state_dir):
+    st = load_state(state_dir)
+    st["halted"] = False
+    save_state_file(state_dir, st)
+    return st["cum_pnl"]
+
+
+def forget(state_dir, market, now=None):
+    """사람이 앱에서 정리한 포지션을 장부에서 뺀다(주문은 내지 않는다). → 뺐는가."""
+    st = load_state(state_dir)
+    pos = st["pos"].pop(market, None)
+    if pos is None:
+        return False
+    save_state_file(state_dir, st)
+    with open(Path(state_dir) / LEDGER_NAME, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ev": "forget", "m": market, "t": now or time.time(), "qty": pos["qty"], "cost": pos["cost"]}, ensure_ascii=False) + "\n")
+    return True
+
+
+def summary(state_dir):
+    """실주문 장부 → 요약 글. 실주문 상태가 없으면 빈 글."""
+    path = Path(state_dir) / STATE_NAME
+    if not path.exists():
+        return ""
+    st = load_state(state_dir)
+    buys, sells = [], []
+    led = Path(state_dir) / LEDGER_NAME
+    if led.exists():
+        with open(led, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                (buys if e.get("ev") == "buy" else sells if e.get("ev") == "sell" else []).append(e)
+    out = ["[ob_live 실주문] 누적 %+.0f원 · 그날(%s) %+.0f원 · 멈춤 %s · 열린 것 %d · 결과 모르는 주문 %d · 산 것 %d · 판 것 %d" % (
+        st["cum_pnl"], st["day"] or "-", st["day_pnl"], "예" if st["halted"] else "아니오", len(st["pos"]),
+        sum(1 for o in st["orders"].values() if o["status"] in ("sent", "unknown")), st["n_buys"], st["n_sells"])]
+    if buys:
+        sl = [b["slip_pct"] for b in buys if b.get("slip_pct") is not None]
+        la = [b["latency_sec"] for b in buys if b.get("latency_sec") is not None]
+        out.append("  매수 미끄러짐(신호 때 매도 1호가 대비) 평균 %+.3f%% · 체결까지 평균 %.2f초" % (sum(sl) / len(sl) if sl else 0.0, sum(la) / len(la) if la else 0.0))
+    if sells:
+        pp = [e["pnl_pct"] for e in sells if e.get("pnl_pct") is not None]
+        out.append("  매도 %d번: 평균 %+.3f%% · 합 %+.0f원 · 목표 %d / 손절 %d / 시간 %d" % (
+            len(sells), sum(pp) / len(pp) if pp else 0.0, sum(e.get("pnl_krw") or 0 for e in sells),
+            sum(1 for e in sells if e.get("why") == "target"), sum(1 for e in sells if e.get("why") == "stop"), sum(1 for e in sells if e.get("why") == "time")))
+    if st["skips"]:
+        out.append("  안 산 까닭(분 단위 신호 수): " + ", ".join("%s %d" % kv for kv in sorted(st["skips"].items(), key=lambda kv: -kv[1])))
+    return "\n".join(out)
