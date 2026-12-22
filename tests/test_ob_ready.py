@@ -202,5 +202,16 @@ class Check(unittest.TestCase):
         self.assertIn("이미 있어 시범이 사지 않을 코인: SANC", " ".join(info))
 
 
+class Unit(unittest.TestCase):
+    def test_service_file_runs_the_live_pilot_and_does_not_loop_forever(self):
+        """고문 판정 12/18 ③ D: 서버에 만드는 systemd 파일을 저장소에 그대로 적는다."""
+        with open(os.path.join(HERE, "..", "scalp", "pilot", "ob-pilot-live.service"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        for want in ("Environment=OB_PILOT_MODE=LIVE", "Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_pilot_state", "User=ubuntu", "Restart=on-failure",
+                     "StartLimitBurst=5", "ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/ob_pilot.py", "KillSignal=SIGTERM"):
+            self.assertIn(want, lines)
+        self.assertFalse([x for x in lines if "KEY" in x or "TOKEN" in x])                          # 비밀값을 적지 않는다
+
+
 if __name__ == "__main__":
     unittest.main()

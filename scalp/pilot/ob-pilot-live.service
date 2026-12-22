@@ -1,0 +1,18 @@
+[Unit]
+Description=ob_pilot live small pilot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ob_pilot
+Environment=OB_PILOT_MODE=LIVE
+Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_pilot_state
+ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/ob_pilot.py
+Restart=on-failure
+RestartSec=60
+KillSignal=SIGTERM
+TimeoutStopSec=30
+[Install]
+WantedBy=multi-user.target
