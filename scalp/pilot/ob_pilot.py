@@ -60,9 +60,10 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   python3 ob_pilot.py --status           지금까지의 가상 매매 요약
   python3 ob_pilot.py --max-polls 12     몇 번만 읽고 끝낸다(점검용)
   python3 ob_pilot.py --reset-halt       손실 한도로 멈춘 것을 푼다(그림자 · 실주문 둘 다. 누적 손익은 그대로 둔다)
-  python3 ob_pilot.py --forget-live KRW-X [--got 9800]
+  python3 ob_pilot.py --forget-live KRW-X --got 9800
                                          팔 수 없게 남은 실주문 포지션을, 사람이 앱에서 정리한 뒤 장부에서 뺀다(주문 없음).
-                                         --got = 앱에서 팔아 받은 원화. 없으면 넣은 돈을 '확인 안 된 손익' 으로 따로 적는다
+                                         --got = 앱에서 팔아 받은 원화, 꼭 적는다(모르면 0 — 넣은 돈이 모두 손실로 잡힌다).
+                                         한 번만 친다: 그 뒤 같은 종목을 새로 샀으면 새로 산 것이 빠진다
   새로 사지 않게 하려면 상태 폴더에 STOP 파일을 만든다(touch ~/ob_pilot_state/STOP). 열린 것은 규칙대로 나온다.
 """
 import argparse
@@ -70,6 +71,7 @@ import bisect
 import datetime
 import fcntl
 import json
+import math
 import os
 import signal
 import sys
@@ -220,6 +222,9 @@ def check_config(cfg):
         if k not in DEFAULTS:
             raise ValueError("pilot 의 %s: 모르는 이름" % k)
         p[k] = v
+    for k, d in DEFAULTS.items():                                       # NaN 은 어떤 비교도 거짓이라 한도가 꺼진 채로 통과한다
+        if type(d) in (int, float) and not (type(p[k]) in (int, float) and math.isfinite(p[k])):
+            raise ValueError("pilot 의 %s: 숫자여야 한다(%r)" % (k, p[k]))
     for k, cap in HARD_MAX.items():
         if p[k] > cap:
             raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(사용자가 정한 둘째 단계까지만 — 넘기려면 코드를 고친다)" % (k, p[k], cap))
@@ -551,15 +556,15 @@ def main(argv=None):
             return 0
         if a.forget_live:
             import ob_live
-            if a.got is not None and a.got < 0:
-                print("[ob_pilot] --got 은 0 이상이어야 한다. 아무것도 바꾸지 않았다.", flush=True)
+            try:
+                row = ob_live.forget(state_dir, a.forget_live, a.got)
+            except ValueError as e:
+                print("[ob_pilot] %s. 아무것도 바꾸지 않았다." % e, flush=True)
                 return 2
-            row = ob_live.forget(state_dir, a.forget_live, a.got)
             if row is None:
                 print("[ob_pilot] %s 는 실주문 장부에 없다." % a.forget_live, flush=True)
                 return 2
-            print("[ob_pilot] %s 실주문 장부에서 뺐다(주문은 내지 않았다). %s" % (a.forget_live, "손익 %+.0f원을 누적에 더했다." % row["pnl_krw"] if "pnl_krw" in row
-                  else "넣은 돈 %.0f원을 '확인 안 된 손익' 으로 따로 적었다(누적에는 넣지 않음)." % row["cost"]), flush=True)
+            print("[ob_pilot] %s 실주문 장부에서 뺐다(주문은 내지 않았다). 손익 %+.0f원을 누적에 더했다. 같은 정리를 다시 치지 않는다." % (a.forget_live, row["pnl_krw"]), flush=True)
             return 0
         trader = None
         if mode == "LIVE":
