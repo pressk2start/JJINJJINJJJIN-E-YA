@@ -70,6 +70,7 @@ import bisect
 import datetime
 import fcntl
 import json
+import math
 import os
 import signal
 import sys
@@ -220,6 +221,9 @@ def check_config(cfg):
         if k not in DEFAULTS:
             raise ValueError("pilot 의 %s: 모르는 이름" % k)
         p[k] = v
+    for k, d in DEFAULTS.items():                                       # NaN 은 어떤 비교도 거짓이라 한도가 꺼진 채로 통과한다
+        if type(d) in (int, float) and not (type(p[k]) in (int, float) and math.isfinite(p[k])):
+            raise ValueError("pilot 의 %s: 숫자여야 한다(%r)" % (k, p[k]))
     for k, cap in HARD_MAX.items():
         if p[k] > cap:
             raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(사용자가 정한 둘째 단계까지만 — 넘기려면 코드를 고친다)" % (k, p[k], cap))
@@ -551,10 +555,11 @@ def main(argv=None):
             return 0
         if a.forget_live:
             import ob_live
-            if a.got is not None and a.got < 0:
-                print("[ob_pilot] --got 은 0 이상이어야 한다. 아무것도 바꾸지 않았다.", flush=True)
+            try:
+                row = ob_live.forget(state_dir, a.forget_live, a.got)
+            except ValueError as e:
+                print("[ob_pilot] %s. 아무것도 바꾸지 않았다." % e, flush=True)
                 return 2
-            row = ob_live.forget(state_dir, a.forget_live, a.got)
             if row is None:
                 print("[ob_pilot] %s 는 실주문 장부에 없다." % a.forget_live, flush=True)
                 return 2

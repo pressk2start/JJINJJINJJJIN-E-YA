@@ -332,6 +332,95 @@ class ReviewFixes(Base):
         self.assertTrue(tr.can_buy(1000.0, "KRW-AAA", quotes())[0])
 
 
+class ReviewFixes2(Base):
+    """제3세션 12/22 의 추가 검토(A ~ E). 고치기 전 판에서 모두 재현했다."""
+
+    def test_stop_made_while_reading_the_account_blocks_the_order(self):
+        tr = self.trader()
+        real = self.ex.account
+
+        def account(cur):
+            (Path(self.dir) / ol.STOP_NAME).touch()
+            return real(cur)
+        self.ex.account = account
+        self.buy(tr)
+        self.assertEqual((self.ex.placed, tr.s["day_entries"], tr.s["skips"]), ([], 0, {"stop_file": 1}))
+
+    def test_a_manual_loss_written_the_next_day_counts_for_that_day(self):
+        tr = self.trader()
+        self.buy(tr, t=86000.0)
+        ol.forget(self.dir, "KRW-AAA", 8500.0, now=86500.0)                                    # 00:00 UTC 를 넘겨 적음
+        st = ol.load_state(self.dir)
+        self.assertAlmostEqual(st["day_pnl"], -1505.0)
+        self.ex.bal["AAA"] = 0.0
+        tr = self.trader()
+        tr.s = st
+        self.assertEqual(tr.can_buy(86500.0, "KRW-AAA", quotes()), (False, "day_cap"))
+
+    def test_forget_waits_for_an_unsettled_order_of_that_coin(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.fail, self.ex.px["KRW-AAA"] = "timeout_after", 98.0
+        tr.step(1005.0, quotes(bb=98.0, ba=98.1), None)                                       # 팔렸는데 프로그램은 아직 모름
+        before = ol.load_state(self.dir)
+        with self.assertRaises(ValueError):
+            ol.forget(self.dir, "KRW-AAA", 0.0, now=1006.0)
+        self.assertEqual(ol.load_state(self.dir), before)
+        tr.step(1010.0, quotes(bb=98.0, ba=98.1), None)                                       # 조회로 정리되면 진짜 손익만 남는다
+        self.assertEqual(tr.s["pos"], {})
+        self.assertAlmostEqual(tr.s["cum_pnl"], sum(e["pnl_krw"] for e in self.ledger() if e["ev"] == "sell"), places=1)
+
+    def test_forget_closes_an_order_the_exchange_never_got(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.fail, self.ex.px["KRW-AAA"] = "timeout_before", 98.0
+        tr.step(1005.0, quotes(bb=98.0, ba=98.1), None)
+        self.ex.bal["AAA"] = 0.0                                                               # 그 사이 사람이 앱에서 팔았다 → 장부와 계좌가 안 맞음
+        t = 1005.0
+        for _ in range(40):
+            t += 30
+            tr.step(t, quotes(bb=98.0, ba=98.1), None)
+        self.assertEqual(len(tr.unresolved()), 1)
+        ol.forget(self.dir, "KRW-AAA", 9780.0, now=t)
+        tr = self.trader()
+        tr.s = ol.load_state(self.dir)
+        self.assertEqual((tr.s["pos"], tr.unresolved()), ({}, {}))                              # 영영 못 사는 상태로 남지 않는다
+
+    def test_exit_rule_is_the_one_at_sending_even_after_a_restart_with_new_settings(self):
+        tr = self.trader()
+        self.ex.fail = "timeout_after"
+        real, self.ex.order = self.ex.order, lambda i: None
+        self.buy(tr)
+        self.ex.order = real
+        st = ol.load_state(self.dir)
+        tr = self.trader(target=0.02, stop=0.02, hold_sec=14400)
+        tr.s = st
+        tr.step(1010.0, quotes(), None)
+        self.assertIn("KRW-AAA", tr.s["pos"])
+        self.ex.px["KRW-AAA"] = 99.0
+        tr.step(1015.0, quotes(bb=99.0, ba=99.1), None)
+        self.assertEqual([e["why"] for e in self.ledger() if e["ev"] == "sell"], ["stop"])
+
+    def test_numbers_that_are_not_numbers_are_refused(self):
+        tr = self.trader()
+        self.buy(tr)
+        for bad in (float("nan"), float("inf"), -1.0):
+            with self.subTest(got=bad), self.assertRaises(ValueError):
+                ol.forget(self.dir, "KRW-AAA", bad, now=1100.0)
+        self.assertIn("KRW-AAA", ol.load_state(self.dir)["pos"])
+        for k in ("loss_cap_krw", "daily_loss_cap_krw", "order_krw", "max_open"):
+            for bad in (float("nan"), "1000", True, None):
+                with self.subTest(k=k, bad=bad), self.assertRaises(ValueError):
+                    ob.check_config({"pilot": {k: bad}})
+
+    def test_status_tells_the_stop_file_from_the_loss_halt(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.assertIn("누적 한도로 멈춤 아니오 · STOP 파일 없음", ol.summary(self.dir))
+        (Path(self.dir) / ol.STOP_NAME).touch()
+        self.assertIn("누적 한도로 멈춤 아니오 · STOP 파일 있음(새로 사지 않음)", ol.summary(self.dir))
+
+
 class Uncertain(Base):
     def test_rejected_sell_waits_before_trying_again(self):
         tr = self.trader()
