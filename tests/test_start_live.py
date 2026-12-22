@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""start_dos.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: DOS 만 남는가, 들고 있으면 안 바꾸는가, 실패하면 STOP 이 남는가."""
+"""start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 살 종목만 남는가, 들고 있으면 안 바꾸는가, 실패하면 STOP 이 남는가,
+기록용(ob-watch)이 실매매에 영향을 주지 않는가."""
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1],
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
 
 
-class StartDos(unittest.TestCase):
+class StartLive(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.home, self.bin = Path(self.td.name) / "home", Path(self.td.name) / "bin"
@@ -30,7 +31,9 @@ class StartDos(unittest.TestCase):
         self.calls = Path(self.td.name) / "calls"
         self.fake("curl", '[ -n "${NO_NET:-}" ] && exit 22; f="${@: -3:1}"; cp "%s/scalp/pilot/${f##*/}" "${@: -1}"' % ROOT)
         self.fake("sudo", 'echo "$@" >> "%s"' % self.calls)
-        self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; *) echo "${ACTIVE:-active}";; esac')
+        self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; ob-watch) echo "${WATCH:-active}";; *) echo "${ACTIVE:-active}";; esac')
+        (self.home / "ob_watch_state").mkdir()
+        (self.home / "ob_watch_state" / "markets.env").write_text("WATCH_MARKETS=KRW-BTC\n", encoding="utf-8")
         self.fake("python3", 'case "$*" in *"ob_ready.py check") cp "$OB_PILOT_CONFIG" "%s/checked.json"; ls "$OB_PILOT_STATE_DIR" > "%s/checked.ls"; echo "${CHECK:-READY_OK}";; '
                              '*--status) echo status;; *) exec "%s" "$@";; esac' % (self.td.name, self.td.name, sys.executable))
 
@@ -48,10 +51,10 @@ class StartDos(unittest.TestCase):
         p.write_text("#!/bin/bash\n%s\n" % body, encoding="utf-8")
         p.chmod(0o755)
 
-    def go(self, sha="a" * 40, **env):
-        with open(ROOT / "scalp" / "pilot" / "start_dos.sh", "rb") as f:                       # 실제로 쓰는 꼴 그대로: curl … | bash -s <번호>
-            r = subprocess.run([shutil.which("bash"), "-s", sha], stdin=f, capture_output=True, text=True, timeout=60,
-                               env={"PATH": "%s:/usr/bin:/bin" % self.bin, "PILOT_HOME": str(self.home), "PILOT_WAIT": "0", "LANG": "C.UTF-8", **env})
+    def go(self, sha="a" * 40, only="KRW-DOS", **env):
+        with open(ROOT / "scalp" / "pilot" / "start_live.sh", "rb") as f:                       # 실제로 쓰는 꼴 그대로: curl … | bash -s <번호>
+            r = subprocess.run([shutil.which("bash"), "-s", sha] + ([only] if only else []), stdin=f, capture_output=True, text=True, timeout=60,
+                               env={"PATH": "%s:/usr/bin:/bin" % self.bin, "PILOT_HOME": str(self.home), "PILOT_WAIT": "0", "WATCH_MIN_MB": "1", "LANG": "C.UTF-8", **env})
         return r.stdout + r.stderr, self.calls.read_text(encoding="utf-8") if self.calls.exists() else ""
 
     def stopped(self):
@@ -59,7 +62,7 @@ class StartDos(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("LIVE_OK (DOS 만)\n"), out)
+        self.assertTrue(out.endswith("WATCH_OK (기록만 하는 60종목)\nLIVE_OK (KRW-DOS)\n"), out)
         cfg = self.read("score.json")
         self.assertEqual((cfg["markets"], cfg["pilot"], cfg["version"]), ({"KRW-DOS": MC}, {"blind_ok": True}, "server-20261222+DOS"))
         ob.check_config(cfg)
@@ -72,6 +75,26 @@ class StartDos(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.go()                                                                               # 두 번 쳐도 같다
         self.assertEqual((self.read("score.json"), self.read("score_all10.json")), (cfg, CFG))
+
+    def test_all_coins_by_default_even_after_a_dos_only_start(self):
+        self.go()
+        out, _ = self.go(only="")
+        self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목)\n"), out)
+        self.assertEqual(self.read("score.json"), CFG)
+        self.assertFalse(self.stopped())
+
+    def test_the_recorder_failing_does_not_touch_live_trading(self):
+        for env in ({"WATCH": "failed"}, {"WATCH_MIN_MB": "999999999"}):
+            out, _ = self.go(only="", **env)
+            self.assertIn("WATCH_FAIL", out)
+            self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목)\n"), out)
+            self.assertFalse(self.stopped())
+
+    def test_the_recorder_never_orders_and_has_its_own_folder(self):
+        lines = (ROOT / "scalp" / "pilot" / "ob-watch.service").read_text(encoding="utf-8").splitlines()
+        for want in ("Environment=OB_PILOT_MODE=SHADOW", "Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_watch_state", "User=ubuntu"):
+            self.assertIn(want, lines)
+        self.assertFalse([x for x in lines if "LIVE" in x or "ob_pilot_state" in x])
 
     def test_waits_while_something_is_held_or_unknown(self):
         for st in ({"pos": {"KRW-O": {}}, "orders": {}}, {"pos": {}, "orders": {"a": {"status": "unknown"}}}):
