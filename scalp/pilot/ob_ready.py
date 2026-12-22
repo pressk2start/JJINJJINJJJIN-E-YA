@@ -157,7 +157,14 @@ def check_live(state_dir, cfg_path, now, make=None, fetch=None, bot_pids=None):
     trader, why = (make or ol.make_trader)(params, state_dir, version=cfg.get("version", ""))
     if trader is None:
         return bad + [why], info
-    ex = trader.ex
+    more_bad, more = check_trader(trader, params, markets, now, fetch, bot_pids)
+    return bad + more_bad, info + more
+
+
+def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
+    """키 · 계좌 · 주문 조회 · 주문 테스트 · 옛 봇 · STOP · 멈춤 · 검증 구간 · 호가 → (막는 것들, 알릴 것들). 신호가 무엇이든 같다(drop_live 도 쓴다)."""
+    import ob_live as ol
+    bad, info, state_dir, ex = [], [], trader.dir, trader.ex
     need = params["order_krw"] * (1 + ol.hx.FEE) + 10
     try:
         krw, _ = ex.account("KRW")
@@ -195,17 +202,22 @@ def check_live(state_dir, cfg_path, now, make=None, fetch=None, bot_pids=None):
             info.append("12/24 09:00 KST 부터 1/13 까지는 사지 않게 돼 있다(앞으로 %.0f시간 동안만 산다)" % ((ol.BLIND_FROM - now) / 3600.0))
     try:
         qs = (fetch or ob.fetch_quotes)(markets)
-        wide = []
+        wide, empty = [], []
         for m in markets:
             u = (qs.get(m) or {}).get("units") or []
-            if not u:
+            bb, ba = (float(u[0]["bid_price"]), float(u[0]["ask_price"])) if u else (0.0, 0.0)
+            if not 0 < bb < ba:
+                empty.append(m.split("-")[1])
                 continue
-            bb, ba = float(u[0]["bid_price"]), float(u[0]["ask_price"])
             if (ba - bb) / ((ba + bb) / 2) * 100 > params["max_spread_pct"]:
                 wide.append(m.split("-")[1])
         info.append("지금 호가 차이가 커서 건너뛸 종목: %s" % (", ".join(wide) if wide else "없음"))
-        if len(wide) == len(markets):
-            bad.append("모든 종목의 호가 차이가 한도보다 크다")
+        if empty:
+            info.append("호가를 읽지 못한 종목: %s" % ", ".join(empty))
+        if len(empty) == len(markets):
+            bad.append("호가를 읽은 종목이 하나도 없다")
+        elif len(wide) + len(empty) == len(markets):
+            bad.append("호가를 읽은 모든 종목의 호가 차이가 한도보다 크다")
     except Exception as e:
         bad.append("시세를 읽지 못했다: %s" % type(e).__name__)
     held = []

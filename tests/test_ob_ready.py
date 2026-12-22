@@ -180,6 +180,17 @@ class Check(unittest.TestCase):
                 self.assertEqual(len(bad), 1)
                 self.assertIn(word, bad[0])
 
+    def test_no_readable_quote_is_a_blocker(self):
+        """제3세션 12/22 F: 모든 종목의 호가가 비어도 점검을 통과했다."""
+        for bid, ask in ((0.0, 0.0), (100.0, 0.0), (100.2, 100.1)):
+            with self.subTest(bid=bid, ask=ask):
+                _, bad, info = self.run_check(bid=bid, ask=ask)
+                self.assertEqual(bad, ["호가를 읽은 종목이 하나도 없다"])
+                self.assertIn("호가를 읽지 못한 종목: SANC", " ".join(info))
+        make = lambda params, d, version="": (ol.LiveTrader(params, FakeEx(), d, ol.load_state(d)), "")
+        bad, _ = rd.check_live(self.dir, self.path, NOW, make=make, fetch=lambda ms: {}, bot_pids=lambda: [])
+        self.assertEqual(bad, ["호가를 읽은 종목이 하나도 없다"])
+
     def test_stop_file_halt_and_missing_settings(self):
         open(os.path.join(self.dir, ol.STOP_NAME), "w").close()
         ol.save_state_file(self.dir, dict(ol.new_state(), halted=True))
