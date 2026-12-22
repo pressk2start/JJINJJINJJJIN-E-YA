@@ -1,5 +1,5 @@
 [Unit]
-Description=drop_live small live pilot (A-202611-02)
+Description=crash_live small pilot (A-202611-02)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=600
@@ -7,8 +7,9 @@ StartLimitBurst=5
 [Service]
 User=ubuntu
 WorkingDirectory=/home/ubuntu/ob_pilot
-Environment=DROP_PILOT_STATE_DIR=/home/ubuntu/drop_pilot_state
-ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/drop_live.py
+Environment=CRASH_PILOT_MODE=LIVE
+Environment=CRASH_PILOT_STATE_DIR=/home/ubuntu/crash_pilot_state
+ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/crash_live.py
 Restart=on-failure
 RestartSec=60
 KillSignal=SIGTERM
