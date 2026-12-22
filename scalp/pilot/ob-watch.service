@@ -1,0 +1,21 @@
+[Unit]
+Description=ob_pilot shadow recorder for many coins (no orders)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ob_pilot
+Environment=OB_PILOT_MODE=SHADOW
+Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_watch_state
+EnvironmentFile=/home/ubuntu/ob_watch_state/markets.env
+ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/ob_pilot.py --markets ${WATCH_MARKETS}
+Restart=on-failure
+RestartSec=60
+Nice=10
+MemoryMax=200M
+KillSignal=SIGTERM
+TimeoutStopSec=30
+[Install]
+WantedBy=multi-user.target

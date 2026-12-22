@@ -1,0 +1,113 @@
+#!/bin/bash
+# 호가 점수 실매매를 고친 판으로 다시 켜고, 규칙을 찾을 기록을 많은 종목에서 모은다
+# (사용자 12/22: "호가로 어떻게든 실주문 넣으면서 방법을 찾자", "많은 종목을 열어놔야 거기서 어떤 규칙을 찾지").
+# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 점수 설정의 전부, 예: KRW-DOS] [하루 횟수 — 없으면 60]
+#  1) STOP 으로 새 매수를 먼저 막는다. 들고 있는 것이 있으면 바꾸지 않고 끝낸다(WAIT — 옛 프로그램이 30분 안에 판다).
+#  2) 그 커밋의 파일과 점수 설정(살 종목만 남긴 것)을 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
+#  3) 옛 ob-pilot 을 끄고 ob-pilot-live(재부팅 뒤에도 켜짐)를 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
+#  4) 기록만 하는 ob-watch(주문 없음)를 켠다: 살 종목 밖에서 거래대금이 큰 60종목의 호가 값을 1분마다 적는다(하루 약 19MB, 14일치만 둠).
+#     기존 10종목은 12/24 ~ 1/13 이 급락 연구의 검증 구간이라 규칙 찾기에 못 쓴다 — 그래서 다른 종목이다. 여기서 실패해도 실매매에는 영향이 없다.
+#  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
+# 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대이고, 한 번에 하나 · 최대 30분이라 사실상 제한이 없다).
+# 점수의 정의 · 경계 · 목표 · 손절, 한 번 1만 원 · 동시 1 · 그날 −1,000 · 누적 −5,000 은 바꾸지 않는다. 원래 설정은 score_all10.json 으로 남긴다.
+# 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다.
+set -u
+
+fail() { echo "✗ $1"; echo "START_FAIL (지금은 아무것도 새로 사지 않는다)"; exit 1; }
+
+up() {                                                               # 매매와 상관없는 서비스 하나를 놓고 켠다
+  sudo install -m 644 "$TMP/ob_pilot/scalp/pilot/$1.service" "/etc/systemd/system/$1.service" && sudo systemctl daemon-reload || return 1
+  sudo systemctl enable "$1" >/dev/null 2>&1
+  sudo systemctl restart "$1"
+  sleep "$((wait / 2))"
+  [ "$(systemctl is-active "$1")" = "active" ] || { sudo journalctl -u "$1" -n 5 --no-pager; return 1; }
+}
+
+watch() {
+  local w="$home/ob_watch_state" free
+  free="$(df -Pm "$home" | awk 'NR==2 {print $4}')"
+  [ "${free:-0}" -ge "${WATCH_MIN_MB:-3000}" ] || { echo "디스크 여유가 ${free:-?}MB 뿐이라 켜지 않았다"; return 1; }
+  mkdir -p "$w" || return 1
+  if [ ! -s "$w/markets.env" ]; then                                 # 종목은 처음 켤 때 한 번 정하고 바꾸지 않는다
+    python3 -c "
+import sys, os
+sys.path.insert(0, sys.argv[1])
+import ob_pilot as ob
+skip = set(ob.MARKETS) | {'KRW-' + x for x in ('USDT', 'USDC', 'USDS', 'USDE', 'USD1', 'RLUSD')}
+t = sorted(ob.http_json(ob.API + '/ticker/all?quote_currencies=KRW'), key=lambda x: -x['acc_trade_price_24h'])
+ms = [x['market'] for x in t if x['market'] not in skip][:60]
+assert len(ms) == 60
+open(sys.argv[2] + '.new', 'w').write('WATCH_MARKETS=' + ','.join(ms) + chr(10))
+os.replace(sys.argv[2] + '.new', sys.argv[2])" "$base/scalp/pilot" "$w/markets.env" || { echo "종목 목록을 받지 못했다"; return 1; }
+  fi
+  up ob-watch
+}
+
+probe() {
+  mkdir -p "$home/ob_probe_state" || return 1
+  cp "$TMP/ob_pilot/scalp/pilot/ob_probe.py" "$base/scalp/pilot/ob_probe.py.new" && mv "$base/scalp/pilot/ob_probe.py.new" "$base/scalp/pilot/ob_probe.py" || return 1
+  up ob-probe
+}
+
+main() {
+  local sha="${1:-}" only="${2:-}" count="${3:-60}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
+  local base="$home/ob_pilot" state="$home/ob_pilot_state" files="ob_live.py ob_pilot.py ob_ready.py" src out f
+  [ "$only" = "all" ] && only=""
+  [ -d "$base/trend" ] && [ -f "$state/score.json" ] || fail "예전 시범 파일이나 점수 설정이 없다"
+  touch "$state/STOP" || fail "STOP 파일을 만들지 못했다"
+  echo "· 새 매수를 막았다(STOP)"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "커밋 전체 번호(40자)가 필요하다"
+  [[ "$count" =~ ^[1-9][0-9]?$ ]] || fail "하루 횟수는 1 ~ 60 의 수여야 한다"
+  [ "$(systemctl is-active drop-pilot)" = "active" ] && fail "급락 프로그램(drop-pilot)이 켜져 있다 — 이 글을 쓰기 세션에 붙인다"
+  sleep "$((wait / 2))"                                              # 막 보낸 주문이 장부에 적힐 틈
+  if [ -f "$state/state_live.json" ]; then
+    python3 -c "import json,sys; s=json.load(open(sys.argv[1],encoding='utf-8')); sys.exit(1 if s['pos'] or any(o['status'] in ('sent','unknown') for o in s['orders'].values()) else 0)" "$state/state_live.json" \
+      || { echo "WAIT 들고 있는 것이 있다(또는 확인 중인 주문). 옛 프로그램이 규칙대로 판다. 35분 뒤 같은 명령을 다시 친다"; exit 1; }
+  fi
+
+  TMP="$(mktemp -d)" || fail "임시 폴더를 만들지 못했다"
+  trap 'rm -rf "$TMP"' EXIT
+  cp -r "$base" "$TMP/ob_pilot" && mkdir "$TMP/state" || fail "파일을 복사하지 못했다"
+  for f in $files ob_probe.py ob-pilot-live.service ob-watch.service ob-probe.service; do
+    curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$sha/scalp/pilot/$f" -o "$TMP/ob_pilot/scalp/pilot/$f" || fail "$f 를 받지 못했다"
+  done
+  src="$state/score_all10.json"; [ -f "$src" ] || src="$state/score.json"
+  python3 -c "
+import json, sys
+c = json.load(open(sys.argv[1], encoding='utf-8'))
+only = [m for m in sys.argv[3].split(',') if m]
+if only:
+    c['markets'] = {m: c['markets'][m] for m in only}
+    c['version'] = str(c.get('version', '')) + '+' + '+'.join(m.split('-')[1] for m in only)
+c['pilot'] = dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]))
+json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" || fail "점수 설정에서 $only 를 꺼내지 못했다"
+  [ -f "$state/state_live.json" ] && cp "$state/state_live.json" "$TMP/state/"
+  out="$(OB_PILOT_STATE_DIR="$TMP/state" OB_PILOT_CONFIG="$TMP/score.json" python3 "$TMP/ob_pilot/scalp/pilot/ob_ready.py" check 2>&1)"
+  echo "$out"
+  [ "$(echo "$out" | tail -n 1)" = "READY_OK" ] || fail "점검을 통과하지 못했다(위의 ✗ 줄)"
+
+  sudo systemctl stop ob-pilot ob-pilot-live 2>/dev/null
+  for f in $files; do
+    cp "$TMP/ob_pilot/scalp/pilot/$f" "$base/scalp/pilot/$f.new" && mv "$base/scalp/pilot/$f.new" "$base/scalp/pilot/$f" || fail "$f 를 놓지 못했다"
+  done
+  [ -f "$state/score_all10.json" ] || cp "$state/score.json" "$state/score_all10.json" || fail "원래 점수 설정을 남기지 못했다"
+  cp "$TMP/score.json" "$state/score.json.new" && mv "$state/score.json.new" "$state/score.json" || fail "점수 설정을 놓지 못했다"
+  sudo install -m 644 "$TMP/ob_pilot/scalp/pilot/ob-pilot-live.service" /etc/systemd/system/ob-pilot-live.service || fail "서비스 파일을 놓지 못했다"
+  sudo systemctl daemon-reload
+  sudo systemctl enable ob-pilot-live >/dev/null 2>&1
+  rm -f "$state/STOP"
+  sudo systemctl restart ob-pilot-live
+  sleep "$wait"
+  (cd "$base/scalp/pilot" && sha256sum $files | cut -c1-8,65-)
+  if [ "$(systemctl is-active ob-pilot-live)" != "active" ]; then
+    touch "$state/STOP"
+    sudo journalctl -u ob-pilot-live -n 15 --no-pager
+    fail "켰는데 돌고 있지 않다"
+  fi
+  OB_PILOT_STATE_DIR="$state" python3 "$base/scalp/pilot/ob_pilot.py" --status
+  if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
+  if watch; then echo "WATCH_OK (기록만 하는 60종목)"; else echo "WATCH_FAIL (기록용만 못 켰다. 실매매는 켜졌다)"; fi
+  echo "LIVE_OK (${only:-점수 설정의 전 종목} · 하루 $count번)"
+}
+
+main "$@"

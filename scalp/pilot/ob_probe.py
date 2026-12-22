@@ -1,0 +1,439 @@
+# -*- coding: utf-8 -*-
+"""실매매 탐지기 — 가상 매매로는 안 보이는 것을 실주문마다 적는다 (사용자 12/23: "실매매에서 가상으로는 보기힘든부분들을 최대한 체크").
+
+주문을 내지 않는다: 키를 읽지 않고, 공개 시세(호가 · 체결)와 ob_live 의 상태 · 장부 파일을 읽기만 한다. 이것이 죽어도 매매는 그대로다.
+
+산 것마다(산 뒤 ~ 판 뒤 2분) 적는 것
+  사기   신호 때 값 → 보낸 순간의 값(그 사이 달아난 것) → 실제 체결가(밀린 것), 보내고 체결까지의 시간, 1호가에 있던 금액, 산 뒤 1 · 5 · 30 · 60초의 값
+  들고   1초마다의 호가. 목표 · 손절에 닿은 순간과 실제로 판 순간의 차이, 5초 읽기가 놓친 목표
+  팔기   판단 때 값 → 보낸 순간의 값 → 실제 체결가
+  만약   산 뒤 +1% 에 지정가 매도를 걸어 뒀다면 / 매수 1호가에 걸어 60초를 기다렸다면 — 그 값을 '지나간' 체결이 있을 때만 됐다고 본다(줄 맨 뒤)
+  가상   같은 신호의 그림자 장부(taker) 손익과의 차이
+
+파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치)
+  python3 ob_probe.py            탐지(서비스 ob-probe)
+  python3 ob_probe.py --report   모은 것의 요약
+종목의 방향이나 신호의 좋고 나쁨은 여기서 따지지 않는다. 집행 비용만 잰다.
+"""
+import argparse
+import gzip
+import json
+import math
+import os
+import queue
+import shutil
+import signal
+import sys
+import threading
+import time
+import urllib.error
+from collections import deque
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ob_pilot as ob  # noqa: E402  (공개 시세 읽기와 종목 목록만 쓴다)
+
+FEE = 0.0005
+PRE_SEC, POST_SEC = 60, 120                     # 사기 전 · 판 뒤에 남기는 길이
+BOOK_SEC, FAST_SEC, FAST_FOR = 1.0, 0.3, 10     # 호가 읽는 간격, 주문 직후 10초의 간격
+DEPTH, THIN_DEPTH = 15, 5                       # 주문 앞뒤 20초는 15단, 나머지는 5단만 남긴다
+MAX_PAGES = 40                                  # 체결 500개씩
+KEEP_DAYS, MIN_FREE_MB = 30, 1000
+TOL = 1e-9
+DONE = ("done", "rejected", "absent")
+
+
+def pct(a, b):
+    return round(100.0 * (a / b - 1.0), 4) if a and b else None
+
+
+# ---------------------------------------------------------------- 계산(파일 · 네트워크 없음)
+def snap_before(snaps, t):
+    """받은 시각이 t 이하인 마지막 호가. 3초보다 낡았으면 None."""
+    got = None
+    for s in snaps:
+        if s[0] > t:
+            break
+        got = s
+    return got if got is not None and t - got[0] <= 3.0 else None
+
+
+def snap_after(snaps, t):
+    for s in snaps:
+        if s[0] >= t:
+            return s if s[0] - t <= 5.0 else None
+    return None
+
+
+def mid(s):
+    return (s[2][0][0] + s[2][0][2]) / 2.0 if s else None
+
+
+def tick_size(snaps):
+    """호가 한 칸: 보이는 값들 사이의 가장 작은 간격."""
+    gaps = []
+    for s in snaps[:5]:
+        for i in (0, 2):
+            px = [u[i] for u in s[2] if u[i] > 0]
+            gaps += [abs(a - b) for a, b in zip(px, px[1:]) if a != b]
+    return min(gaps) if gaps else None
+
+
+def own_fill(ticks, side, qty, t_send):
+    """공개 체결에서 우리 주문을 찾는다: 보낸 뒤 3초 안, 같은 쪽, 이어진 체결의 수량 합이 우리 수량과 같은 것. → (첫 ts, 끝 ts, 체결 수) 또는 None."""
+    want = "BID" if side == "bid" else "ASK"
+    xs = [k for k in ticks if k[3] == want and t_send - 1.0 <= k[0] <= t_send + 3.0]
+    for i in range(len(xs)):
+        total = 0.0
+        for j in range(i, len(xs)):
+            total += xs[j][2]
+            if abs(total - qty) <= qty * 1e-6:
+                return xs[i][0], xs[j][0], j - i + 1
+            if total > qty:
+                break
+    return None
+
+
+def leg(side, row, order, snaps, ticks):
+    """주문 하나의 집행: 판단 때 값(ref) → 보낸 순간의 1호가 → 체결 평균. 모두 '우리에게 나쁜 쪽이 +' 인 %."""
+    i = 2 if side == "bid" else 0                                    # 살 때는 매도 1호가, 팔 때는 매수 1호가
+    sign = 1 if side == "bid" else -1
+    ref, avg, t_send = row.get("ba" if side == "bid" else "bb"), row["avg"], order.get("t_send")
+    at = snap_before(snaps, t_send) if t_send else None
+    px = at[2][0][i] if at else None
+    bad = lambda a, b: None if pct(a, b) is None else round(sign * pct(a, b), 4) + 0.0  # noqa: E731
+    out = {"ref": ref, "px_send": px, "avg": avg, "slip": bad(avg, ref), "drift": bad(px, ref), "impact": bad(avg, px),
+           "wait_send": round(t_send - row["t"], 3) if t_send else None, "latency": row.get("latency_sec"),
+           "top_krw": round(px * at[2][0][i + 1]) if at else None, "spread": pct(at[2][0][2], at[2][0][0]) if at else None}
+    mine = own_fill(ticks, side, row["qty"], t_send) if t_send else None
+    if mine:
+        out.update(fill_sec=round(mine[1] - t_send, 3), fills=mine[2])
+    base = mid(at)
+    t0 = mine[1] if mine else (t_send or row["t"])
+    out["after"] = {str(k): pct(mid(snap_after(snaps, t0 + k)), base) for k in (1, 5, 30, 60)}
+    return out
+
+
+def measure(tr, buy, sells, shadow=None):
+    """한 매매 → 한 줄(dict). tr = {'id','m','x','orders','snaps','ticks','partial', …}, buy · sells = 실주문 장부의 줄."""
+    snaps, ticks, x = tr["snaps"], tr["ticks"], tr.get("x") or {"target": 0.01, "stop": 0.01, "hold_sec": 1800}
+    entry = (buy["funds"] + buy["fee"]) / buy["qty"]                 # ob_live 의 산 값(수수료 포함) — 목표 · 손절의 기준
+    out = {"id": tr["id"], "m": tr["m"], "t": buy["t"], "ver": buy.get("ver"), "partial": bool(tr.get("partial")), "ticks_full": bool(tr.get("ticks_full")),
+           "clock_ms": tr.get("clock_ms"), "buy": leg("bid", buy, tr["orders"].get(tr["id"], {}), snaps, ticks)}
+    t_buy = tr["orders"].get(tr["id"], {}).get("t_send") or buy["t"]
+    if ticks and tr.get("ticks_full") and buy.get("bb"):             # 매수 1호가에 걸어 60초
+        out["bid_limit"] = {"filled": any(t_buy < k[0] <= t_buy + 60 and k[1] < buy["bb"] * (1 - TOL) for k in ticks), "saves": pct(buy["ba"], buy["bb"])}
+    if not sells:
+        return out
+    last = sells[-1]
+    qty = sum(s["qty"] for s in sells)
+    real = sum(s["pnl_krw"] for s in sells) / (buy["funds"] + buy["fee"]) * 100
+    out.update(why=last.get("why"), hold=last.get("hold_sec"), n_sells=len(sells), closed=bool(last.get("closed")), real=round(real, 4),
+               pnl_krw=round(sum(s["pnl_krw"] for s in sells), 2), sell=leg("ask", last, tr["orders"].get(last["id"], {}), snaps, ticks))
+    if buy.get("ba") and last.get("bb"):                             # 판단 때 본 값에 그대로 사고팔린 셈
+        out["paper"] = round(100 * (last["bb"] * (1 - FEE) / (buy["ba"] * (1 + FEE)) - 1), 4)
+        out["gap"] = round(out["real"] - out["paper"], 4)
+    if shadow:
+        out["shadow"] = shadow
+    t_out = tr["orders"].get(last["id"], {}).get("t_send") or last["t"]
+    hold = [s for s in snaps if t_buy + 0.5 < s[0] <= t_out]
+    if hold:
+        up, dn = entry * (1 + x["target"]) * (1 - TOL), entry * (1 - x["stop"]) * (1 + TOL)
+        out["best"], out["worst"] = pct(max(s[2][0][0] for s in hold), entry), pct(min(s[2][0][0] for s in hold), entry)
+        hit = {"target": [s for s in hold if s[2][0][0] >= up], "stop": [s for s in hold if s[2][0][0] <= dn]}
+        out["target_seen"] = len(hit["target"])                      # 1초 호가에서 목표 위였던 횟수
+        out["missed_target"] = bool(hit["target"]) and last.get("why") != "target"
+        if hit.get(last.get("why")):
+            out["react_sec"] = round(t_out - hit[last["why"]][0][0], 2)
+    step = tick_size(snaps)
+    if ticks and tr.get("ticks_full") and step and abs(qty - buy["qty"]) <= buy["qty"] * 1e-6:   # 산 뒤 목표 값에 지정가 매도
+        lim = math.ceil(entry * (1 + x["target"]) / step - 1e-6) * step
+        t_from = t_buy + (buy.get("latency_sec") or 0) + 0.5
+        path = [k for k in ticks if t_from < k[0] <= t_out]
+        passed = any(k[1] > lim * (1 + TOL) for k in path)
+        out["ask_limit"] = {"px": round(lim, 8), "filled": passed, "touched": any(k[1] >= lim * (1 - TOL) for k in path),
+                            "pnl": round(100 * (lim * (1 - FEE) / entry - 1), 4) if passed else out["real"]}
+    return out
+
+
+def shadow_pair(rows, m, t):
+    """그림자(taker) 장부에서 같은 읽기에 산 것 → {'pnl','why'} 또는 None."""
+    on = False
+    for e in rows:
+        if e.get("m") != m:
+            continue
+        if e.get("ev") == "entry":
+            on = abs(e["t"] - t) < 1.0
+        elif e.get("ev") == "exit" and on:
+            return {"pnl": e.get("pnl_pct"), "why": e.get("why")}
+    return None
+
+
+def thin(snaps, marks):
+    """주문 앞뒤 20초는 그대로, 나머지는 THIN_DEPTH 단만."""
+    return [s if any(abs(s[0] - t) <= 20 for t in marks) else [s[0], s[1], s[2][:THIN_DEPTH]] for s in snaps]
+
+
+def report(rows, fails):
+    """모은 줄 → 요약 글. 집행 비용만 — 어느 종목 · 신호가 좋았는지는 내지 않는다."""
+    done = [r for r in rows if r.get("closed") and "real" in r]
+    lines = ["[탐지] 끝난 매매 %d건 (한 줄씩 모은 것 %d)" % (len(done), len(rows))]
+
+    def avg(f, src=done):
+        v = [y for y in (f(r) for r in src) if y is not None]
+        return (sum(v) / len(v), len(v)) if v else (None, 0)
+
+    def show(name, f, unit="%", src=done, digits=3):
+        a, n = avg(f, src)
+        if n:
+            lines.append("  %s %+.*f%s (%d건)" % (name, digits, a, unit, n) if unit == "%" else "  %s %.2f%s (%d건)" % (name, a, unit, n))
+
+    if done:
+        lines.append("■ 가상과 실제 — 한 건 평균")
+        show("본 값 그대로 사고팔렸다면", lambda r: r.get("paper"))
+        show("실제", lambda r: r.get("real"))
+        show("차이", lambda r: r.get("gap"))
+        both = [r for r in done if (r.get("shadow") or {}).get("pnl") is not None]
+        show("그림자 장부(같은 신호)", lambda r: r["shadow"]["pnl"], src=both)
+        show("그 건들의 실제", lambda r: r["real"], src=both)
+        lines.append("■ 어디서 새나 (+ 가 우리 손해)")
+        for side, nm in (("buy", "살 때"), ("sell", "팔 때")):
+            show(nm + " 주문 전에 달아난 값", lambda r: r[side]["drift"])
+            show(nm + " 체결되며 밀린 값", lambda r: r[side]["impact"])
+            show(nm + " 매수 · 매도 1호가 차이", lambda r: r[side]["spread"])
+            show(nm + " 신호 → 보냄", lambda r: r[side]["wait_send"], "초")
+            show(nm + " 보냄 → 체결", lambda r: r[side].get("fill_sec"), "초")
+            show(nm + " 1호가에 있던 금액", lambda r: (r[side]["top_krw"] or 0) / 1e4 if r[side]["top_krw"] is not None else None, "만 원")
+        for k in ("1", "5", "30", "60"):
+            show("산 뒤 %s초의 값" % k, lambda r: r["buy"]["after"].get(k))
+        lines.append("■ 나올 때")
+        show("닿은 뒤 팔기까지", lambda r: r.get("react_sec"), "초")
+        lines.append("  목표에 닿았는데 못 판 것 %d건" % sum(1 for r in done if r.get("missed_target")))
+        lines.append("■ 이렇게 했다면 (줄 맨 뒤로 엄하게)")
+        al = [r for r in done if "ask_limit" in r]
+        if al:
+            show("+1% 지정가 매도를 걸어 뒀다면", lambda r: r["ask_limit"]["pnl"], src=al)
+            show("그 건들의 실제", lambda r: r["real"], src=al)
+        bl = [r for r in rows if "bid_limit" in r]
+        if bl:
+            lines.append("  매수 1호가에 걸어 60초: %d건 중 %d건 체결" % (len(bl), sum(1 for r in bl if r["bid_limit"]["filled"])))
+            show("체결됐을 때 아끼는 값", lambda r: r["bid_limit"]["saves"] if r["bid_limit"]["filled"] else None, src=bl)
+    lines.append("■ 탈 난 것: " + (", ".join("%s %d" % kv for kv in sorted(fails.items())) or "없음"))
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 파일
+def read_jsonl(path):
+    out = []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    return out
+
+
+def count_fails(ledger):
+    """실주문 장부 → {'거절': n, …}."""
+    names = {"rejected": "거절", "no_fill": "체결 0", "absent": "거래소에 없던 주문", "sell_without_position": "장부에 없는 매도", "forget": "사람이 정리"}
+    out = {}
+    for e in ledger:
+        k = names.get(e.get("ev"))
+        if e.get("ev") in ("buy", "sell") and e.get("late"):
+            k = "늦게 확인된 체결"
+        if e.get("ev") == "sell" and e.get("closed") is False:
+            k = "일부만 팔림"
+        if k:
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+class Watcher(threading.Thread):
+    """상태 파일이 바뀔 때마다 (바뀐 시각, 내용)을 줄에 넣는다. ob_live 는 주문을 보내기 바로 앞에 상태를 저장하므로 그 시각이 곧 보낸 시각이다."""
+
+    def __init__(self, path, out, gap=0.02):
+        super().__init__(daemon=True)
+        self.path, self.out, self.gap, self.last = path, out, gap, None
+
+    def look(self):
+        try:
+            ns = os.stat(self.path).st_mtime_ns
+            if ns == self.last:
+                return
+            with open(self.path, encoding="utf-8") as f:
+                st, ns = json.load(f), os.fstat(f.fileno()).st_mtime_ns
+        except (OSError, ValueError):                                # 바꿔 끼우는 순간 — 다음에
+            return
+        self.last = ns
+        self.out.put((ns / 1e9, {"orders": st.get("orders") or {}, "pos": st.get("pos") or {}}))
+
+    def run(self):
+        while True:
+            self.look()
+            time.sleep(self.gap)
+
+
+class Probe(object):
+    def __init__(self, live_dir, out_dir, get=ob.http_json, markets=ob.MARKETS):
+        self.live, self.out, self.get, self.markets = Path(live_dir), Path(out_dir), get, list(markets)
+        self.ring = {m: deque() for m in self.markets}
+        self.trades, self.seen, self.first = [], {}, True
+        self.next_book = self.quiet_until = self.fast_until = 0.0
+        self.lag = deque(maxlen=300)                                 # 받은 시각 − 거래소 시각(ms): 시계 차이 + 오는 시간
+        self.errors = 0
+
+    # ---------------------------------------------------------------- 주문 따라가기
+    def on_state(self, t, st):
+        for oid, o in sorted(st["orders"].items(), key=lambda kv: kv[1]["t"]):
+            old = self.seen.get(oid)
+            if old is None:
+                self.seen[oid] = o["status"]
+                if self.first:
+                    continue                                         # 켜기 전의 주문
+                exact = o["status"] == "sent"
+                rec = {"side": o["side"], "t_sig": o["t"], "t_send": t if exact else None, "info": o.get("info") or {}}
+                self.fast_until = t + FAST_FOR
+                if o["side"] == "bid":
+                    self.start(oid, o["m"], rec)
+                else:
+                    for tr in self.trades:
+                        if tr["m"] == o["m"] and tr["t_end"] is None:
+                            tr["orders"][oid] = rec
+            elif old != o["status"]:
+                self.seen[oid] = o["status"]
+        if self.first:
+            for m, pos in st["pos"].items():                         # 켤 때 이미 들고 있던 것: 뒷부분만 적는다
+                self.start(pos.get("buy_id") or "?", m, {"side": "bid", "t_sig": pos["t_in"], "t_send": None, "info": {"x": pos.get("x")}}, partial=True)
+            self.first = False
+        for tr in self.trades:
+            if tr["t_end"] is None and self.seen.get(tr["id"]) in DONE + (None,) and tr["m"] not in st["pos"]:
+                tr["t_end"] = t                                      # 다 팔렸거나, 사지 못했다
+
+    def start(self, oid, m, rec, partial=False):
+        self.trades.append({"id": oid, "m": m, "x": rec["info"].get("x"), "orders": {oid: rec}, "partial": partial, "t_end": None,
+                            "snaps": list(self.ring.get(m, ())), "ticks": [], "ticks_full": False, "cursor": None, "pages": 0})
+
+    # ---------------------------------------------------------------- 공개 시세
+    def fetch(self, url, now):
+        """실패하면 None. 너무 많이 물었다는 답이면 60초 쉰다 — 같은 서버의 매매가 시세를 읽는 것을 막지 않게."""
+        try:
+            return self.get(ob.API + url)
+        except Exception as exc:
+            self.errors += 1
+            self.quiet_until = now + (60 if isinstance(exc, urllib.error.HTTPError) and exc.code in (418, 429) else 2)
+            return None
+
+    def poll_book(self, now):
+        fast = now < self.fast_until
+        hot = sorted({tr["m"] for tr in self.trades if tr["t_end"] is None}) if fast else []
+        self.next_book = now + (FAST_SEC if hot else BOOK_SEC)
+        got = self.fetch("/orderbook?markets=%s&count=%d" % (",".join(hot or self.markets), DEPTH), now)
+        recv = time.time()
+        for b in got or []:
+            m = b["market"]
+            snap = [round(recv, 3), b["timestamp"], [[u["bid_price"], u["bid_size"], u["ask_price"], u["ask_size"]] for u in b["orderbook_units"][:DEPTH]]]
+            if not snap[2]:
+                continue
+            self.lag.append(recv * 1000 - b["timestamp"])
+            q = self.ring.setdefault(m, deque())
+            q.append(snap)
+            while q and q[0][0] < recv - PRE_SEC:
+                q.popleft()
+            for tr in self.trades:
+                if tr["m"] == m and (tr["t_end"] is None or recv <= tr["t_end"] + POST_SEC):
+                    tr["snaps"].append(snap)
+
+    def pull_ticks(self, tr, now):
+        """끝난 매매의 체결을 한 번에 한 쪽씩 뒤로 받는다. 다 받았으면 True."""
+        since = min(o["t_sig"] for o in tr["orders"].values()) - PRE_SEC
+        got = self.fetch("/trades/ticks?market=%s&count=500%s" % (tr["m"], "&cursor=%d" % tr["cursor"] if tr["cursor"] else ""), now)
+        tr["pages"] += 1
+        if got:
+            tr["cursor"] = got[-1]["sequential_id"]
+            tr["ticks"] += [[k["timestamp"] / 1000.0, k["trade_price"], k["trade_volume"], k["ask_bid"], k["sequential_id"]] for k in got]
+            tr["ticks_full"] = tr["ticks"][-1][0] <= since
+        if tr["ticks_full"] or got == [] or tr["pages"] >= MAX_PAGES:
+            tr["ticks"] = sorted((k for k in tr["ticks"] if since <= k[0] <= tr["t_end"] + POST_SEC), key=lambda k: k[4])
+            return True
+        return False
+
+    # ---------------------------------------------------------------- 마무리
+    def finish(self, tr, now):
+        ledger = read_jsonl(self.live / "ledger_live.jsonl")
+        buy = next((e for e in ledger if e.get("ev") == "buy" and e.get("id") == tr["id"]), None)
+        tr["clock_ms"] = round(min(self.lag)) if self.lag else None
+        if buy is None:                                              # 사지 못한 주문: 까닭만
+            why = next((e for e in ledger if e.get("id") == tr["id"]), {})
+            row = {"id": tr["id"], "m": tr["m"], "t": min(o["t_sig"] for o in tr["orders"].values()), "failed": why.get("ev") or "모름", "error": why.get("error")}
+        else:
+            nxt = next((e["t"] for e in ledger if e.get("ev") == "buy" and e.get("m") == tr["m"] and e["t"] > buy["t"]), 1e18)
+            sells = [e for e in ledger if e.get("ev") == "sell" and e.get("m") == tr["m"] and buy["t"] < e["t"] < nxt]
+            row = measure(tr, buy, sells, shadow_pair(read_jsonl(self.live / (ob.LEDGER_FMT % "taker")), tr["m"], buy["t"]))
+        self.out.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(self.out).free >= MIN_FREE_MB * 1e6:
+            day = self.out / "raw" / ob.utc_day(row["t"]).replace("-", "")
+            day.mkdir(parents=True, exist_ok=True)
+            marks = [o.get("t_send") or o["t_sig"] for o in tr["orders"].values()]
+            with gzip.open(day / (tr["id"] + ".json.gz"), "wt", encoding="utf-8") as f:
+                json.dump({"row": row, "orders": tr["orders"], "snaps": thin(tr["snaps"], marks), "ticks": tr["ticks"]}, f, ensure_ascii=False)
+        with open(self.out / "probe.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print("[ob_probe] " + json.dumps(row, ensure_ascii=False), flush=True)
+
+    def prune(self, now):
+        cut = ob.utc_day(now - KEEP_DAYS * 86400).replace("-", "")
+        for d in (self.out / "raw").glob("[0-9]*"):
+            if d.name < cut:
+                shutil.rmtree(d, ignore_errors=True)
+
+    def step(self, now):
+        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다."""
+        if now < self.quiet_until:
+            return
+        if now >= self.next_book:
+            self.poll_book(now)
+        for tr in self.trades:
+            if tr["t_end"] is not None and now >= tr["t_end"] + POST_SEC and now >= self.fast_until:
+                if self.pull_ticks(tr, now):
+                    self.trades.remove(tr)
+                    try:
+                        self.finish(tr, now)
+                    except Exception as exc:                         # 한 건의 계산 실패가 탐지를 멈추지 않는다
+                        print("[ob_probe] ✗ %s 를 적지 못함: %s %s" % (tr["id"], type(exc).__name__, exc), flush=True)
+                break
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="실매매 탐지기(주문 없음)")
+    ap.add_argument("--report", action="store_true", help="모은 것의 요약")
+    a = ap.parse_args(argv)
+    live = os.path.expanduser(os.environ.get("OB_PILOT_STATE_DIR", "~/ob_pilot_state"))
+    out = os.path.expanduser(os.environ.get("OB_PROBE_DIR", "~/ob_probe_state"))
+    if a.report:
+        print(report(read_jsonl(os.path.join(out, "probe.jsonl")), count_fails(read_jsonl(os.path.join(live, "ledger_live.jsonl")))))
+        return 0
+    os.makedirs(out, exist_ok=True)
+    changes, stop = queue.Queue(), {"now": False}
+    for sg in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sg, lambda *_: stop.update(now=True))
+    Watcher(os.path.join(live, "state_live.json"), changes).start()
+    probe, beat = Probe(live, out), 0.0
+    print("[ob_probe] 탐지 시작(주문 없음) · 종목 %d · 호가 %.0f초마다" % (len(probe.markets), BOOK_SEC), flush=True)
+    while not stop["now"]:
+        while not changes.empty():
+            probe.on_state(*changes.get())
+        now = time.time()
+        probe.step(now)
+        if now - beat >= 3600:
+            beat = now
+            probe.prune(now)
+            print("[ob_probe] 따라가는 매매 %d · 못 읽음 %d" % (len(probe.trades), probe.errors), flush=True)
+        time.sleep(0.05)
+    print("[ob_probe] 끝", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

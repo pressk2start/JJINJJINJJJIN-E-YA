@@ -1,0 +1,22 @@
+[Unit]
+Description=ob_probe execution probe for the live pilot (no orders, no keys)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ob_pilot
+Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_pilot_state
+Environment=OB_PROBE_DIR=/home/ubuntu/ob_probe_state
+ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/ob_probe.py
+ReadOnlyPaths=/home/ubuntu/ob_pilot_state
+InaccessiblePaths=-/home/ubuntu/bot/.env
+Restart=on-failure
+RestartSec=60
+Nice=10
+MemoryMax=200M
+KillSignal=SIGTERM
+TimeoutStopSec=30
+[Install]
+WantedBy=multi-user.target
