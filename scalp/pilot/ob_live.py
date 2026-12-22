@@ -33,9 +33,14 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   · 거래소가 요청을 거절(4xx)했으면 주문은 없는 것이다.
   · '없음' 이 ABSENT_NEEDED(3)번(MISS_GAP_SEC 넘게 떨어진 확인만 센다), 보낸 뒤 ABSENT_AFTER_SEC 넘어 확인되고 계좌가 맞으면
     (매수: 그 코인이 계좌에 없음, 매도: 장부 수량이 계좌에 그대로 있음) 들어가지 않은 주문으로 본다. 계좌가 안 맞으면 사람을 기다린다(알림).
+  · 나오기로 정하면(목표 · 손절 · 시간) 다 팔릴 때까지 그 결정을 지킨다(exiting). 일부만 팔리거나 거절된 뒤 값이 돌아와도 남은 것을 판다(제3세션 12/18).
+  · 체결을 늦게 확인한 매수의 보유 시간은 확인한 때가 아니라 주문을 보낸 때부터 센다(제3세션 12/18).
   · 다시 띄우면 결과 모르는 주문부터 조회하고, 열린 포지션의 수량을 계좌와 대조한다(장부를 자동으로 고치지 않는다 — 알린다).
-  · 팔 수량은 장부 수량과 계좌의 팔 수 있는 수량 가운데 작은 것. 5,000원 아래면 팔지 못한다 → 알리고 그대로 둔다
-    (사람이 앱에서 정리한 뒤 --forget-live 로 장부에서 뺀다).
+  · 팔 수량은 장부 수량과 계좌의 팔 수 있는 수량 가운데 작은 것. 5,000원 아래면 팔지 못한다 → 알리고
+    읽기마다 다시 확인한다(잠긴 수량이 풀리거나 값이 오르면 stuck 을 풀고 판다). 끝내 안 되면 사람이 앱에서 정리한 뒤
+    --forget-live KRW-X 로 장부에서 뺀다 — 넣은 돈을 '확인 안 된 손익'(unconfirmed)으로 따로 적는다. 받은 원화를 알면
+    --got 받은금액 을 붙인다 — 그때는 진짜 손익이라 그날 · 누적에 더한다(고문 판정 12/22 ② D 4).
+  · --reset-halt 는 그때부터 누적 한도를 새로 센다(전체 누적은 그대로 남는다).
 
 파일 (ob_pilot 과 같은 상태 폴더): state_live.json, ledger_live.jsonl(사건 한 줄씩: buy · sell · no_fill · absent · rejected · day_halt · halt · forget).
 키: OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 없으면 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY. 환경변수에 없으면 OB_PILOT_ENV_FILE
@@ -97,7 +102,7 @@ def utc_day(ts):
 
 
 def new_state():
-    return {"version": 1, "pos": {}, "orders": {}, "seq": 0, "cum_pnl": 0.0, "halted": False, "day": "", "day_pnl": 0.0,
+    return {"version": 1, "pos": {}, "orders": {}, "seq": 0, "cum_pnl": 0.0, "cum_base": 0.0, "unconfirmed": 0.0, "halted": False, "day": "", "day_pnl": 0.0,
             "day_entries": 0, "day_halted": "", "alerts": {}, "skips": {}, "n_buys": 0, "n_sells": 0}
 
 
@@ -155,6 +160,10 @@ class LiveTrader(object):
         if day != self.s["day"]:
             self.s["day"], self.s["day_pnl"], self.s["day_entries"] = day, 0.0, 0
 
+    def over_total_cap(self):
+        """마지막으로 푼 때(cum_base)부터의 누적 실현 손익이 한도에 닿았나."""
+        return self.s["cum_pnl"] - self.s["cum_base"] <= -self.p["loss_cap_krw"]
+
     def unresolved(self):
         return {oid: o for oid, o in self.s["orders"].items() if o["status"] in ("sent", "unknown")}
 
@@ -162,7 +171,7 @@ class LiveTrader(object):
         """→ (사도 되나, 안 되면 그 까닭). 계좌 조회는 앞의 조건을 다 넘은 뒤에만 한다."""
         p, s = self.p, self.s
         n_open = len(s["pos"])
-        if s["halted"]:
+        if s["halted"] or self.over_total_cap():
             return False, "halted"
         if s["day_pnl"] <= -p["daily_loss_cap_krw"]:
             return False, "day_cap"
@@ -290,7 +299,7 @@ class LiveTrader(object):
                 pos["cost"] += funds + fee
                 pos["entry"] = (pos["cost"]) / pos["qty"]
             else:
-                self.s["pos"][m] = {"qty": vol, "cost": funds + fee, "entry": funds / vol, "t_in": now, "buy_id": oid,
+                self.s["pos"][m] = {"qty": vol, "cost": funds + fee, "entry": funds / vol, "t_in": rec["t"], "buy_id": oid,
                                     "sig": info.get("sig"), "ver": info.get("ver", self.ver)}
             self.s["n_buys"] += 1
             ba = info.get("ba")
@@ -327,7 +336,7 @@ class LiveTrader(object):
             self.s["day_halted"] = self.s["day"]
             self.log({"ev": "day_halt", "t": now, "day": self.s["day"], "day_pnl": round(self.s["day_pnl"], 2)})
             self.alert("day_halt", "그날 손실 한도(−%d원)에 닿아 오늘(UTC)은 새로 사지 않는다. 그날 %+.0f원" % (self.p["daily_loss_cap_krw"], self.s["day_pnl"]), now, gap=0)
-        if not self.s["halted"] and self.s["cum_pnl"] <= -self.p["loss_cap_krw"]:
+        if not self.s["halted"] and self.over_total_cap():
             self.s["halted"] = True
             self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
             self.alert("halt", "누적 손실 한도(−%d원)에 닿아 멈췄다. 누적 %+.0f원. 다시 하려면 --reset-halt" % (self.p["loss_cap_krw"], self.s["cum_pnl"]), now, gap=0)
@@ -380,18 +389,16 @@ class LiveTrader(object):
             pos = self.s["pos"].get(m)
             if pos is None or m in selling or now < pos.get("retry_after", 0):
                 continue
-            if pos.get("stuck"):
-                self.alert("stuck_" + m, "%s 를 팔 수 없다(%.8g, 최소 주문 금액 아래) — 앱에서 정리한 뒤 --forget-live %s" % (m, pos["qty"], m), now)
-                continue
             q = quotes.get(m)
             if not q:
                 if now - pos["t_in"] > p["hold_sec"] + 300:
                     self.alert("noquote_" + m, "%s 시세를 못 읽어 나오지 못하고 있다" % m, now)
                 continue
             bb = q[0]
-            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p)
+            why = pos.get("exiting") or exit_reason(bb, pos["entry"], now - pos["t_in"], p)
             if why is None:
                 continue
+            pos["exiting"] = why                                            # 한 번 정하면 다 팔릴 때까지 지킨다
             try:
                 cbal, _ = self.ex.account(m.split("-", 1)[1])
             except Exception as exc:
@@ -401,10 +408,13 @@ class LiveTrader(object):
             if cbal < pos["qty"] * 0.999:
                 self.alert("short_" + m, "%s 계좌의 팔 수 있는 수량 %.8g 가 장부 %.8g 보다 적다 — 있는 만큼 판다" % (m, cbal, pos["qty"]), now)
             if vol * bb < hx.MIN_ORDER_KRW:
+                first = not pos.get("stuck")
                 pos["stuck"] = True
                 self.save()
-                self.alert("stuck_" + m, "%s 를 팔 수 없다(%.8g × %s < 5,000원) — 앱에서 정리한 뒤 --forget-live %s" % (m, vol, bb, m), now, gap=0)
+                self.alert("stuck_" + m, "%s 를 지금 팔 수 없다(%.8g × %s < 5,000원) — 읽기마다 다시 본다. 계속되면 앱에서 정리한 뒤 --forget-live %s" % (
+                    m, vol, bb, m), now, gap=0 if first else ALERT_GAP_SEC)
                 continue
+            pos.pop("stuck", None)
             self.send(now, m, "ask", volume=vol, info={"why": why, "bb": bb, "ba": q[1]})
 
     def entries(self, now, quotes, cands):
@@ -471,23 +481,42 @@ def save_state_file(state_dir, st):
     LiveTrader({}, None, state_dir, st).save()
 
 
-def reset_halt(state_dir):
+def _append(state_dir, row):
+    with open(Path(state_dir) / LEDGER_NAME, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def reset_halt(state_dir, now=None):
+    """멈춤을 풀고 누적 한도를 지금부터 새로 센다. 전체 누적 손익은 그대로 둔다. → 전체 누적 손익."""
     st = load_state(state_dir)
-    st["halted"] = False
+    st["halted"], st["cum_base"] = False, st["cum_pnl"]
     save_state_file(state_dir, st)
+    _append(state_dir, {"ev": "reset_halt", "t": now or time.time(), "cum_pnl": round(st["cum_pnl"], 2)})
     return st["cum_pnl"]
 
 
-def forget(state_dir, market, now=None):
-    """사람이 앱에서 정리한 포지션을 장부에서 뺀다(주문은 내지 않는다). → 뺐는가."""
+def forget(state_dir, market, got=None, now=None):
+    """사람이 앱에서 정리한 포지션을 장부에서 뺀다(주문은 내지 않는다). → 장부 줄(dict) 또는 None(그 종목이 장부에 없음).
+    got 없음: 넣은 돈(cost)을 unconfirmed 에 따로 더한다. 누적 · 그날 손익과 손실 한도에는 넣지 않는다.
+    got = 받은 원화: 손익(got − cost)을 그날 · 누적에 더한다."""
+    now = now or time.time()
     st = load_state(state_dir)
     pos = st["pos"].pop(market, None)
     if pos is None:
-        return False
+        return None
+    row = {"ev": "forget", "m": market, "t": now, "qty": pos["qty"], "cost": pos["cost"]}
+    if got is None:
+        st["unconfirmed"] += pos["cost"]
+        row["unconfirmed"] = True
+    else:
+        pnl = float(got) - pos["cost"]
+        st["cum_pnl"] += pnl
+        if st["day"] == utc_day(now):
+            st["day_pnl"] += pnl
+        row.update(got=float(got), pnl_krw=round(pnl, 2))
     save_state_file(state_dir, st)
-    with open(Path(state_dir) / LEDGER_NAME, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ev": "forget", "m": market, "t": now or time.time(), "qty": pos["qty"], "cost": pos["cost"]}, ensure_ascii=False) + "\n")
-    return True
+    _append(state_dir, row)
+    return row
 
 
 def summary(state_dir):
@@ -518,6 +547,8 @@ def summary(state_dir):
         out.append("  매도 %d번: 평균 %+.3f%% · 합 %+.0f원 · 목표 %d / 손절 %d / 시간 %d" % (
             len(sells), sum(pp) / len(pp) if pp else 0.0, sum(e.get("pnl_krw") or 0 for e in sells),
             sum(1 for e in sells if e.get("why") == "target"), sum(1 for e in sells if e.get("why") == "stop"), sum(1 for e in sells if e.get("why") == "time")))
+    if st["unconfirmed"]:
+        out.append("  확인 안 된 손익(--forget-live 로 뺀 포지션에 넣은 돈, 누적에 없음): %.0f원" % st["unconfirmed"])
     if st["skips"]:
         out.append("  안 산 까닭(분 단위 신호 수): " + ", ".join("%s %d" % kv for kv in sorted(st["skips"].items(), key=lambda kv: -kv[1])))
     return "\n".join(out)

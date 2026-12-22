@@ -7,6 +7,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scalp", "pilot"))
@@ -225,9 +226,18 @@ class Selling(Base):
         self.assertEqual(len(self.ex.placed), 1)                                          # 팔지 않는다
         self.assertTrue(tr.s["pos"]["KRW-AAA"]["stuck"])
         self.assertTrue(any("팔 수 없다" in x for x in self.sent))
-        self.assertTrue(ol.forget(self.dir, "KRW-AAA"))
-        self.assertEqual(ol.load_state(self.dir)["pos"], {})
-        self.assertFalse(ol.forget(self.dir, "KRW-AAA"))
+        pnl = ol.forget(self.dir, "KRW-AAA", 3990.0, now=1000.0 + 1900)["pnl_krw"]                       # 앱에서 팔아 3,990원을 받음
+        self.assertAlmostEqual(pnl, 3990.0 - 10005.0)
+        st = ol.load_state(self.dir)
+        self.assertEqual(st["pos"], {})
+        self.assertAlmostEqual(st["cum_pnl"], pnl)                                        # 제3세션: 손으로 정리한 손실이 장부에 없었다
+        self.assertAlmostEqual(st["day_pnl"], pnl)
+        self.assertIsNone(ol.forget(self.dir, "KRW-AAA", 0.0))
+        tr2 = self.trader()
+        tr2.s = st
+        self.ex.bal["AAA"] = 0.0
+        self.buy(tr2, t=1000.0 + 90000)                                                     # 다음 날이라도 누적 한도(−5천)를 넘었으니 사지 않는다
+        self.assertEqual(tr2.s["skips"].get("halted"), 1)
 
     def test_partial_sell_keeps_the_rest(self):
         tr = self.trader()
@@ -251,6 +261,75 @@ class Selling(Base):
         tr.step(1000.0 + 1805, quotes(bb=100.0, ba=100.1), None)
         self.assertTrue(tr.s["pos"]["KRW-AAA"]["stuck"])
         self.assertEqual(len(self.ex.placed), 2)
+
+
+class ReviewFixes(Base):
+    """제3세션 12/18 의 #665 검토에서 나온 것(12/22 에 지금 코드로 다시 재현해 고침)."""
+
+    def test_a_partly_filled_stop_keeps_selling_after_a_rebound(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.sell_only, self.ex.px["KRW-AAA"] = tr.s["pos"]["KRW-AAA"]["qty"] / 3, 99.0
+        tr.step(1005.0, quotes(bb=99.0, ba=99.1), None)
+        self.ex.sell_only, self.ex.px["KRW-AAA"] = None, 100.0
+        tr.step(1010.0, quotes(bb=100.0, ba=100.1), None)                                     # 문턱 위로 돌아왔어도
+        self.assertEqual(tr.s["pos"], {})
+        self.assertEqual([e["why"] for e in self.ledger() if e["ev"] == "sell"], ["stop", "stop"])
+
+    def test_a_locked_balance_is_sold_once_it_is_free_again(self):
+        tr = self.trader()
+        self.buy(tr)
+        full, self.ex.bal["AAA"] = self.ex.bal["AAA"], 0.0
+        tr.step(2800.0, quotes(), None)
+        self.assertTrue(tr.s["pos"]["KRW-AAA"]["stuck"])
+        self.ex.bal["AAA"] = full
+        tr.step(2805.0, quotes(), None)                                                       # 바로 다음 읽기에 판다
+        self.assertEqual(tr.s["pos"], {})
+
+    def test_holding_time_counts_from_when_the_order_was_sent(self):
+        tr = self.trader()
+        self.ex.fail = "timeout_after"
+        real, self.ex.order = self.ex.order, lambda i: None
+        self.buy(tr)
+        self.ex.order = real
+        tr.step(1000.0 + 2400, quotes(), None)                                                # 40분 뒤에야 확인 → 30분이 이미 지났으니 바로 판다
+        sell = [e for e in self.ledger() if e["ev"] == "sell"][0]
+        self.assertEqual((sell["why"], sell["hold_sec"]), ("time", 2400.0))
+
+    def test_reset_starts_a_new_loss_budget_instead_of_removing_it(self):
+        tr = self.trader(daily_loss_cap_krw=10000)
+        tr.s.update(cum_pnl=-5001.0, halted=True)
+        tr.save()
+        self.assertEqual(ol.reset_halt(self.dir), -5001.0)
+        tr = self.trader(daily_loss_cap_krw=10000)
+        tr.s = ol.load_state(self.dir)
+        self.buy(tr)
+        self.ex.px["KRW-AAA"] = 99.0
+        tr.step(1005.0, quotes(bb=99.0, ba=99.1), None)
+        self.assertFalse(tr.s["halted"])                                                      # 푼 뒤 −120원 남짓
+        tr.s["cum_pnl"] = -10001.0                                                            # 푼 뒤 5천 원을 더 잃으면
+        self.assertEqual(tr.can_buy(2000.0, "KRW-AAA", quotes()), (False, "halted"))
+
+    def test_forget_without_an_amount_is_kept_apart_as_unconfirmed(self):
+        tr = self.trader()
+        self.buy(tr)
+        row = ol.forget(self.dir, "KRW-AAA", now=1100.0)
+        st = ol.load_state(self.dir)
+        self.assertEqual((st["pos"], st["cum_pnl"], st["day_pnl"]), ({}, 0.0, 0.0))
+        self.assertAlmostEqual(st["unconfirmed"], 10005.0)
+        self.assertTrue(row["unconfirmed"])
+        self.assertIn("확인 안 된 손익", ol.summary(self.dir))
+
+    def test_a_state_file_from_the_first_live_day_loads(self):
+        st = ol.new_state()
+        for k in ("cum_base", "unconfirmed"):                                                  # 12/22 서버 판(4d4ff27)의 상태에는 없다
+            del st[k]
+        st["cum_pnl"] = -559.14
+        (Path(self.dir) / ol.STATE_NAME).write_text(json.dumps(st), encoding="utf-8")
+        tr = self.trader()
+        tr.s = ol.load_state(self.dir)
+        self.assertFalse(tr.over_total_cap())
+        self.assertTrue(tr.can_buy(1000.0, "KRW-AAA", quotes())[0])
 
 
 class Uncertain(Base):
