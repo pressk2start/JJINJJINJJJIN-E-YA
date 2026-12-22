@@ -60,7 +60,9 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   python3 ob_pilot.py --status           지금까지의 가상 매매 요약
   python3 ob_pilot.py --max-polls 12     몇 번만 읽고 끝낸다(점검용)
   python3 ob_pilot.py --reset-halt       손실 한도로 멈춘 것을 푼다(그림자 · 실주문 둘 다. 누적 손익은 그대로 둔다)
-  python3 ob_pilot.py --forget-live KRW-X 팔 수 없게 남은 실주문 포지션을, 사람이 앱에서 정리한 뒤 장부에서 뺀다(주문 없음)
+  python3 ob_pilot.py --forget-live KRW-X [--got 9800]
+                                         팔 수 없게 남은 실주문 포지션을, 사람이 앱에서 정리한 뒤 장부에서 뺀다(주문 없음).
+                                         --got = 앱에서 팔아 받은 원화. 없으면 넣은 돈을 '확인 안 된 손익' 으로 따로 적는다
   새로 사지 않게 하려면 상태 폴더에 STOP 파일을 만든다(touch ~/ob_pilot_state/STOP). 열린 것은 규칙대로 나온다.
 """
 import argparse
@@ -248,7 +250,7 @@ def exit_reason(bb, entry, held_sec, p):
 # ---------------------------------------------------------------- 가상 매매
 def new_state():
     return {"version": 1, "open": {}, "pending": {}, "cum_pnl": 0.0, "halted": False, "n_entries": 0, "day": "", "day_entries": 0, "day_pnl": 0.0,
-            "day_halted": "", "last_minute": -1,
+            "day_halted": "", "last_minute": -1, "cum_base": 0.0,
             "stats": {"taker": 0, "maker_put": 0, "maker_fill": 0, "maker_cancel": 0, "exits": 0}}
 
 
@@ -269,6 +271,7 @@ class Pilot:
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
         self.s.setdefault("day_halted", "")
+        self.s.setdefault("cum_base", 0.0)
         self.markets = list(markets)
         for m in sorted(set(self.s["open"]) | set(self.s["pending"])):       # 종목 목록이 바뀌어도 열린 것 · 걸어 둔 것은 끝까지 본다
             if m not in self.markets:
@@ -331,7 +334,7 @@ class Pilot:
             if s["day_pnl"] <= -p["daily_loss_cap_krw"] and s["day_halted"] != s["day"]:
                 s["day_halted"] = s["day"]
                 ev.append({"ev": "day_halt", "t": now, "day": s["day"], "day_pnl": round(s["day_pnl"], 2)})
-            if not s["halted"] and s["cum_pnl"] <= -p["loss_cap_krw"]:
+            if not s["halted"] and s["cum_pnl"] - s["cum_base"] <= -p["loss_cap_krw"]:
                 s["halted"] = True
                 ev.append({"ev": "halt", "t": now, "cum_pnl": round(s["cum_pnl"], 2)})
             if s["pending"] and not self.can_hold_orders():                  # 한도에 닿은 바로 그 읽기에서 걸어 둔 것을 거둔다
@@ -491,6 +494,7 @@ def main(argv=None):
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--reset-halt", action="store_true")
     ap.add_argument("--forget-live", default="")
+    ap.add_argument("--got", type=float, default=None)
     ap.add_argument("--max-polls", type=int, default=0)
     ap.add_argument("--markets", default="")
     a = ap.parse_args(argv)
@@ -538,18 +542,25 @@ def main(argv=None):
     try:
         if a.reset_halt:
             for b in BOOKS:
-                states[b]["halted"] = False
+                states[b]["halted"], states[b]["cum_base"] = False, states[b]["cum_pnl"]
                 save_json(state_paths[b], states[b])
                 print("[ob_pilot] 그림자 %s 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % (b, states[b]["cum_pnl"]), flush=True)
             if live_exists:
                 import ob_live
-                print("[ob_pilot] 실주문 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % ob_live.reset_halt(state_dir), flush=True)
+                print("[ob_pilot] 실주문 멈춤을 풀었다. 지금까지 %+.0f원, 여기서 %d원 더 잃으면 다시 멈춘다." % (ob_live.reset_halt(state_dir), params["loss_cap_krw"]), flush=True)
             return 0
         if a.forget_live:
             import ob_live
-            ok = ob_live.forget(state_dir, a.forget_live)
-            print("[ob_pilot] %s %s" % (a.forget_live, "실주문 장부에서 뺐다(주문은 내지 않았다)." if ok else "는 실주문 장부에 없다."), flush=True)
-            return 0 if ok else 2
+            if a.got is not None and a.got < 0:
+                print("[ob_pilot] --got 은 0 이상이어야 한다. 아무것도 바꾸지 않았다.", flush=True)
+                return 2
+            row = ob_live.forget(state_dir, a.forget_live, a.got)
+            if row is None:
+                print("[ob_pilot] %s 는 실주문 장부에 없다." % a.forget_live, flush=True)
+                return 2
+            print("[ob_pilot] %s 실주문 장부에서 뺐다(주문은 내지 않았다). %s" % (a.forget_live, "손익 %+.0f원을 누적에 더했다." % row["pnl_krw"] if "pnl_krw" in row
+                  else "넣은 돈 %.0f원을 '확인 안 된 손익' 으로 따로 적었다(누적에는 넣지 않음)." % row["cost"]), flush=True)
+            return 0
         trader = None
         if mode == "LIVE":
             import ob_live
