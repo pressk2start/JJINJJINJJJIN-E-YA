@@ -2,7 +2,6 @@
 """start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 살 종목만 남는가, 들고 있으면 안 바꾸는가, 실패하면 STOP 이 남는가,
 기록용(ob-watch)과 탐지기(ob-probe)가 실매매에 영향을 주지 않는가."""
 import json
-import os
 import shutil
 import subprocess
 import sys
