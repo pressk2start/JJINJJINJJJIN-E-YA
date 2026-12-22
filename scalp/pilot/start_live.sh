@@ -1,13 +1,14 @@
 #!/bin/bash
 # 호가 점수 실매매를 고친 판으로 다시 켜고, 규칙을 찾을 기록을 많은 종목에서 모은다
 # (사용자 12/22: "호가로 어떻게든 실주문 넣으면서 방법을 찾자", "많은 종목을 열어놔야 거기서 어떤 규칙을 찾지").
-# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없으면 점수 설정의 전부, 예: KRW-DOS]
+# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 점수 설정의 전부, 예: KRW-DOS] [하루 횟수 — 없으면 60]
 #  1) STOP 으로 새 매수를 먼저 막는다. 들고 있는 것이 있으면 바꾸지 않고 끝낸다(WAIT — 옛 프로그램이 30분 안에 판다).
 #  2) 그 커밋의 파일과 점수 설정(살 종목만 남긴 것)을 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
 #  3) 옛 ob-pilot 을 끄고 ob-pilot-live(재부팅 뒤에도 켜짐)를 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
 #  4) 기록만 하는 ob-watch(주문 없음)를 켠다: 살 종목 밖에서 거래대금이 큰 60종목의 호가 값을 1분마다 적는다(하루 약 19MB, 14일치만 둠).
 #     기존 10종목은 12/24 ~ 1/13 이 급락 연구의 검증 구간이라 규칙 찾기에 못 쓴다 — 그래서 다른 종목이다. 여기서 실패해도 실매매에는 영향이 없다.
-# 점수의 정의 · 경계 · 목표 · 손절 · 한도는 바꾸지 않는다. 원래 설정은 score_all10.json 으로 남긴다.
+# 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대이고, 한 번에 하나 · 최대 30분이라 사실상 제한이 없다).
+# 점수의 정의 · 경계 · 목표 · 손절, 한 번 1만 원 · 동시 1 · 그날 −1,000 · 누적 −5,000 은 바꾸지 않는다. 원래 설정은 score_all10.json 으로 남긴다.
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다.
 set -u
 
@@ -38,12 +39,14 @@ os.replace(sys.argv[2] + '.new', sys.argv[2])" "$base/scalp/pilot" "$w/markets.e
 }
 
 main() {
-  local sha="${1:-}" only="${2:-}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
+  local sha="${1:-}" only="${2:-}" count="${3:-60}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
   local base="$home/ob_pilot" state="$home/ob_pilot_state" files="ob_live.py ob_pilot.py ob_ready.py" src out f
-  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "커밋 전체 번호(40자)가 필요하다"
+  [ "$only" = "all" ] && only=""
   [ -d "$base/trend" ] && [ -f "$state/score.json" ] || fail "예전 시범 파일이나 점수 설정이 없다"
   touch "$state/STOP" || fail "STOP 파일을 만들지 못했다"
   echo "· 새 매수를 막았다(STOP)"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "커밋 전체 번호(40자)가 필요하다"
+  [[ "$count" =~ ^[1-9][0-9]?$ ]] || fail "하루 횟수는 1 ~ 60 의 수여야 한다"
   [ "$(systemctl is-active drop-pilot)" = "active" ] && fail "급락 프로그램(drop-pilot)이 켜져 있다 — 이 글을 쓰기 세션에 붙인다"
   sleep "$((wait / 2))"                                              # 막 보낸 주문이 장부에 적힐 틈
   if [ -f "$state/state_live.json" ]; then
@@ -65,7 +68,8 @@ only = [m for m in sys.argv[3].split(',') if m]
 if only:
     c['markets'] = {m: c['markets'][m] for m in only}
     c['version'] = str(c.get('version', '')) + '+' + '+'.join(m.split('-')[1] for m in only)
-json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" || fail "점수 설정에서 $only 를 꺼내지 못했다"
+c['pilot'] = dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]))
+json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" || fail "점수 설정에서 $only 를 꺼내지 못했다"
   [ -f "$state/state_live.json" ] && cp "$state/state_live.json" "$TMP/state/"
   out="$(OB_PILOT_STATE_DIR="$TMP/state" OB_PILOT_CONFIG="$TMP/score.json" python3 "$TMP/ob_pilot/scalp/pilot/ob_ready.py" check 2>&1)"
   echo "$out"
@@ -91,7 +95,7 @@ json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$sr
   fi
   OB_PILOT_STATE_DIR="$state" python3 "$base/scalp/pilot/ob_pilot.py" --status
   if watch; then echo "WATCH_OK (기록만 하는 60종목)"; else echo "WATCH_FAIL (기록용만 못 켰다. 실매매는 켜졌다)"; fi
-  echo "LIVE_OK (${only:-점수 설정의 전 종목})"
+  echo "LIVE_OK (${only:-점수 설정의 전 종목} · 하루 $count번)"
 }
 
 main "$@"

@@ -51,9 +51,9 @@ class StartLive(unittest.TestCase):
         p.write_text("#!/bin/bash\n%s\n" % body, encoding="utf-8")
         p.chmod(0o755)
 
-    def go(self, sha="a" * 40, only="KRW-DOS", **env):
+    def go(self, sha="a" * 40, only="KRW-DOS", count="", **env):
         with open(ROOT / "scalp" / "pilot" / "start_live.sh", "rb") as f:                       # 실제로 쓰는 꼴 그대로: curl … | bash -s <번호>
-            r = subprocess.run([shutil.which("bash"), "-s", sha] + ([only] if only else []), stdin=f, capture_output=True, text=True, timeout=60,
+            r = subprocess.run([shutil.which("bash"), "-s", sha] + ([only or "all", count] if count else [only] if only else []), stdin=f, capture_output=True, text=True, timeout=60,
                                env={"PATH": "%s:/usr/bin:/bin" % self.bin, "PILOT_HOME": str(self.home), "PILOT_WAIT": "0", "WATCH_MIN_MB": "1", "LANG": "C.UTF-8", **env})
         return r.stdout + r.stderr, self.calls.read_text(encoding="utf-8") if self.calls.exists() else ""
 
@@ -62,9 +62,9 @@ class StartLive(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("WATCH_OK (기록만 하는 60종목)\nLIVE_OK (KRW-DOS)\n"), out)
+        self.assertTrue(out.endswith("WATCH_OK (기록만 하는 60종목)\nLIVE_OK (KRW-DOS · 하루 60번)\n"), out)
         cfg = self.read("score.json")
-        self.assertEqual((cfg["markets"], cfg["pilot"], cfg["version"]), ({"KRW-DOS": MC}, {"blind_ok": True}, "server-20261222+DOS"))
+        self.assertEqual((cfg["markets"], cfg["pilot"], cfg["version"]), ({"KRW-DOS": MC}, {"blind_ok": True, "max_entries_per_day": 60}, "server-20261222+DOS"))
         ob.check_config(cfg)
         self.assertEqual(self.read("score_all10.json"), CFG)
         self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), cfg)      # 점검한 설정 = 놓은 설정
@@ -79,15 +79,28 @@ class StartLive(unittest.TestCase):
     def test_all_coins_by_default_even_after_a_dos_only_start(self):
         self.go()
         out, _ = self.go(only="")
-        self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목)\n"), out)
-        self.assertEqual(self.read("score.json"), CFG)
+        self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 60번)\n"), out)
+        self.assertEqual(self.read("score.json"), {**CFG, "pilot": {"blind_ok": True, "max_entries_per_day": 60}})
         self.assertFalse(self.stopped())
+
+    def test_only_the_daily_count_changes_and_it_can_be_set(self):
+        out, _ = self.go(only="", count="20")
+        self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 20번)\n"), out)
+        p, old = ob.check_config(self.read("score.json")), ob.check_config(CFG)
+        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 20)})
+        self.go(only="")
+        p = ob.check_config(self.read("score.json"))
+        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 60)})
+        for bad in ("0", "-5", "abc", "100"):
+            (self.state / "STOP").unlink(missing_ok=True)
+            self.assertIn("START_FAIL", self.go(count=bad)[0])
+            self.assertTrue(self.stopped())                                                     # "새로 사지 않는다" 는 글이 참이어야 한다
 
     def test_the_recorder_failing_does_not_touch_live_trading(self):
         for env in ({"WATCH": "failed"}, {"WATCH_MIN_MB": "999999999"}):
             out, _ = self.go(only="", **env)
             self.assertIn("WATCH_FAIL", out)
-            self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 60번)\n"), out)
             self.assertFalse(self.stopped())
 
     def test_the_recorder_never_orders_and_has_its_own_folder(self):
