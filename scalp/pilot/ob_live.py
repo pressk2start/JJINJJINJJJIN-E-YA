@@ -441,7 +441,7 @@ class LiveTrader(object):
                 continue
             bb, ba = quotes[m][0], quotes[m][1]
             self.s["day_entries"] += 1
-            sig = {k: round(float(sc[k]), 4) for k in ("score", "r_bid", "r_ask", "r_share") if k in sc}
+            sig = {k: round(float(sc[k]), 4) for k in ("score", "r_bid", "r_ask", "r_share", "m15", "h4", "btc24") if k in sc}
             self.send(now, m, "bid", krw=self.p["order_krw"], info={
                 "sig": sig, "bb": bb, "ba": ba, "ver": self.ver, "x": {k: self.p[k] for k in ("target", "stop", "hold_sec")}})
 

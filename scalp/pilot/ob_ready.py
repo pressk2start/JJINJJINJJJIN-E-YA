@@ -157,7 +157,14 @@ def check_live(state_dir, cfg_path, now, make=None, fetch=None, bot_pids=None):
     trader, why = (make or ol.make_trader)(params, state_dir, version=cfg.get("version", ""))
     if trader is None:
         return bad + [why], info
-    ex = trader.ex
+    more_bad, more = check_trader(trader, params, markets, now, fetch, bot_pids)
+    return bad + more_bad, info + more
+
+
+def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
+    """키 · 계좌 · 주문 조회 · 주문 테스트 · 옛 봇 · STOP · 멈춤 · 검증 구간 · 호가 → (막는 것들, 알릴 것들). 신호가 무엇이든 같다(drop_live 도 쓴다)."""
+    import ob_live as ol
+    bad, info, state_dir, ex = [], [], trader.dir, trader.ex
     need = params["order_krw"] * (1 + ol.hx.FEE) + 10
     try:
         krw, _ = ex.account("KRW")
