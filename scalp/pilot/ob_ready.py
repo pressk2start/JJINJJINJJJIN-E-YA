@@ -14,7 +14,12 @@ r"""ob_ready — 소액 시범을 실주문으로 켜기 전에 쓰는 두 가�
         · 기록이 MIN_ROWS 분보다 적은 종목은 넣지 않는다(그 종목은 값만 적고 사지 않는다).
       가격이 그 뒤 어떻게 됐는지는 세지 않는다. 12/14 ~ 12/23 은 고문의 밖 표본이라, 여기서 성적을 미리 보지 않는다. 신호 수만 적는다.
       이미 score.json 이 있으면 덮어쓰지 않는다(고문의 파일일 수 있다). --force 면 옛 파일을 score.json.bak 으로 옮기고 쓴다.
+      신호가 켜진 분이 어느 종목도 MIN_SIGNAL_PCT 를 못 넘으면 만들지 않는다(켜 놓아도 사지 않을 설정이다).
       --blind-ok: 2026-12-24 ~ 2027-01-13 에도 기존 10종목을 사게 한다(급락 연구의 검증 구간). 사용자가 정했을 때만 붙인다.
+
+  python3 ob_ready.py blind on|off
+      있는 점수 설정에서 그 구간의 매매(pilot.blind_ok)만 켜고 끈다. 경계와 version 은 그대로다. 다시 띄워야 적용된다.
+      사용자 결정 2026-12-22: "그 기간에도 매매". 그 기간에는 매매 규칙을 바꾸지 않는다(급락 연구의 고정된 기준과 섞이지 않게).
 
   python3 ob_ready.py check
       실주문이 실제로 될지 본다: 점수 설정, 키와 계좌 조회, 원화, 주문 조회 권한, **주문 테스트**(POST /v1/orders/test —
@@ -37,6 +42,7 @@ import ob_pilot as ob  # noqa: E402
 
 MIN_ROWS = 1440                    # 종목마다 적어도 하루치(분)
 N_CANDLES = 200                    # 30분봉 개수(한 번에 받는 최대)
+MIN_SIGNAL_PCT = 1.0
 FIELDS = ("bid_chg", "ask_chg", "share5")
 
 
@@ -95,7 +101,7 @@ def build_score(state_dir, now, markets=ob.MARKETS, blind_ok=False, get=ob.http_
     cfg = {"version": "server-" + ob.utc_day(now).replace("-", ""), "depth_unit": "size", "window_sec": ob.DEFAULTS["window_sec"], "markets": {}}
     if blind_ok:
         cfg["pilot"] = {"blind_ok": True}
-    notes = []
+    notes, most = [], 0.0
     for m in markets:
         rows = by.get(m, [])
         if len(rows) < MIN_ROWS:
@@ -109,11 +115,25 @@ def build_score(state_dir, now, markets=ob.MARKETS, blind_ok=False, get=ob.http_
         mc = market_score(rows, hh)
         cfg["markets"][m] = mc
         n = sum(1 for r in rows if (lambda s: s["tier"] == 2 and s["busy"])(ob.score_of(r, mc)))
+        most = max(most, 100.0 * n / len(rows))
         notes.append("%-13s 기록 %d분 · 신호가 켜진 분 %.1f%%" % (m, len(rows), 100.0 * n / len(rows)))
     if not cfg["markets"]:
         raise ValueError("넣을 수 있는 종목이 없다 — 그림자 기록이 종목마다 하루치(%d분) 넘게 쌓여야 한다" % MIN_ROWS)
+    if most < MIN_SIGNAL_PCT:
+        raise ValueError("신호가 거의 켜지지 않는다(가장 많은 종목도 %.1f%%) — 이 설정으로는 사지 않는다\n%s" % (most, "\n".join(notes)))
     ob.check_config(cfg)
     return cfg, notes
+
+
+def set_blind(cfg_path, on):
+    """있는 점수 설정에서 pilot.blind_ok 만 바꾼다. 설정이 없거나 틀리면 ValueError."""
+    if not os.path.exists(cfg_path):
+        raise ValueError("점수 설정 파일이 없다(%s)" % cfg_path)
+    with open(cfg_path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    cfg.setdefault("pilot", {})["blind_ok"] = bool(on)
+    ob.check_config(cfg)
+    ob.save_json(cfg_path, cfg)
 
 
 # ---------------------------------------------------------------- 켜기 전 점검
@@ -207,6 +227,8 @@ def main(argv=None):
     s = sub.add_parser("score")
     s.add_argument("--blind-ok", action="store_true")
     s.add_argument("--force", action="store_true")
+    b = sub.add_parser("blind")
+    b.add_argument("value", choices=("on", "off"))
     sub.add_parser("check")
     a = ap.parse_args(argv)
     state_dir = os.path.expanduser(os.environ.get("OB_PILOT_STATE_DIR", "~/ob_pilot_state"))
@@ -226,6 +248,14 @@ def main(argv=None):
         ob.save_json(cfg_path, cfg)
         print("\n".join(notes))
         print("점수 설정 %s · 종목 %d · 12/24 ~ 1/13 매매 %s\nSCORE_OK" % (cfg["version"], len(cfg["markets"]), "함" if a.blind_ok else "안 함"))
+        return 0
+    if a.cmd == "blind":
+        try:
+            set_blind(cfg_path, a.value == "on")
+        except ValueError as e:
+            print("바꾸지 못했다: %s\nBLIND_FAIL" % e)
+            return 2
+        print("12/24 ~ 1/13 매매: %s" % ("함" if a.value == "on" else "안 함"))
         return 0
     bad, info = check_live(state_dir, cfg_path, now)
     for x in info:

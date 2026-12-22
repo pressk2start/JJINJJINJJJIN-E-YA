@@ -18,7 +18,7 @@ import ob_ready as rd  # noqa: E402
 NOW = 1797897600.0                # 2026-12-22 00:00 UTC
 
 
-def write_rows(td, markets, n=2000, value=lambda i: 1e6):
+def write_rows(td, markets, n=2000, value=lambda i: 1e6 * (i % 200)):
     rng = random.Random(3)
     with open(os.path.join(td, "decisions_20261221.jsonl"), "w", encoding="utf-8") as f:
         for i in range(n):
@@ -76,6 +76,29 @@ class Score(unittest.TestCase):
             write_rows(td, ["KRW-SANC"], n=100)
             with self.assertRaises(ValueError):
                 rd.build_score(td, NOW, get=candles, sleep=lambda s: None)
+
+    def test_settings_that_would_never_buy_are_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            write_rows(td, ["KRW-SANC"], value=lambda i: 1.0)                                 # 한 번도 '거래 많음' 이 아니다
+            with self.assertRaisesRegex(ValueError, "신호가 거의"):
+                rd.build_score(td, NOW, get=candles, sleep=lambda s: None)
+
+    def test_blind_switch_changes_only_that_setting(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "score.json")
+            with self.assertRaises(ValueError):
+                rd.set_blind(path, True)
+            write_rows(td, ["KRW-SANC"])
+            cfg, _ = rd.build_score(td, NOW, get=candles, sleep=lambda s: None)
+            ob.save_json(path, cfg)
+            rd.set_blind(path, True)
+            with open(path, encoding="utf-8") as f:
+                got = json.load(f)
+            self.assertTrue(ob.check_config(got)["blind_ok"])
+            self.assertEqual((got["markets"], got["version"]), (cfg["markets"], cfg["version"]))
+            rd.set_blind(path, False)
+            with open(path, encoding="utf-8") as f:
+                self.assertFalse(ob.check_config(json.load(f))["blind_ok"])
 
     def test_an_existing_file_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as td:
