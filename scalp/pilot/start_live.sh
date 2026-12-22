@@ -7,12 +7,21 @@
 #  3) 옛 ob-pilot 을 끄고 ob-pilot-live(재부팅 뒤에도 켜짐)를 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
 #  4) 기록만 하는 ob-watch(주문 없음)를 켠다: 살 종목 밖에서 거래대금이 큰 60종목의 호가 값을 1분마다 적는다(하루 약 19MB, 14일치만 둠).
 #     기존 10종목은 12/24 ~ 1/13 이 급락 연구의 검증 구간이라 규칙 찾기에 못 쓴다 — 그래서 다른 종목이다. 여기서 실패해도 실매매에는 영향이 없다.
+#  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
 # 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대이고, 한 번에 하나 · 최대 30분이라 사실상 제한이 없다).
 # 점수의 정의 · 경계 · 목표 · 손절, 한 번 1만 원 · 동시 1 · 그날 −1,000 · 누적 −5,000 은 바꾸지 않는다. 원래 설정은 score_all10.json 으로 남긴다.
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다.
 set -u
 
 fail() { echo "✗ $1"; echo "START_FAIL (지금은 아무것도 새로 사지 않는다)"; exit 1; }
+
+up() {                                                               # 매매와 상관없는 서비스 하나를 놓고 켠다
+  sudo install -m 644 "$TMP/ob_pilot/scalp/pilot/$1.service" "/etc/systemd/system/$1.service" && sudo systemctl daemon-reload || return 1
+  sudo systemctl enable "$1" >/dev/null 2>&1
+  sudo systemctl restart "$1"
+  sleep "$((wait / 2))"
+  [ "$(systemctl is-active "$1")" = "active" ] || { sudo journalctl -u "$1" -n 5 --no-pager; return 1; }
+}
 
 watch() {
   local w="$home/ob_watch_state" free
@@ -31,11 +40,13 @@ assert len(ms) == 60
 open(sys.argv[2] + '.new', 'w').write('WATCH_MARKETS=' + ','.join(ms) + chr(10))
 os.replace(sys.argv[2] + '.new', sys.argv[2])" "$base/scalp/pilot" "$w/markets.env" || { echo "종목 목록을 받지 못했다"; return 1; }
   fi
-  sudo install -m 644 "$TMP/ob_pilot/scalp/pilot/ob-watch.service" /etc/systemd/system/ob-watch.service && sudo systemctl daemon-reload || return 1
-  sudo systemctl enable ob-watch >/dev/null 2>&1
-  sudo systemctl restart ob-watch
-  sleep "$((wait / 2))"
-  [ "$(systemctl is-active ob-watch)" = "active" ] || { sudo journalctl -u ob-watch -n 5 --no-pager; return 1; }
+  up ob-watch
+}
+
+probe() {
+  mkdir -p "$home/ob_probe_state" || return 1
+  cp "$TMP/ob_pilot/scalp/pilot/ob_probe.py" "$base/scalp/pilot/ob_probe.py.new" && mv "$base/scalp/pilot/ob_probe.py.new" "$base/scalp/pilot/ob_probe.py" || return 1
+  up ob-probe
 }
 
 main() {
@@ -57,7 +68,7 @@ main() {
   TMP="$(mktemp -d)" || fail "임시 폴더를 만들지 못했다"
   trap 'rm -rf "$TMP"' EXIT
   cp -r "$base" "$TMP/ob_pilot" && mkdir "$TMP/state" || fail "파일을 복사하지 못했다"
-  for f in $files ob-pilot-live.service ob-watch.service; do
+  for f in $files ob_probe.py ob-pilot-live.service ob-watch.service ob-probe.service; do
     curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$sha/scalp/pilot/$f" -o "$TMP/ob_pilot/scalp/pilot/$f" || fail "$f 를 받지 못했다"
   done
   src="$state/score_all10.json"; [ -f "$src" ] || src="$state/score.json"
@@ -94,6 +105,7 @@ json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$sr
     fail "켰는데 돌고 있지 않다"
   fi
   OB_PILOT_STATE_DIR="$state" python3 "$base/scalp/pilot/ob_pilot.py" --status
+  if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
   if watch; then echo "WATCH_OK (기록만 하는 60종목)"; else echo "WATCH_FAIL (기록용만 못 켰다. 실매매는 켜졌다)"; fi
   echo "LIVE_OK (${only:-점수 설정의 전 종목} · 하루 $count번)"
 }

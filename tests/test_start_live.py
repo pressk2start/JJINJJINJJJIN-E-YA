@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 살 종목만 남는가, 들고 있으면 안 바꾸는가, 실패하면 STOP 이 남는가,
-기록용(ob-watch)이 실매매에 영향을 주지 않는가."""
+기록용(ob-watch)과 탐지기(ob-probe)가 실매매에 영향을 주지 않는가."""
 import json
 import os
 import shutil
@@ -31,7 +31,7 @@ class StartLive(unittest.TestCase):
         self.calls = Path(self.td.name) / "calls"
         self.fake("curl", '[ -n "${NO_NET:-}" ] && exit 22; f="${@: -3:1}"; cp "%s/scalp/pilot/${f##*/}" "${@: -1}"' % ROOT)
         self.fake("sudo", 'echo "$@" >> "%s"' % self.calls)
-        self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; ob-watch) echo "${WATCH:-active}";; *) echo "${ACTIVE:-active}";; esac')
+        self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; ob-watch) echo "${WATCH:-active}";; ob-probe) echo "${PROBE:-active}";; *) echo "${ACTIVE:-active}";; esac')
         (self.home / "ob_watch_state").mkdir()
         (self.home / "ob_watch_state" / "markets.env").write_text("WATCH_MARKETS=KRW-BTC\n", encoding="utf-8")
         self.fake("python3", 'case "$*" in *"ob_ready.py check") cp "$OB_PILOT_CONFIG" "%s/checked.json"; ls "$OB_PILOT_STATE_DIR" > "%s/checked.ls"; echo "${CHECK:-READY_OK}";; '
@@ -62,7 +62,7 @@ class StartLive(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("WATCH_OK (기록만 하는 60종목)\nLIVE_OK (KRW-DOS · 하루 60번)\n"), out)
+        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nWATCH_OK (기록만 하는 60종목)\nLIVE_OK (KRW-DOS · 하루 60번)\n"), out)
         cfg = self.read("score.json")
         self.assertEqual((cfg["markets"], cfg["pilot"], cfg["version"]), ({"KRW-DOS": MC}, {"blind_ok": True, "max_entries_per_day": 60}, "server-20261222+DOS"))
         ob.check_config(cfg)
@@ -70,7 +70,8 @@ class StartLive(unittest.TestCase):
         self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), cfg)      # 점검한 설정 = 놓은 설정
         self.assertEqual(Path(self.td.name, "checked.ls").read_text(encoding="utf-8").split(), ["state_live.json"])
         self.assertFalse(self.stopped())
-        self.assertEqual((self.pilot / "ob_live.py").read_bytes(), (ROOT / "scalp" / "pilot" / "ob_live.py").read_bytes())
+        for f in ("ob_live.py", "ob_probe.py"):
+            self.assertEqual((self.pilot / f).read_bytes(), (ROOT / "scalp" / "pilot" / f).read_bytes())
         order = [calls.index(x) for x in ("stop ob-pilot ob-pilot-live", "enable ob-pilot-live", "restart ob-pilot-live")]
         self.assertEqual(order, sorted(order))
         self.go()                                                                               # 두 번 쳐도 같다
@@ -97,9 +98,9 @@ class StartLive(unittest.TestCase):
             self.assertTrue(self.stopped())                                                     # "새로 사지 않는다" 는 글이 참이어야 한다
 
     def test_the_recorder_failing_does_not_touch_live_trading(self):
-        for env in ({"WATCH": "failed"}, {"WATCH_MIN_MB": "999999999"}):
+        for env, want in (({"WATCH": "failed"}, "WATCH_FAIL"), ({"WATCH_MIN_MB": "999999999"}, "WATCH_FAIL"), ({"PROBE": "failed"}, "PROBE_FAIL")):
             out, _ = self.go(only="", **env)
-            self.assertIn("WATCH_FAIL", out)
+            self.assertIn(want, out)
             self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 60번)\n"), out)
             self.assertFalse(self.stopped())
 
