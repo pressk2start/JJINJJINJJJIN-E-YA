@@ -1,0 +1,78 @@
+name: 실매매 한 번 금액 바꾸기
+
+# 호가 실매매(ob-pilot-live)가 한 번에 사는 금액만 바꾸는 버튼 (사용자 12/23 "손실을낮춰야지", "코드에다 반영해서 병합하면되잖아").
+# 서버 열쇠가 없는 PC · 폰에서도 바꿀 수 있게, 배포 버튼(deploy.yml)과 같은 저장된 열쇠를 쓴다.
+#   · 사람이 누를 때만 돈다. merge · 푸시 · 예약으로는 서버에 접속하지 않는다.
+#   · 바꾸는 것은 점수 설정의 pilot.order_krw 하나다. 코드 · 점수 · 나오는 규칙 · 손실 한도 · 하루 횟수 · bot.py 는 건드리지 않는다.
+#     score_all10.json 도 함께 바꾼다(start_live.sh 가 다시 켤 때 그 파일에서 설정을 만든다).
+#   · 두 파일을 다 검사한 뒤에만 적는다. 이미 그 금액이면 다시 켜지 않는다. 꺼져 있는 실매매는 켜지 않는다.
+#   · 다시 켜면 호가를 30분 새로 모은 뒤에 산다. 들고 있는 것은 이어서 판다.
+# 이 기록은 공개된다 — 금액과 켜짐 여부만 찍는다. 고치면 tests/test_pilot_size.py 도 같이 본다.
+on:
+  workflow_dispatch:
+    inputs:
+      order_krw:
+        description: "한 번에 사는 금액(원)"
+        type: choice
+        required: true
+        default: "6000"
+        options:
+          - "6000"
+          - "10000"
+
+permissions: {}
+
+concurrency:
+  group: pilot-size
+  cancel-in-progress: false
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: main 에서만 실행
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::이 워크플로는 main 에서만 실행한다 (지금: $GITHUB_REF)"
+          exit 1
+      - name: 금액 바꾸기 (${{ inputs.order_krw }}원)
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          SIZE: ${{ inputs.order_krw }}
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ubuntu
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          envs: SIZE
+          script: |
+            set -e
+            case "$SIZE" in 6000|10000) ;; *) echo "SIZE_FAIL 6000 과 10000 만 된다"; exit 2 ;; esac
+            D=/home/ubuntu/ob_pilot_state
+            P=/home/ubuntu/ob_pilot/scalp/pilot
+            OUT=$(python3 -c '
+            import json, os, sys
+            sys.path.insert(0, sys.argv[1])
+            import ob_pilot as ob
+            size, todo = int(sys.argv[3]), []
+            for name in ("score_all10.json", "score.json"):
+                path = os.path.join(sys.argv[2], name)
+                if name != "score.json" and not os.path.exists(path):
+                    continue
+                with open(path, encoding="utf-8") as f:
+                    cfg = json.load(f)
+                same = (cfg.get("pilot") or {}).get("order_krw", ob.DEFAULTS["order_krw"]) == size
+                cfg["pilot"] = dict(cfg.get("pilot") or {}, order_krw=size)
+                ob.check_config(cfg)
+                if not same:
+                    todo.append((path, cfg))
+            for path, cfg in todo:
+                ob.save_json(path, cfg)
+            print("changed" if todo else "same")
+            ' "$P" "$D" "$SIZE") || { echo "SIZE_FAIL 설정을 바꾸지 못했다"; exit 1; }
+            if [ "$OUT" = "same" ]; then echo "SIZE_OK 이미 ${SIZE}원이다 (다시 켜지 않았다)"; exit 0; fi
+            if [ "$(systemctl is-active ob-pilot-live)" != "active" ]; then echo "SIZE_OK ${SIZE}원으로 적었다 (실매매가 꺼져 있어 켜지 않았다)"; exit 0; fi
+            sudo systemctl restart ob-pilot-live
+            sleep 15
+            if [ "$(systemctl is-active ob-pilot-live)" != "active" ]; then echo "SIZE_FAIL ${SIZE}원으로 적었는데 실매매가 다시 켜지지 않았다"; exit 1; fi
+            echo "SIZE_OK 한 번 ${SIZE}원 · 실매매 켜짐 (30분 뒤부터 산다)"
