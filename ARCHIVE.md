@@ -186,3 +186,12 @@ H2/H3 · BONK · 과최적화 함정을 전부 관통한다.
 ---
 *이 문서는 "왜 멈췄는가"와 "다시 시작할 때의 바(bar)"의 기록이다.
 잃은 것을 막은 것도 번 것만큼의 실력이다.*
+
+## 코드 정리 (2026-12-23)
+
+끝난 연구의 코드와 그 검사 106개를 뺐다(사용자 12/23 "현재 매매에 필요없으면 태그달고 다 지우자", 고문 판정 12/23 ①).
+지우기 전 상태는 main 의 커밋 `4d1f0db85ca8a6805328977e7082fb164b1be08b` 이다(이름표 `archive-2026-12-23`).
+
+- 하나를 되살리기: `git checkout 4d1f0db85ca8a6805328977e7082fb164b1be08b -- scalp/research/leadlag.py`
+- 뺀 것의 목록: `git diff --diff-filter=D --name-only 4d1f0db85ca8a6805328977e7082fb164b1be08b HEAD`
+- 남긴 것: 실매매 · 기록 · 매일 도는 추적과 탐색, 연구 보고서(`scalp/research/reports/`)의 글과 코드, 옛 봇(`bot.py` · `bots/momentum_*` · `swing/`)은 따로 정한다.
