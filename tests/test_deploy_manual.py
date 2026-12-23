@@ -182,11 +182,18 @@ class DeployScript(unittest.TestCase):
 
 class NothingElseReachesTheServer(unittest.TestCase):
     def test_no_other_workflow_uses_the_server_key(self):
+        """예외 하나: 실매매 한 번 금액 버튼(pilot-size.yml, 사용자 12/23). 사람이 누를 때만 돌고 금액만 바꾼다(tests/test_pilot_size.py 가 고정한다).
+        그 버튼도 코드를 배포하지는 못한다."""
         for path in sorted(WF.glob("*.yml")):
             if path.name == "deploy.yml":
                 continue
             body = "\n".join(code_lines(path.read_text(encoding="utf-8")))
-            for word in ("LIGHTSAIL", "ssh-action", "bash ./deploy_restart", "auto_deploy"):       # 경로 필터에 파일 이름이 나오는 것은 괜찮다
+            banned = ["bash ./deploy_restart", "auto_deploy"]                    # 경로 필터에 파일 이름이 나오는 것은 괜찮다
+            if path.name == "pilot-size.yml":
+                banned += ["deploy_restart", "git ", "curl", "/home/ubuntu/bot"]
+            else:
+                banned += ["LIGHTSAIL", "ssh-action"]
+            for word in banned:
                 self.assertNotIn(word, body, "%s: %s" % (path.name, word))
 
     def test_scheduled_workflows_commit_only_the_forward_folder(self):
