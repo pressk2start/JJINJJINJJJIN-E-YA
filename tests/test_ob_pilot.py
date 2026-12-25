@@ -88,6 +88,48 @@ class Values(unittest.TestCase):
         s.add(110.0, (1, 1, 1, 1, 1, 2), 10000500.0)                                                     # 다음 응답은 버린 값이 아니라 마지막으로 받은 값과 견준다
         self.assertAlmostEqual(s.q[-1][7], 500.0)
 
+    def test_yesterdays_total_served_after_midnight_does_not_blind_the_coin(self):
+        """2026-12-25 실매매: 업비트는 0시 뒤 첫 체결까지 전날 합을 그대로 준다 → 진짜 오늘 값이 '옛 응답' 으로 하루 내내 버려졌다."""
+        s, row, mid = ob.Series(1000), (1, 1, 1, 1, 1, 2), 86400.0
+        s.add(mid - 3, row, 1000.0, mid - 4)
+        s.add(mid + 2, row, 1000.0, mid - 4)                                                              # 0시 2초 뒤: 아직 전날 합
+        s.add(mid + 7, row, 40.0, mid + 5)                                                                # 첫 체결 뒤: 오늘 합
+        s.add(mid + 12, row, 90.0, mid + 11)
+        self.assertEqual([r[8] for r in s.q], [True] * 4)
+        self.assertEqual([r[7] for r in s.q], [0.0, 0.0, 40.0, 90.0])
+        s.add(mid + 17, row, 1000.0, mid - 4)                                                             # 늦게 온 전날 응답을 큰 거래로 세지 않는다
+        self.assertEqual((s.q[-1][7], s.q[-1][8]), (90.0, False))
+        s.add(mid + 22, row, 95.0, mid + 20)
+        self.assertEqual((s.q[-1][7], s.q[-1][8]), (95.0, True))
+
+    def test_values_keep_coming_through_the_daily_reset(self):
+        """0시 앞뒤 10분: 첫 체결이 0시보다 8초 늦어도 종목의 값이 분마다 나온다."""
+        mid = 86400.0 * 20000
+        pl = ob.Pilot(PARAMS, {"KRW-AAA": MC}, ["KRW-AAA"])
+        got, t = [], mid - 300
+        while t < mid + 600:
+            old = t < mid + 8
+            acc, tt = (1e6, mid - 1) if old else ((t - mid) * 10, t - 1)
+            _, rows = pl.on_poll(t, {"KRW-AAA": quote(100.0, 101.0, trade_price=100.0, trade_ts=min(tt, t), acc=acc)})
+            got += [int(r["t"] - mid) for r in rows]
+            t += 5
+        self.assertEqual(got, list(range(-240, 600, 60)))                                                 # 처음 1분(표본 모으기) 뒤로 한 분도 빠지지 않는다
+
+    def test_no_value_lists_coins_that_went_silent(self):
+        pl = ob.Pilot(PARAMS, {"KRW-AAA": MC, "KRW-BBB": MC}, ["KRW-AAA", "KRW-BBB", "KRW-CCC"])
+        self.assertEqual(pl.no_value(0.0), [])                                                             # 읽기 전
+        t = 0.0
+        while t <= 60 + ob.NO_VALUE_SEC + 5:
+            qs = {"KRW-AAA": quote(100.0, 101.0, acc=t), "KRW-CCC": quote(100.0, 101.0)}                    # BBB 는 한 번도 못 읽음, CCC 는 점수 설정이 없음
+            pl.on_poll(t, qs)
+            if t <= 60 + ob.NO_VALUE_SEC:
+                self.assertEqual(pl.no_value(t), [])
+            t += 5
+        self.assertEqual(pl.no_value(t), ["KRW-BBB"])
+        for k in range(1, ob.NO_VALUE_SEC // 5 + 14):                                                      # AAA 도 현재가를 못 읽기 시작한다
+            pl.on_poll(t + 5 * k, {"KRW-AAA": quote(100.0, 101.0)})
+        self.assertEqual(pl.no_value(t + 5 * k), ["KRW-AAA", "KRW-BBB"])
+
     def test_no_traded_value_when_the_ticker_was_not_read(self):
         """제3세션 12/18: 현재가를 못 읽은 읽기에서 30분 거래대금이 0 으로 계산될 수 있었다 → 그 분은 값을 내지 않는다."""
         s = ob.Series(200)

@@ -566,6 +566,70 @@ class Loop(Base):
         self.assertEqual(calls["steps"][1][1], None)                                      # 같은 분의 다음 읽기
 
 
+    def test_main_loop_warns_when_the_quotes_stop_but_not_when_they_flow(self):
+        """12/25: 11시간 동안 사지 못했는데 알림이 없었다 → 값을 30분 넘게 못 내면 알린다."""
+        import io
+        import time as real
+        from contextlib import redirect_stdout
+
+        class Clock(object):                                                               # 실제로 기다리지 않는다
+            t = 1798160400.0
+
+            def __getattr__(self, k):
+                return getattr(real, k)
+
+            def time(self):
+                return Clock.t
+
+            def sleep(self, sec):
+                Clock.t += sec
+        warned = []
+
+        class Stub(object):
+            def startup(self, now):
+                pass
+
+            def step(self, now, quotes, cands):
+                pass
+
+            def alert(self, key, text, now, gap=0):
+                warned.append((key, text, gap))
+        with open(os.path.join(self.dir, "score.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": "t", "pilot": {"poll_sec": 10}, "markets": {"KRW-AAA": {
+                "bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1.0}}}, f)
+        units = [{"bid_price": 100.0, "ask_price": 100.1, "bid_size": 1.0, "ask_size": 1.0}] * 15
+
+        def flowing(markets):
+            return {m: {"units": units, "trade_price": 100.0, "trade_ts": Clock.t - 1, "acc": Clock.t - 1798160000.0} for m in markets}
+
+        def broken(markets):
+            raise OSError("끊김")
+        old = (ol.make_trader, ob.fetch_quotes, ob.time, {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR")})
+        ol.make_trader = lambda params, state_dir, version="": (Stub(), "")
+        ob.time = Clock()
+        os.environ.update({"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": self.dir})
+        got = {}
+        try:
+            for name, fn in (("flowing", flowing), ("broken", broken)):
+                ob.fetch_quotes, warned[:] = fn, []
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(ob.main(["--max-polls", "600", "--markets", "KRW-AAA"]), 0)            # 100분
+                got[name] = list(warned)
+        finally:
+            ol.make_trader, ob.fetch_quotes, ob.time = old[:3]
+            for k, v in old[3].items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(got["flowing"], [])
+        self.assertTrue(got["broken"])
+        self.assertLessEqual(len(got["broken"]), 2)                                                        # 기록에도 30분에 한 줄
+        self.assertEqual(got["broken"][0][0], "no_value")
+        self.assertIn("AAA", got["broken"][0][1])
+        self.assertEqual(got["broken"][0][2], 6 * 3600)
+
+
 class Guards(Base):
     def test_live_limits_match_the_shadow_limits_and_exact_targets_are_not_missed(self):
         self.assertEqual(ol.LIVE_MAX, ob.HARD_MAX)

@@ -103,6 +103,7 @@ MIN_ORDER_KRW = 5000               # 업비트 최소 주문 금액. −stop 뒤
 TOL = 1e-9                         # 문턱 비교의 상대 여유: 1.1 × 1.01 = 1.1110000000000002 같은 소수 오차로 정확히 닿은 것을 놓치지 않게(연구의 #656 과 같은 고침)
 HARD_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 설정 파일로도 넘을 수 없는 값.
             "budget_krw": 100000, "max_entries_per_day": 60}                                         # 사용자가 정한 둘째 단계(동시 3 · 누적 3만 원)까지만. 넘기려면 코드를 고친다
+NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 못 내면 알린다(그동안 그 종목은 사지 않는다)
 BOOKS = ("taker", "maker")         # 같은 신호를 두 장부에 함께 적는다: 매도 1호가에 바로 산 것 / 매수 1호가에 걸어 둔 것
 STATE_FMT, LEDGER_FMT = "state_shadow_%s.json", "ledger_shadow_%s.jsonl"
 
@@ -127,27 +128,29 @@ class Series:
         self.q = deque()
         self.cumv = 0.0
         self.last_acc = None
-        self.last_acc_ts = None
+        self.last_day = None
 
-    def add(self, ts, sums, acc_value):
-        """acc_value = 현재가의 누적 거래대금(UTC 0시부터). None 이면 이번에는 못 읽은 것.
-        늘었으면 그 차를 더한다. 줄었으면: UTC 날이 바뀌었으면 새 값 전체를 더하고(0시에 0 부터 다시 센다),
-        같은 날이면 늦게 도착한 옛 응답으로 보고 버린다(제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가 9,999,999 의 거래로 세어졌다).
+    def add(self, ts, sums, acc_value, trade_ts=None):
+        """acc_value = 현재가의 누적 거래대금(UTC 0시부터). None 이면 이번에는 못 읽은 것. trade_ts = 그 응답의 마지막 체결 시각(초).
+        같은 날의 값이면 늘어난 만큼 더하고, 줄었으면 늦게 도착한 옛 응답으로 보고 버린다(제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가
+        9,999,999 의 거래로 세어졌다). 다음 날의 값이면 새 값 전체를 더한다(0시에 0 부터 다시 센다). 앞날의 값이 뒤늦게 오면 버린다.
+        어느 날의 값인지는 읽은 시각이 아니라 **마지막 체결 시각**으로 정한다: 업비트는 0시가 지나도 새 체결이 나올 때까지 전날 합을 그대로 준다.
+        읽은 시각으로 정했더니 0시 첫 읽기의 전날 합이 '오늘 값' 이 되고 진짜 오늘 값은 모두 '옛 응답' 으로 버려져, 오늘 합이 전날 합을 넘을 때까지
+        그 종목을 사지 못했다(2026-12-25 DOS: 09:00 ~ 21:58 KST). 체결 시각이 없으면 읽은 시각을 쓴다.
         표본마다 이번 읽기에서 거래대금을 새로 받았는지(fresh)를 적는다 — 30분 거래대금은 양 끝이 모두 새로 받은 값일 때만 낸다."""
         fresh = False
         if acc_value is not None:
+            day = utc_day(ts if trade_ts is None else trade_ts)
             if self.last_acc is None:
                 fresh = True
-            else:
-                d = acc_value - self.last_acc
-                if d >= 0:
-                    self.cumv += d
-                    fresh = True
-                elif utc_day(ts) != utc_day(self.last_acc_ts):
-                    self.cumv += acc_value
-                    fresh = True
+            elif day == self.last_day and acc_value >= self.last_acc:
+                self.cumv += acc_value - self.last_acc
+                fresh = True
+            elif day > self.last_day:
+                self.cumv += acc_value
+                fresh = True
             if fresh:
-                self.last_acc, self.last_acc_ts = acc_value, ts
+                self.last_acc, self.last_day = acc_value, day
         self.q.append((ts,) + tuple(sums) + (self.cumv, fresh))
         while self.q and self.q[0][0] < ts - self.keep:
             self.q.popleft()
@@ -283,12 +286,22 @@ class Pilot:
                 self.markets.append(m)
         keep = params["window_sec"] + 4 * params["gap_tol_sec"] + 60
         self.series = {m: Series(keep) for m in self.markets}
+        self.t_first, self.t_value = None, {}                               # 처음 읽은 때, 종목마다 마지막으로 값을 낸 때
+
+    def no_value(self, now):
+        """점수 설정이 있는데 값을 NO_VALUE_SEC 넘게 못 낸 종목들. 막 켠 뒤 window_sec 은 원래 값이 없으니 그 뒤부터 센다."""
+        if self.t_first is None:
+            return []
+        t0 = self.t_first + self.p["window_sec"]
+        return [m for m in self.markets if m in self.mcfg and now - self.t_value.get(m, t0) > NO_VALUE_SEC]
 
     # 한 번의 읽기
     def on_poll(self, now, quotes):
         """quotes = {종목: {'units': 호가 단들, 'trade_price', 'trade_ts'(초), 'acc'(누적 거래대금)}} — 못 읽은 종목은 없어도 된다."""
         p, s, ev = self.p, self.s, []
         self.roll_day(now)
+        if self.t_first is None:
+            self.t_first = now
         live = {}
         for m in self.markets:
             qt = quotes.get(m)
@@ -297,7 +310,7 @@ class Pilot:
             sums = book_sums(qt.get("units"), p["depth_levels"], p["top_levels"], p["depth_unit"])
             if sums is None or not (0 < sums[4] < sums[5]):
                 continue
-            self.series[m].add(now, sums[:6], qt.get("acc"))
+            self.series[m].add(now, sums[:6], qt.get("acc"), qt.get("trade_ts"))
             live[m] = (sums[4], sums[5], qt.get("trade_price"), qt.get("trade_ts"))
         self.last_quotes, self.decided = live, False
         if s["pending"] and not self.can_hold_orders():                  # 멈췄거나 그날 한도에 닿았다 → 걸어 둔 것을 거둔다(실주문이라면 취소)
@@ -385,6 +398,7 @@ class Pilot:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
             if f is None:
                 continue
+            self.t_value[m] = now
             row = {"t": int(now), "m": m}
             row.update({k: f[k] for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum", "bb", "ba")})
             mc = self.mcfg.get(m)
@@ -608,6 +622,10 @@ def main(argv=None):
             if trader:
                 try:
                     trader.step(t0, lead.last_quotes, lead.last_cands if lead.decided else None)
+                    gone = lead.no_value(t0) if lead.decided and int(t0 // 60) % 30 == 0 else []        # 30분마다 한 번 본다
+                    if gone:                                                                            # 조용히 눈이 멀지 않게(12/25: 알림 없이 11시간)
+                        trader.alert("no_value", "호가 값을 %d분 넘게 못 내는 종목 %d개(%s) — 그동안 그 종목은 새로 사지 않는다" % (
+                            NO_VALUE_SEC // 60, len(gone), " ".join(m.split("-", 1)[-1] for m in gone)), t0, gap=6 * 3600)
                 except Exception as e:                                       # 한 번의 실패가 돌기를 멈추지 않는다(상태는 주문마다 저장됐다)
                     trader.alert("step", "실주문 처리 중 오류(%s) — 다음 읽기에 이어 간다" % type(e).__name__, t0)
             if rows:
