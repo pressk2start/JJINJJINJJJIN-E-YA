@@ -38,6 +38,7 @@ PRE_SEC, POST_SEC = 60, 120                     # 사기 전 · 판 뒤에 남�
 BOOK_SEC, FAST_SEC, FAST_FOR = 1.0, 0.3, 10     # 호가 읽는 간격, 주문 직후 10초의 간격
 DEPTH, THIN_DEPTH = 15, 5                       # 주문 앞뒤 20초는 15단, 나머지는 5단만 남긴다
 MAX_PAGES = 40                                  # 체결 500개씩
+DAYS_BACK = 2                                   # 체결을 이만큼 앞날까지 받는다(보유는 길어야 몇 시간이라 넉넉하다)
 KEEP_DAYS, MIN_FREE_MB = 30, 1000
 TOL = 1e-9
 DONE = ("done", "rejected", "absent")
@@ -117,7 +118,7 @@ def leg(side, row, order, snaps, ticks):
 def measure(tr, buy, sells, shadow=None):
     """한 매매 → 한 줄(dict). tr = {'id','m','x','orders','snaps','ticks','partial', …}, buy · sells = 실주문 장부의 줄."""
     snaps, ticks, x = tr["snaps"], tr["ticks"], tr.get("x") or {"target": 0.01, "stop": 0.01, "hold_sec": 1800}
-    entry = (buy["funds"] + buy["fee"]) / buy["qty"]                 # ob_live 의 산 값(수수료 포함) — 목표 · 손절의 기준
+    entry = buy["funds"] / buy["qty"]                                # ob_live 의 산 값(체결 평균, 수수료 빼고) — 목표 · 손절의 기준
     out = {"id": tr["id"], "m": tr["m"], "t": buy["t"], "ver": buy.get("ver"), "partial": bool(tr.get("partial")), "ticks_full": bool(tr.get("ticks_full")),
            "clock_ms": tr.get("clock_ms"), "buy": leg("bid", buy, tr["orders"].get(tr["id"], {}), snaps, ticks)}
     t_buy = tr["orders"].get(tr["id"], {}).get("t_send") or buy["t"]
@@ -147,12 +148,12 @@ def measure(tr, buy, sells, shadow=None):
             out["react_sec"] = round(t_out - hit[last["why"]][0][0], 2)
     step = tick_size(snaps)
     if ticks and tr.get("ticks_full") and step and abs(qty - buy["qty"]) <= buy["qty"] * 1e-6:   # 산 뒤 목표 값에 지정가 매도
-        lim = math.ceil(entry * (1 + x["target"]) / step - 1e-6) * step
+        lim, paid = math.ceil(entry * (1 + x["target"]) / step - 1e-6) * step, (buy["funds"] + buy["fee"]) / buy["qty"]
         t_from = t_buy + (buy.get("latency_sec") or 0) + 0.5
         path = [k for k in ticks if t_from < k[0] <= t_out]
         passed = any(k[1] > lim * (1 + TOL) for k in path)
         out["ask_limit"] = {"px": round(lim, 8), "filled": passed, "touched": any(k[1] >= lim * (1 - TOL) for k in path),
-                            "pnl": round(100 * (lim * (1 - FEE) / entry - 1), 4) if passed else out["real"]}
+                            "pnl": round(100 * (lim * (1 - FEE) / paid - 1), 4) if passed else out["real"]}
     return out
 
 
@@ -282,7 +283,7 @@ class Probe(object):
         self.trades, self.seen, self.first = [], {}, True
         self.next_book = self.quiet_until = self.fast_until = 0.0
         self.lag = deque(maxlen=300)                                 # 받은 시각 − 거래소 시각(ms): 시계 차이 + 오는 시간
-        self.errors = 0
+        self.errors, self.gone = 0, False                            # gone = 없는 종목이 끼어 답을 못 받았다
 
     # ---------------------------------------------------------------- 주문 따라가기
     def on_state(self, t, st):
@@ -312,8 +313,10 @@ class Probe(object):
                 tr["t_end"] = t                                      # 다 팔렸거나, 사지 못했다
 
     def start(self, oid, m, rec, partial=False):
+        if m not in self.markets:                                    # 목록 밖의 종목을 샀으면 지금부터 함께 읽는다
+            self.markets.append(m)
         self.trades.append({"id": oid, "m": m, "x": rec["info"].get("x"), "orders": {oid: rec}, "partial": partial, "t_end": None,
-                            "snaps": list(self.ring.get(m, ())), "ticks": [], "ticks_full": False, "cursor": None, "pages": 0})
+                            "snaps": list(self.ring.get(m, ())), "ticks": [], "ticks_full": False, "cursor": None, "ago": 0, "pages": 0})
 
     # ---------------------------------------------------------------- 공개 시세
     def fetch(self, url, now):
@@ -322,6 +325,7 @@ class Probe(object):
             return self.get(ob.API + url)
         except Exception as exc:
             self.errors += 1
+            self.gone = getattr(exc, "code", None) == 404
             self.quiet_until = now + (60 if isinstance(exc, urllib.error.HTTPError) and exc.code in (418, 429) else 2)
             return None
 
@@ -346,14 +350,19 @@ class Probe(object):
                     tr["snaps"].append(snap)
 
     def pull_ticks(self, tr, now):
-        """끝난 매매의 체결을 한 번에 한 쪽씩 뒤로 받는다. 다 받았으면 True."""
+        """끝난 매매의 체결을 한 번에 한 쪽씩 뒤로 받는다. 다 받았으면 True.
+        업비트는 한 번에 하루(UTC) 안의 체결만 준다: 그날 것이 끝나면 빈 답이 온다 → 하루 앞(days_ago)으로 넘어간다(09:00 KST 를 걸친 매매, 2026-12-26 확인)."""
         since = min(o["t_sig"] for o in tr["orders"].values()) - PRE_SEC
-        got = self.fetch("/trades/ticks?market=%s&count=500%s" % (tr["m"], "&cursor=%d" % tr["cursor"] if tr["cursor"] else ""), now)
+        got = self.fetch("/trades/ticks?market=%s&count=500%s%s" % (
+            tr["m"], "&days_ago=%d" % tr["ago"] if tr["ago"] else "", "&cursor=%d" % tr["cursor"] if tr["cursor"] else ""), now)
         tr["pages"] += 1
         if got:
             tr["cursor"] = got[-1]["sequential_id"]
             tr["ticks"] += [[k["timestamp"] / 1000.0, k["trade_price"], k["trade_volume"], k["ask_bid"], k["sequential_id"]] for k in got]
             tr["ticks_full"] = tr["ticks"][-1][0] <= since
+        elif got == [] and tr["ago"] < DAYS_BACK:                       # 그날 것이 끝났다(09:00 직후라 오늘 체결이 아직 없을 때도)
+            tr["ago"], tr["cursor"] = tr["ago"] + 1, None
+            return False
         if tr["ticks_full"] or got == [] or tr["pages"] >= MAX_PAGES:
             tr["ticks"] = sorted((k for k in tr["ticks"] if since <= k[0] <= tr["t_end"] + POST_SEC), key=lambda k: k[4])
             return True
@@ -392,6 +401,12 @@ class Probe(object):
         """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다."""
         if now < self.quiet_until:
             return
+        if self.gone:                                                # 하나라도 없는 종목이 끼면 전부 못 읽는다 → 지금 있는 것만 남긴다
+            self.gone = False
+            try:
+                self.markets = ob.listed(self.markets, self.get) or self.markets
+            except Exception:                                        # 다음에 또 404 면 다시 본다
+                pass
         if now >= self.next_book:
             self.poll_book(now)
         for tr in self.trades:

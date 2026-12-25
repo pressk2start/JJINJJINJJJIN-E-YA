@@ -6,7 +6,9 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "scalp", "pilot")
@@ -172,6 +174,8 @@ class Config(unittest.TestCase):
         p = ob.check_config(ok)
         self.assertEqual((p["max_open"], p["loss_cap_krw"], p["depth_unit"]), (3, 30000, "krw"))
         for bad in ({"depth_unit": "coins"},
+                    {"pilot": {"depth_unit": "coins"}},                                                    # 조용히 수량으로 세지 않는다
+                    {"pilot": {"blind_ok": "false"}},                                                      # 글 "false" 는 참으로 읽힌다
                     {"markets": {"KRW-AAA": dict(MC, bid_chg_q=[1.0, 0.0])}},
                     {"markets": {"KRW-AAA": dict(MC, score_cuts=[0.9, 0.4])}},
                     {"markets": {"KRW-AAA": {k: v for k, v in MC.items() if k != "busy_cut"}}},
@@ -538,6 +542,41 @@ class Program(unittest.TestCase):
             return [{"market": "KRW-AAA", "orderbook_units": units(100.0, 101.0, [1], [1])}]
         q = ob.fetch_quotes(["KRW-AAA"], get=get2)["KRW-AAA"]
         self.assertEqual((q["trade_price"], q["acc"]), (None, None))
+
+    def test_a_delisted_coin_does_not_hide_the_others(self):
+        """업비트는 없는 종목이 하나라도 끼면 요청 전체에 404 로 답한다(2026-12-26 실제로 확인) → 있는 것만 다시 묻고, 60초 동안은 없는 것을 묻지 않는다."""
+        urls, there = [], ["KRW-AAA", "KRW-BBB"]
+
+        def get(url):
+            urls.append(url)
+            if "/market/all" in url:
+                return [{"market": m} for m in there]
+            asked = url.split("markets=")[1].split(",")
+            if set(asked) - set(there):
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            if "/ticker" in url:
+                return [{"market": m, "trade_price": 100.5, "trade_timestamp": 2000, "acc_trade_price": 77.0} for m in asked]
+            return [{"market": m, "orderbook_units": units(100.0, 101.0, [1], [1])} for m in asked]
+        now = [1000.0]
+        with mock.patch.dict(ob.GONE, clear=True), mock.patch.object(ob.time, "time", lambda: now[0]), redirect_stdout(io.StringIO()) as buf:
+            q = ob.fetch_quotes(["KRW-AAA", "KRW-GONE", "KRW-BBB"], get=get)
+            self.assertEqual((sorted(q), q["KRW-BBB"]["acc"], len(urls)), (["KRW-AAA", "KRW-BBB"], 77.0, 4))
+            urls.clear()
+            self.assertEqual(len(ob.fetch_quotes(["KRW-AAA", "KRW-GONE", "KRW-BBB"], get=get)), 2)
+            self.assertEqual((len(urls), [u for u in urls if "GONE" in u]), (2, []))
+            self.assertEqual(ob.fetch_quotes(["KRW-GONE"], get=get), {})
+            now[0], there[:] = 1061.0, there + ["KRW-GONE"]                                                  # 다시 생기면 다시 읽는다
+            self.assertEqual(len(ob.fetch_quotes(["KRW-AAA", "KRW-GONE", "KRW-BBB"], get=get)), 3)
+        self.assertEqual(buf.getvalue().count("지금 업비트에 없다"), 1)
+
+    def test_other_read_failures_are_still_failures(self):
+        for code, there in ((429, ["KRW-AAA"]), (404, ["KRW-AAA"]), (404, [])):
+            def get(url, code=code, there=there):
+                if "/market/all" in url:
+                    return [{"market": m} for m in there]
+                raise urllib.error.HTTPError(url, code, "x", {}, None)
+            with mock.patch.dict(ob.GONE, clear=True), self.assertRaises(urllib.error.HTTPError):
+                ob.fetch_quotes(["KRW-AAA"], get=get)
 
     def test_summary_counts_by_style(self):
         with tempfile.TemporaryDirectory() as td:

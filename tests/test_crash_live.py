@@ -248,6 +248,34 @@ class Running(unittest.TestCase):
         self.turn(9)
         self.assertEqual(len(self.ex.placed), 1)
 
+    def failing(self, *bad):
+        """그 종목들의 봉만 읽기에 실패한다."""
+        real = self.get_bars
+        self.run_.bars = lambda m, q: (_ for _ in ()).throw(OSError("x")) if m in bad else real(m, q)
+
+    def test_one_coin_that_cannot_be_read_does_not_hide_the_others(self):
+        self.failing("KRW-ADA")
+        self.turn(4)
+        self.assertEqual(self.ex.placed, [])
+        self.turn(cl.WAIT_SEC + 3)
+        self.assertEqual([x[0] for x in self.ex.placed], ["KRW-XRP"])
+        self.assertEqual((self.run_.w["missing"], self.run_.w["n_miss"]), (["KRW-ADA"], 1))      # 아침 한 줄이 '정상' 이라고 하지 않는다
+
+    def test_waits_for_btc_as_long_as_buying_is_allowed(self):
+        """BTC 봉이 늦게 나오면 다섯 종목 모두 판단할 수 없다: 20초에서 포기하지 않는다."""
+        slow = self.bars[cl.BTC].pop(self.q)
+        self.turn(cl.WAIT_SEC + 10)
+        self.assertNotIn("q", self.run_.w)
+        self.bars[cl.BTC][self.q] = slow
+        self.turn(cl.WAIT_SEC + 15)
+        self.assertEqual([x[0] for x in self.ex.placed], ["KRW-XRP"])
+
+    def test_a_bar_nobody_could_read_is_counted_as_missed(self):
+        self.failing(cl.BTC, *cl.COINS)
+        for t in (4, 30, cl.LATE_SEC + 5):
+            self.turn(t)
+        self.assertEqual((self.run_.w["q"], self.run_.w["n_miss"], self.ex.placed), (self.q, 1, []))
+
     def test_rests_until_the_next_bar_unless_something_is_open(self):
         self.crash()
         self.bars["KRW-XRP"][self.q] = 99.0

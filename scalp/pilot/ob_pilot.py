@@ -76,6 +76,7 @@ import os
 import signal
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import deque
@@ -104,6 +105,8 @@ TOL = 1e-9                         # 문턱 비교의 상대 여유: 1.1 × 1.01
 HARD_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 설정 파일로도 넘을 수 없는 값.
             "budget_krw": 100000, "max_entries_per_day": 60}                                         # 사용자가 정한 둘째 단계(동시 3 · 누적 3만 원)까지만. 넘기려면 코드를 고친다
 NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 못 내면 알린다(그동안 그 종목은 사지 않는다)
+GONE_SEC = 60                      # 업비트에 없는 종목으로 확인되면 이만큼은 다시 묻지 않는다
+GONE = {}                          # {업비트에 없는 종목: 다시 물어볼 시각}
 BOOKS = ("taker", "maker")         # 같은 신호를 두 장부에 함께 적는다: 매도 1호가에 바로 산 것 / 매수 1호가에 걸어 둔 것
 STATE_FMT, LEDGER_FMT = "state_shadow_%s.json", "ledger_shadow_%s.jsonl"
 
@@ -207,8 +210,6 @@ def score_of(f, mc):
 
 def check_config(cfg):
     """설정의 꼴을 본다. 틀리면 ValueError(어느 종목의 무엇인지 적는다)."""
-    if cfg.get("depth_unit", "size") not in ("size", "krw"):
-        raise ValueError("depth_unit 은 size 또는 krw")
     for m, mc in (cfg.get("markets") or {}).items():
         for k in ("bid_chg_q", "ask_chg_q", "share5_q"):
             q = mc.get(k)
@@ -225,6 +226,10 @@ def check_config(cfg):
         if k not in DEFAULTS:
             raise ValueError("pilot 의 %s: 모르는 이름" % k)
         p[k] = v
+    if p["depth_unit"] not in ("size", "krw"):
+        raise ValueError("depth_unit 은 size 또는 krw")
+    if type(p["blind_ok"]) is not bool:                                 # "false" 라는 글도 참으로 읽힌다
+        raise ValueError("blind_ok 는 true 또는 false")
     for k, d in DEFAULTS.items():                                       # NaN 은 어떤 비교도 거짓이라 한도가 꺼진 채로 통과한다
         if type(d) in (int, float) and not (type(p[k]) in (int, float) and math.isfinite(p[k])):
             raise ValueError("pilot 의 %s: 숫자여야 한다(%r)" % (k, p[k]))
@@ -441,11 +446,34 @@ def http_json(url, timeout=6):
         return json.loads(r.read().decode("utf-8"))
 
 
+def listed(markets, get=http_json):
+    """지금 업비트에 있는 종목만."""
+    there = {x["market"] for x in get("%s/market/all" % API)}
+    return [m for m in markets if m in there]
+
+
 def fetch_quotes(markets, get=http_json):
-    """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'trade_price', 'trade_ts', 'acc'}}. 현재가를 못 읽으면 호가만 준다."""
-    qs = urllib.parse.quote(",".join(markets), safe=",-")
+    """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'trade_price', 'trade_ts', 'acc'}}. 현재가를 못 읽으면 호가만 준다.
+    업비트는 없는 종목이 하나라도 끼면 요청 전체를 404 로 답한다(2026-12-26 확인). 거래가 끝난 종목 하나 때문에 나머지를 못 사고 못 팔지 않게,
+    404 면 지금 있는 종목만 추려 다시 묻는다."""
+    ask = [m for m in markets if GONE.get(m, 0) <= time.time()]
+    if not ask:
+        return {}
+    try:
+        books = get("%s/orderbook?markets=%s" % (API, urllib.parse.quote(",".join(ask), safe=",-")))
+    except urllib.error.HTTPError as e:
+        left = listed(ask, get) if e.code == 404 else []
+        if not left or len(left) == len(ask):                            # 다른 탈이거나, 없는 종목 때문이 아니다
+            raise
+        for m in set(ask) - set(left):
+            if m not in GONE:
+                print("[ob_pilot] %s 는 지금 업비트에 없다 — 빼고 읽는다" % m, flush=True)
+            GONE[m] = time.time() + GONE_SEC
+        ask = left
+        books = get("%s/orderbook?markets=%s" % (API, urllib.parse.quote(",".join(ask), safe=",-")))
+    qs = urllib.parse.quote(",".join(ask), safe=",-")
     out = {}
-    for ob in get("%s/orderbook?markets=%s" % (API, qs)):
+    for ob in books:
         out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "trade_price": None, "trade_ts": None, "acc": None}
     try:
         for tk in get("%s/ticker?markets=%s" % (API, qs)):
@@ -454,6 +482,16 @@ def fetch_quotes(markets, get=http_json):
                 out[tk["market"]].update({"trade_price": tk.get("trade_price"), "trade_ts": ts / 1000.0 if ts else None, "acc": tk.get("acc_trade_price")})
     except Exception:                                                    # 호가만으로도 표본은 쌓는다(거래대금은 다음 읽기가 따라잡는다)
         pass
+    return out
+
+
+def top_of_book(quotes):
+    """fetch_quotes 의 결과 → {종목: (매수 1호가, 매도 1호가)}. 호가가 비면 뺀다."""
+    out = {}
+    for m, x in quotes.items():
+        u = x.get("units") or []
+        if u and float(u[0]["bid_price"]) > 0:
+            out[m] = (float(u[0]["bid_price"]), float(u[0]["ask_price"]))
     return out
 
 
@@ -588,6 +626,10 @@ def main(argv=None):
                 print("[ob_pilot] 실주문을 시작하지 못한다: %s — 끝낸다." % why, flush=True)
                 return 2
         markets = [m.strip() for m in a.markets.split(",") if m.strip()] or list(MARKETS)
+        more = set(cfg.get("markets") or {}).union(*[set(s["open"]) | set(s["pending"]) for s in states.values()])
+        if trader:                                                       # 목록에서 빠진 종목이라도 들고 있으면 끝까지 읽어 판다
+            more |= set(trader.s["pos"]) | {o["m"] for o in trader.unresolved().values()}
+        markets += sorted(more - set(markets))
         scored = [m for m in markets if m in (cfg.get("markets") or {})]
         pilots = {b: Pilot(params, cfg.get("markets"), markets, states[b], version=cfg.get("version", ""), style=b) for b in BOOKS}
         lead = pilots[BOOKS[0]]                                          # 판단 줄 · 실주문에 넘길 신호는 이 장부에서(값은 두 장부가 같다)
@@ -597,8 +639,20 @@ def main(argv=None):
                   params["daily_loss_cap_krw"], params["loss_cap_krw"], params["budget_krw"], cfg.get("version", "없음")), flush=True)
         stop = {"now": False}
         old_handlers = {sg: signal.signal(sg, lambda *_: stop.update(now=True)) for sg in (signal.SIGTERM, signal.SIGINT)}
-        n_poll = n_err = 0
+        n_poll = n_err = n_bad = 0
         last_beat = time.time()
+
+        def trouble(what, e, now):
+            """그림자 계산 · 기록이 탈 나도 돌기를 멈추지 않는다(멈추면 들고 있는 것을 팔 프로그램이 없다). 알림은 같은 탈에 여섯 시간에 한 번."""
+            nonlocal n_bad
+            n_bad += 1
+            if n_bad <= 3 or n_bad % 60 == 0:
+                text = "%s (%s, %d번째)" % (what, type(e).__name__, n_bad)
+                if trader:
+                    trader.alert("trouble_" + what, text, now, gap=6 * 3600)
+                else:
+                    print("[ob_pilot] " + text, flush=True)
+
         if trader:
             trader.startup(time.time())
         while not stop["now"]:
@@ -610,33 +664,45 @@ def main(argv=None):
                 quotes = {}
                 if n_err <= 3 or n_err % 60 == 0:
                     print("[ob_pilot] 시세를 못 읽음(%d번째): %s" % (n_err, type(e).__name__), flush=True)
-            events, rows = [], []
+            got = {}
             for b in BOOKS:
-                ev_b, rows_b = pilots[b].on_poll(t0, quotes)
-                append_lines(ledger_paths[b], ev_b)
-                if ev_b or rows_b:
-                    save_json(state_paths[b], pilots[b].s)
-                events += [dict(e, book=b) for e in ev_b]
-                if b == BOOKS[0]:
-                    rows = rows_b
+                try:
+                    got[b] = pilots[b].on_poll(t0, quotes)
+                except Exception as e:
+                    trouble("신호 계산 오류 — 그동안 새로 사지 않는다. 들고 있는 것은 판다" if b == BOOKS[0] else "가상 매매(%s) 계산 오류 — 실주문은 그대로다" % b, e, t0)
+            if BOOKS[0] in got:
+                live, cands = lead.last_quotes, lead.last_cands if lead.decided else None
+            else:                                                            # 신호는 못 내도, 읽은 호가로 들고 있는 것은 판다
+                live, cands = top_of_book(quotes), None
             if trader:
                 try:
-                    trader.step(t0, lead.last_quotes, lead.last_cands if lead.decided else None)
-                    gone = lead.no_value(t0) if lead.decided and int(t0 // 60) % 30 == 0 else []        # 30분마다 한 번 본다
+                    line = trader.day_text() if trader.s["day"] not in ("", utc_day(t0)) else ""        # 날이 바뀌면(09:00 KST) 어제 하루 한 줄
+                    trader.step(t0, live, cands)
+                    if line:
+                        trader.notify(line)
+                    gone = lead.no_value(t0) if cands is not None and int(t0 // 60) % 30 == 0 else []   # 30분마다 한 번 본다
                     if gone:                                                                            # 조용히 눈이 멀지 않게(12/25: 알림 없이 11시간)
-                        trader.alert("no_value", "호가 값을 %d분 넘게 못 내는 종목 %d개(%s) — 그동안 그 종목은 새로 사지 않는다" % (
+                        trader.alert(["no_value_" + m for m in gone], "호가 값을 %d분 넘게 못 내는 종목 %d개(%s) — 그동안 그 종목은 새로 사지 않는다" % (
                             NO_VALUE_SEC // 60, len(gone), " ".join(m.split("-", 1)[-1] for m in gone)), t0, gap=6 * 3600)
                 except Exception as e:                                       # 한 번의 실패가 돌기를 멈추지 않는다(상태는 주문마다 저장됐다)
                     trader.alert("step", "실주문 처리 중 오류(%s) — 다음 읽기에 이어 간다" % type(e).__name__, t0)
-            if rows:
-                append_lines(os.path.join(state_dir, "decisions_%s.jsonl" % utc_day(t0).replace("-", "")), rows)
-            for e in events:
-                if e["ev"] in ("entry", "maker_fill", "exit", "halt", "day_halt"):
-                    print("[ob_pilot] %s" % json.dumps(e, ensure_ascii=False), flush=True)
             n_poll += 1
+            try:                                                             # 기록은 주문 뒤에: 디스크가 차도 파는 것이 먼저다
+                for b, (ev_b, rows_b) in got.items():
+                    append_lines(ledger_paths[b], ev_b)
+                    if ev_b or rows_b:
+                        save_json(state_paths[b], pilots[b].s)
+                    if b == BOOKS[0]:
+                        append_lines(os.path.join(state_dir, "decisions_%s.jsonl" % utc_day(t0).replace("-", "")), rows_b)
+                    for e in ev_b:
+                        if e["ev"] in ("entry", "maker_fill", "exit", "halt", "day_halt"):
+                            print("[ob_pilot] %s" % json.dumps(dict(e, book=b), ensure_ascii=False), flush=True)
+                if t0 - last_beat >= 600:
+                    prune_decisions(state_dir, t0, params["keep_days"])
+            except OSError as e:
+                trouble("기록을 적지 못했다 — 실주문은 그대로다", e, t0)
             if t0 - last_beat >= 600:
                 last_beat = t0
-                prune_decisions(state_dir, t0, params["keep_days"])
                 print("[ob_pilot] 읽기 %d · 못 읽음 %d · " % (n_poll, n_err) + " · ".join("%s 열린 것 %d · 걸어 둔 것 %d · 누적 %+.0f원%s" % (
                     b, len(pilots[b].s["open"]), len(pilots[b].s["pending"]), pilots[b].s["cum_pnl"], " · 멈춤" if pilots[b].s["halted"] else "") for b in BOOKS), flush=True)
             if a.max_polls and n_poll >= a.max_polls:

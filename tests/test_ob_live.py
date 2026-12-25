@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
 """ob_live(호가 점수 소액 시범의 실주문 쪽) 검사 — 가짜 거래소로: 번호를 먼저 적고 보냄, 실제 체결로 센 손익, 한도,
 bot.py 가 돌 때, 결과 모르는 주문 · 거절 · 들어가지 않은 주문, 다시 띄우기, 팔 수 없는 조각, 키 없음."""
+import contextlib
+import io
 import json
 import os
 import socket
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scalp", "pilot"))
@@ -93,6 +97,11 @@ class Base(unittest.TestCase):
             return []
         with open(path, encoding="utf-8") as f:
             return [json.loads(x) for x in f]
+
+    def stuck(self, tr, m="KRW-AAA"):
+        """프로그램이 '팔 수 없다' 고 알린 상태로 만든다(손으로 정리할 수 있는 것은 이런 것뿐이다)."""
+        tr.s["pos"][m]["stuck"] = True
+        tr.save()
 
     def buy(self, tr, t=1000.0, m="KRW-AAA", ba=100.1):
         self.ex.px[m] = ba
@@ -314,6 +323,7 @@ class ReviewFixes(Base):
         """고문 ④ B 5 · 제3세션(미확인 원금이 남았는데 다른 종목을 삼, 뒤늦은 정산이 새로 산 것을 지움): 모르면 0 → 한도에 걸려 새로 사지 않는다."""
         tr = self.trader(daily_loss_cap_krw=1000)
         self.buy(tr)
+        self.stuck(tr)
         with self.assertRaises(ValueError):
             ol.forget(self.dir, "KRW-AAA", None, now=1100.0)
         self.assertIn("KRW-AAA", ol.load_state(self.dir)["pos"])
@@ -356,6 +366,7 @@ class ReviewFixes2(Base):
     def test_a_manual_loss_written_the_next_day_counts_for_that_day(self):
         tr = self.trader()
         self.buy(tr, t=86000.0)
+        self.stuck(tr)
         ol.forget(self.dir, "KRW-AAA", 8500.0, now=86500.0)                                    # 00:00 UTC 를 넘겨 적음
         st = ol.load_state(self.dir)
         self.assertAlmostEqual(st["day_pnl"], -1505.0)
@@ -525,109 +536,227 @@ class Uncertain(Base):
         self.assertIn("KRW-AAA", tr2.s["pos"])                                             # 장부를 고치지 않는다
 
 
+class Clock(object):
+    """time 모듈 대신: 실제로 기다리지 않고 시각만 앞으로 간다."""
+
+    def __init__(self, t):
+        self.t = t
+
+    def __getattr__(self, k):
+        return getattr(time, k)
+
+    def time(self):
+        return self.t
+
+    def sleep(self, sec):
+        self.t += sec
+
+
+class Stub(object):
+    """main 이 부르는 것을 적기만 하는 실주문."""
+
+    def __init__(self):
+        self.s, self.calls, self.warned, self.said = {"day": "", "pos": {}}, [], [], []
+
+    def unresolved(self):
+        return {}
+
+    def startup(self, now):
+        self.calls.append("startup")
+
+    def step(self, now, quotes, cands):
+        self.calls.append((sorted(quotes), cands))
+
+    def alert(self, key, text, now, gap=0):
+        self.warned.append((key, text, gap))
+
+    def notify(self, text):
+        self.said.append(text)
+        return True
+
+
 class Loop(Base):
+    """ob_pilot.main 의 돌기: 가짜 시계 · 가짜 시세로."""
+    T0 = 1798160400.0                                                                      # 2026-12-25 01:00 UTC
+    COIN = {"bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1.0}
+    UNITS = [{"bid_price": 100.0, "ask_price": 100.1, "bid_size": 1.0, "ask_size": 1.0}] * 15
+
+    def flowing(self, markets):
+        return {m: {"units": self.UNITS, "trade_price": 100.0, "trade_ts": self.clock.t - 1, "acc": self.clock.t - 1798160000.0} for m in markets}
+
+    def run_main(self, trader, fetch, polls, coins=("KRW-AAA",), t0=None, poll_sec=10):
+        with open(os.path.join(self.dir, "score.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": "t", "pilot": {"poll_sec": poll_sec}, "markets": {m: self.COIN for m in coins}}, f)
+        self.clock = Clock(t0 or self.T0)
+        env = {"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": self.dir}
+        with mock.patch.object(ol, "make_trader", lambda params, state_dir, version="": (trader, "")), mock.patch.object(ob, "fetch_quotes", fetch), \
+                mock.patch.object(ob, "time", self.clock), mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(ob.main(["--max-polls", str(polls), "--markets", "KRW-AAA"]), 0)
+        return buf.getvalue()
+
     def test_main_loop_starts_the_trader_once_and_steps_it_every_poll(self):
-        calls = {"startup": 0, "steps": []}
+        st = Stub()
+        out = self.run_main(st, self.flowing, 2)
+        self.assertIn("실주문(LIVE) + 그림자", out)
+        self.assertEqual(st.calls, ["startup", (["KRW-AAA"], []), (["KRW-AAA"], None)])     # 처음 읽기는 판단하는 분(값은 아직 없음), 다음은 같은 분
 
-        class Stub(object):
-            def startup(self, now):
-                calls["startup"] += 1
-
-            def step(self, now, quotes, cands):
-                calls["steps"].append((sorted(quotes), cands))
-
-            def alert(self, *a, **k):
-                pass
-        with open(os.path.join(self.dir, "score.json"), "w", encoding="utf-8") as f:
-            json.dump({"version": "t", "pilot": {"poll_sec": 0.01}, "markets": {"KRW-AAA": {
-                "bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1.0}}}, f)
-        units = [{"bid_price": 100.0, "ask_price": 100.1, "bid_size": 1.0, "ask_size": 1.0}] * 15
-        old = (ol.make_trader, ob.fetch_quotes, {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR")})
-        ol.make_trader = lambda params, state_dir, version="": (Stub(), "")
-        ob.fetch_quotes = lambda markets: {m: {"units": units, "trade_price": None, "trade_ts": None, "acc": 1.0} for m in markets}
-        os.environ.update({"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": self.dir})
-        try:
-            import io
-            from contextlib import redirect_stdout
-            with redirect_stdout(io.StringIO()) as buf:
-                rc = ob.main(["--max-polls", "2", "--markets", "KRW-AAA"])
-        finally:
-            ol.make_trader, ob.fetch_quotes = old[0], old[1]
-            for k, v in old[2].items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-        self.assertEqual(rc, 0)
-        self.assertIn("실주문(LIVE) + 그림자", buf.getvalue())
-        self.assertEqual(calls["startup"], 1)
-        self.assertEqual(len(calls["steps"]), 2)
-        self.assertEqual(calls["steps"][0], (["KRW-AAA"], []))                             # 처음 읽기는 판단하는 분(값은 아직 없음)
-        self.assertEqual(calls["steps"][1][1], None)                                      # 같은 분의 다음 읽기
-
-
-    def test_main_loop_warns_when_the_quotes_stop_but_not_when_they_flow(self):
+    def test_warns_when_the_quotes_stop_but_not_when_they_flow(self):
         """12/25: 11시간 동안 사지 못했는데 알림이 없었다 → 값을 30분 넘게 못 내면 알린다."""
-        import io
-        import time as real
-        from contextlib import redirect_stdout
-
-        class Clock(object):                                                               # 실제로 기다리지 않는다
-            t = 1798160400.0
-
-            def __getattr__(self, k):
-                return getattr(real, k)
-
-            def time(self):
-                return Clock.t
-
-            def sleep(self, sec):
-                Clock.t += sec
-        warned = []
-
-        class Stub(object):
-            def startup(self, now):
-                pass
-
-            def step(self, now, quotes, cands):
-                pass
-
-            def alert(self, key, text, now, gap=0):
-                warned.append((key, text, gap))
-        with open(os.path.join(self.dir, "score.json"), "w", encoding="utf-8") as f:
-            json.dump({"version": "t", "pilot": {"poll_sec": 10}, "markets": {"KRW-AAA": {
-                "bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1.0}}}, f)
-        units = [{"bid_price": 100.0, "ask_price": 100.1, "bid_size": 1.0, "ask_size": 1.0}] * 15
-
-        def flowing(markets):
-            return {m: {"units": units, "trade_price": 100.0, "trade_ts": Clock.t - 1, "acc": Clock.t - 1798160000.0} for m in markets}
+        ok, bad = Stub(), Stub()
+        self.run_main(ok, self.flowing, 600)                                                # 100분
+        self.assertEqual(ok.warned, [])
 
         def broken(markets):
             raise OSError("끊김")
-        old = (ol.make_trader, ob.fetch_quotes, ob.time, {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR")})
-        ol.make_trader = lambda params, state_dir, version="": (Stub(), "")
-        ob.time = Clock()
-        os.environ.update({"OB_PILOT_MODE": "LIVE", "OB_PILOT_STATE_DIR": self.dir})
-        got = {}
-        try:
-            for name, fn in (("flowing", flowing), ("broken", broken)):
-                ob.fetch_quotes, warned[:] = fn, []
-                with redirect_stdout(io.StringIO()):
-                    self.assertEqual(ob.main(["--max-polls", "600", "--markets", "KRW-AAA"]), 0)            # 100분
-                got[name] = list(warned)
-        finally:
-            ol.make_trader, ob.fetch_quotes, ob.time = old[:3]
-            for k, v in old[3].items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-        self.assertEqual(got["flowing"], [])
-        self.assertTrue(got["broken"])
-        self.assertLessEqual(len(got["broken"]), 2)                                                        # 기록에도 30분에 한 줄
-        self.assertEqual(got["broken"][0][0], "no_value")
-        self.assertIn("AAA", got["broken"][0][1])
-        self.assertEqual(got["broken"][0][2], 6 * 3600)
+        self.run_main(bad, broken, 600)
+        self.assertTrue(bad.warned)
+        self.assertLessEqual(len(bad.warned), 2)                                            # 기록에도 30분에 한 줄
+        key, text, gap = bad.warned[0]
+        self.assertEqual((key, gap), (["no_value_KRW-AAA"], 6 * 3600))
+        self.assertIn("AAA", text)
+
+    def test_a_second_coin_going_silent_is_told_too(self):
+        tr = self.trader()
+
+        def fetch(markets):
+            late = self.clock.t - self.T0
+            return self.flowing([m for m in markets if not (m == "KRW-AAA" and late > 1800 or m == "KRW-BBB" and late > 7200)])
+        self.run_main(tr, fetch, 1300, coins=("KRW-AAA", "KRW-BBB"))                        # 3.6시간
+        told = [x for x in self.sent if "못 내는 종목" in x]
+        self.assertEqual([("AAA" in x, "BBB" in x) for x in told], [(True, False), (True, True)])
+
+    def test_coins_only_in_the_settings_and_held_coins_off_the_list_are_read(self):
+        tr, asked = self.trader(), set()
+        self.buy(tr, t=self.T0 - 60, m="KRW-OLD")                                           # 예전에 샀는데 지금은 목록에도 설정에도 없다
+        self.ex.px["KRW-OLD"] = 95.0
+
+        def fetch(markets):
+            asked.update(markets)
+            q = self.flowing(markets)
+            q["KRW-OLD"] = dict(q["KRW-OLD"], units=[{"bid_price": 95.0, "ask_price": 95.1, "bid_size": 1.0, "ask_size": 1.0}] * 15)
+            return q
+        self.run_main(tr, fetch, 1, coins=("KRW-AAA", "KRW-NEW"))
+        self.assertEqual(asked, {"KRW-AAA", "KRW-NEW", "KRW-OLD"})
+        self.assertEqual([(e["m"], e["why"]) for e in self.ledger() if e["ev"] == "sell"], [("KRW-OLD", "stop")])
+
+    def test_a_shadow_failure_does_not_stop_live_selling(self):
+        """신호 계산이 탈 나면 새로 사지는 않지만, 들고 있는 것은 읽은 호가로 판다. 다른 가상 장부의 탈은 실주문과 상관없다."""
+        real = ob.Pilot.on_poll
+        for style, want in (("taker", (["KRW-AAA"], None)), ("maker", (["KRW-AAA"], []))):
+            st = Stub()
+
+            def on_poll(me, now, quotes, style=style):
+                if me.style == style:
+                    raise KeyError("x")
+                return real(me, now, quotes)
+            with mock.patch.object(ob.Pilot, "on_poll", on_poll):
+                self.run_main(st, self.flowing, 5)
+            self.assertEqual(st.calls[:2], ["startup", want])
+            self.assertEqual(len(st.calls), 6)
+            self.assertIn("새로 사지 않는다" if style == "taker" else "실주문은 그대로다", st.warned[0][1])
+
+    def test_a_full_disk_does_not_stop_live_selling(self):
+        st = Stub()
+        with mock.patch.object(ob, "append_lines", mock.Mock(side_effect=OSError(28, "No space left on device"))):
+            self.run_main(st, self.flowing, 5)
+        self.assertEqual(len(st.calls), 6)
+        self.assertIn("기록을 적지 못했다", st.warned[0][1])
+
+    def test_one_line_when_the_day_ends(self):
+        tr = self.trader()
+        self.run_main(tr, self.flowing, 90, t0=1798243200.0 - 600)                          # 12/26 00:00 UTC(09:00 KST) 앞뒤
+        lines = [x for x in self.sent if "지난 하루" in x]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(tr.s["day"], "2026-12-26")
+
+
+class Honest(Base):
+    """2026-12-26 전체 검토에서 나온 것."""
+
+    def full_disk(self):
+        """디스크가 찬 것처럼: 상태 · 장부를 적을 수 없다."""
+        return mock.patch.object(ol, "open", mock.Mock(side_effect=OSError(28, "No space left on device")), create=True)
+
+    def test_a_full_disk_blocks_buying_but_not_selling(self):
+        tr = self.trader()
+        with self.full_disk(), contextlib.redirect_stdout(io.StringIO()):
+            self.buy(tr)
+        self.assertEqual((self.ex.placed, tr.s["pos"], tr.s["orders"], tr.s["day_entries"]), ([], {}, {}, 0))
+        self.assertEqual(len([x for x in self.sent if "디스크" in x]), 1)
+        self.buy(tr, t=1060.0)
+        self.assertEqual(len(self.ex.placed), 1)
+        self.ex.px["KRW-AAA"] = 98.0
+        with self.full_disk(), contextlib.redirect_stdout(io.StringIO()):
+            tr.step(1065.0, quotes(bb=98.0, ba=98.1), None)
+        self.assertEqual(([x[1] for x in self.ex.placed], tr.s["pos"]), (["bid", "ask"], {}))
+        self.assertTrue(any("매도(stop)" in x for x in self.sent))
+        tr.step(1070.0, quotes(), None)                                                     # 자리가 나면 지금 상태가 적힌다
+        self.assertEqual(ol.load_state(self.dir)["pos"], {})
+
+    def test_the_state_is_on_disk_before_the_message_goes_out(self):
+        seen = []
+        tr = self.trader()
+        tr.notify = lambda text: seen.append(sorted(ol.load_state(self.dir)["pos"])) or True
+        self.buy(tr)
+        self.ex.px["KRW-AAA"] = 98.0
+        tr.step(1005.0, quotes(bb=98.0, ba=98.1), None)
+        self.assertEqual(seen[:2], [["KRW-AAA"], []])
+
+    def test_says_so_when_a_held_coin_cannot_be_read(self):
+        tr = self.trader(hold_sec=14400)
+        self.buy(tr)
+        for t in range(1005, 1300, 5):
+            tr.step(float(t), {}, None)
+        self.assertFalse([x for x in self.sent if "째 못 읽는다" in x])
+        for t in range(1300, 1400, 5):
+            tr.step(float(t), {}, None)
+        self.assertEqual(len([x for x in self.sent if "째 못 읽는다" in x]), 1)             # 4시간 뒤가 아니라 5분 뒤에, 한 번
+        tr.step(9000.0, quotes(), None)
+        tr.step(9200.0, {}, None)                                                           # 다시 읽혔으면 거기서부터 센다
+        self.assertEqual(len([x for x in self.sent if "째 못 읽는다" in x]), 1)
+
+    def test_forget_is_only_for_what_cannot_be_sold(self):
+        """제3세션 12/22 · 고문 ⑦ D: 같은 정리를 두 번 쳐서 그 뒤 새로 산 것을 장부에서 빼는 일."""
+        tr = self.trader(loss_cap_krw=30000, daily_loss_cap_krw=10000)
+        self.buy(tr)
+        self.stuck(tr)
+        ol.forget(self.dir, "KRW-AAA", 9900.0, now=1100.0)
+        tr.s = ol.load_state(self.dir)
+        self.ex.bal["AAA"] = 0.0
+        self.buy(tr, t=1200.0)
+        before = ol.load_state(self.dir)
+        with self.assertRaisesRegex(ValueError, "규칙대로 판다"):
+            ol.forget(self.dir, "KRW-AAA", 9900.0, now=1300.0)
+        self.assertEqual(ol.load_state(self.dir), before)
+
+    def test_one_order_that_cannot_be_checked_does_not_block_selling_the_others(self):
+        tr = self.trader(max_open=2)
+        self.buy(tr)
+        self.ex.fail = "timeout_after"
+        self.buy(tr, t=1060.0, m="KRW-BBB")
+        oid, = tr.unresolved()
+        self.ex.orders[oid] = {"state": "done", "trades": [{"price": "?", "volume": "1"}]}  # 거래소의 답이 이상하다(숫자가 아닌 값)
+        self.ex.px["KRW-AAA"] = 98.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            tr.step(1065.0, quotes(bb=98.0, ba=98.1), [("KRW-CCC", SC)])
+        self.assertEqual([(x[0], x[1]) for x in self.ex.placed], [("KRW-AAA", "bid"), ("KRW-BBB", "bid"), ("KRW-AAA", "ask")])
+        self.assertEqual((list(tr.unresolved()), tr.s["skips"].get("unresolved")), ([oid], 1))
+
+    def test_an_alert_for_many_goes_out_when_one_of_them_is_new(self):
+        tr = self.trader()
+        with contextlib.redirect_stdout(io.StringIO()):
+            for t, keys in ((0.0, ["a"]), (10.0, ["a"]), (20.0, ["a", "b"]), (30.0, ["b", "a"]), (40.0, [])):
+                tr.alert(keys, "%d" % t, t, gap=100)
+        self.assertEqual(self.sent, ["⚠ [시범] 0", "⚠ [시범] 20"])
+
+    def test_the_days_line(self):
+        tr = self.trader()
+        self.buy(tr)
+        self.assertEqual(tr.day_text(), "☀️ [시범] 지난 하루 매수 1번 · 손익 +0원 · 누적 +0원 · 들고 있는 것 AAA")
+        (Path(self.dir) / ol.STOP_NAME).touch()
+        self.assertIn("STOP 파일이 있어", tr.day_text())
+        tr.s["halted"] = True
+        self.assertIn("누적 손실 한도로 멈춰 있음", tr.day_text())
 
 
 class Guards(Base):

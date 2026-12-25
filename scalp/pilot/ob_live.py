@@ -41,9 +41,12 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
     --forget-live KRW-X --got 받은금액 으로 장부에서 뺀다. 받은 금액은 꼭 적는다(모르면 0). 받은 금액 − 넣은 돈을 적는 날 · 누적 손익에 더한다.
     0 으로 적으면 넣은 돈이 모두 손실로 잡혀 한도에 걸리고, 새로 사지 않는다(고문 판정 12/22 ④ B 5).
     그 종목에 결과 모르는 주문이 있으면 빼지 않는다(먼저 조회로 정리). 거래소에 없는 것이 확인된 주문이면 같이 닫는다(제3세션 12/22).
+    팔 수 없다고 표시된(stuck) 것이나 거래소에 없던 매도가 남은 것만 뺀다 — 같은 정리를 두 번 쳐서 그 뒤 새로 산 것을 빼는 일이 없게(고문 판정 12/22 ⑦ D).
   · 나오는 규칙(target · stop · hold_sec)은 매수를 보낼 때 주문에 적어 그 포지션이 끝까지 쓴다. 확인 전에 설정을 바꿔 다시 띄워도 섞이지 않는다(제3세션 12/22).
   · STOP 은 계좌를 읽은 뒤, 보내기 바로 전에 한 번 더 본다(제3세션 12/22).
   · --reset-halt 는 그때부터 누적 한도를 새로 센다(전체 누적은 그대로 남는다).
+  · 디스크가 차서 상태 · 장부를 못 적으면 새로 사지 않는다(산 것을 잊을 수 있다). 들고 있는 것은 그래도 판다. 알린다(2026-12-26).
+  · 들고 있는 종목의 호가를 NOQUOTE_SEC 넘게 못 읽으면 알린다 — 그동안은 목표 · 손절에 닿아도 팔지 못한다(2026-12-26).
 
 파일 (ob_pilot 과 같은 상태 폴더): state_live.json, ledger_live.jsonl(사건 한 줄씩: buy · sell · no_fill · absent · rejected · day_halt · halt · forget).
 키: OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 없으면 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY. 환경변수에 없으면 OB_PILOT_ENV_FILE
@@ -76,6 +79,7 @@ CONFIRM_TRIES, CONFIRM_GAP = 10, 0.5            # 보낸 직후 체결 조회: 0
 DUST_KRW = 1000
 ALERT_GAP_SEC = 3600
 SELL_RETRY_SEC = 60                             # 매도가 거절 · 체결 0 으로 끝나면 이만큼 뒤에 새 번호로 다시
+NOQUOTE_SEC = 300                               # 들고 있는 종목의 호가를 이만큼 못 읽으면 알린다
 TOL = 1e-9                                      # 문턱 비교의 상대 여유(ob_pilot 과 같다 — 정확히 +1% 에 닿은 것을 놓치지 않게)
 LIVE_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 실주문이 따로 지키는 최대
             "budget_krw": 100000, "max_entries_per_day": 60}                                         # (ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
@@ -148,20 +152,43 @@ class LiveTrader(object):
             os.fsync(f.fileno())
         os.replace(tmp, self.dir / STATE_NAME)
 
+    def keep(self, now):
+        """저장. 못 적어도 돌기는 이어 간다(파는 일이 막히지 않게) → 적었나."""
+        try:
+            self.save()
+            return True
+        except OSError as exc:
+            self.disk_trouble(exc, now)
+            return False
+
+    def disk_trouble(self, exc, now):
+        self.alert("disk", "서버에 기록을 적지 못했다(%s, 디스크가 찼을 수 있다) — 그동안 새로 사지 않는다. 들고 있는 것은 판다" % type(exc).__name__, now)
+
     def log(self, row):
         row = dict(row)
         row.setdefault("ver", self.ver)
-        with open(self.dir / LEDGER_NAME, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print("[ob_live] " + json.dumps(row, ensure_ascii=False), flush=True)
+        try:
+            with open(self.dir / LEDGER_NAME, "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            self.disk_trouble(exc, row["t"])
 
     def alert(self, key, text, now, gap=ALERT_GAP_SEC):
-        """같은 key 의 알림은 gap 초에 한 번. 전달됐을 때만 '알렸음' 으로 적는다."""
+        """같은 key 의 알림은 gap 초에 한 번. key 가 여럿이면 하나라도 때가 됐을 때 보낸다. 전달됐을 때만 '알렸음' 으로 적는다."""
+        keys = [key] if isinstance(key, str) else list(key)
         print("[ob_live] ⚠ " + text, flush=True)
-        if now - self.s["alerts"].get(key, -1e18) < gap:
+        if all(now - self.s["alerts"].get(k, -1e18) < gap for k in keys):
             return
         if self.notify("⚠ [시범] " + text):
-            self.s["alerts"][key] = now
+            self.s["alerts"].update({k: now for k in keys})
+
+    def day_text(self):
+        """끝난 하루(UTC) 한 줄. 날이 바뀐 첫 읽기(09:00 KST)에 보낸다 — 아침에 이 줄이 안 오면 프로그램이 멎은 것이다."""
+        s = self.s
+        return "☀️ [시범] 지난 하루 매수 %d번 · 손익 %+.0f원 · 누적 %+.0f원 · 들고 있는 것 %s%s" % (
+            s["day_entries"], s["day_pnl"], s["cum_pnl"], " ".join(m.split("-", 1)[-1] for m in sorted(s["pos"])) or "없음",
+            " · 누적 손실 한도로 멈춰 있음" if s["halted"] else " · STOP 파일이 있어 새로 사지 않음" if (self.dir / STOP_NAME).exists() else "")
 
     # ---------------------------------------------------------------- 하루 · 한도
     def roll_day(self, now):
@@ -231,7 +258,11 @@ class LiveTrader(object):
         oid = self.new_id(now, market, side)
         rec = {"m": market, "side": side, "t": now, "status": "sent", "krw": krw, "volume": volume, "misses": [], "info": info or {}}
         self.s["orders"][oid] = rec
-        self.save()                                                     # 보내기 전에 적는다
+        self.s["day_entries"] += side == "bid"
+        if not self.keep(now) and side == "bid":                        # 보내기 전에 적는다. 못 적었으면 사지 않는다(꺼졌다 켜지면 산 것을 모른다)
+            del self.s["orders"][oid]
+            self.s["day_entries"] -= 1
+            return None
         t_place = time.time()
         try:
             if side == "bid":
@@ -244,11 +275,11 @@ class LiveTrader(object):
                 rec["status"], rec["error"] = "rejected", str(exc)[:200]
                 self.log({"ev": "rejected", "m": market, "side": side, "t": now, "id": oid, "error": rec["error"]})
                 self.backoff(market, side, now)
-                self.save()
+                self.keep(now)
                 self.alert("rejected_%s_%s" % (market, side), "%s %s 주문을 거래소가 거절: %s" % (market, side, rec["error"][:120]), now, gap=600)
                 return None
             rec["status"], rec["error"] = "unknown", type(exc).__name__
-            self.save()
+            self.keep(now)
             self.alert("unknown", "%s %s 주문 결과 모름(%s) — 조회로 확인한다. 그동안 새로 사지 않는다" % (market, side, type(exc).__name__), now, gap=0)
             return None
         return self.confirm(oid, now, t_place)
@@ -273,7 +304,7 @@ class LiveTrader(object):
                 self.sleep(CONFIRM_GAP)
         if order is None or order.get("state") not in ("done", "cancel"):
             rec["status"] = "unknown"
-            self.save()
+            self.keep(now)
             self.alert("unknown", "%s %s 주문 %s 가 아직 끝나지 않았다 — 다음 읽기에 다시 조회한다" % (rec["m"], rec["side"], oid), now, gap=0)
             return None
         return self.finish(oid, order, now, t_place)
@@ -284,7 +315,7 @@ class LiveTrader(object):
             fill = hx.parse_fill(order)
         except hx.H3Error as exc:                                       # 끝났다는데 체결 내역이 아직 덜 붙었다 → 다음에 다시
             rec["status"] = "unknown"
-            self.save()
+            self.keep(now)
             self.alert("partial_trades", str(exc)[:160], now)
             return None
         rec["status"], rec["uuid"] = "done", fill["uuid"]
@@ -294,10 +325,10 @@ class LiveTrader(object):
         if fill["volume"] <= 0:
             self.log({"ev": "no_fill", "m": rec["m"], "side": rec["side"], "t": now, "id": oid, "state": fill["state"]})
             self.backoff(rec["m"], rec["side"], now)
-            self.save()
+            self.keep(now)
             return None
         self.apply(oid, rec, fill, now, late)
-        self.save()
+        self.keep(now)
         return fill
 
     def apply(self, oid, rec, fill, now, late=False):
@@ -317,6 +348,7 @@ class LiveTrader(object):
             self.log({"ev": "buy", "m": m, "t": now, "id": oid, "late": late, "qty": vol, "funds": round(funds, 4), "fee": round(fee, 4),
                       "avg": funds / vol, "bb": info.get("bb"), "ba": ba, "slip_pct": round(100 * (funds / vol / ba - 1), 4) if ba else None,
                       "latency_sec": rec.get("latency_sec"), "sig": info.get("sig"), "ver": info.get("ver", self.ver)})
+            self.keep(now)                                              # 알림(길면 십여 초)보다 먼저: 그 사이에 꺼지면 같은 체결을 장부에 두 번 적는다
             self.notify("🟢 [시범] %s 매수 %.0f원 (평균 %s, 수수료 %.1f원)%s" % (m, funds, ("%.8g" % (funds / vol)), fee, " — 늦게 확인한 체결" if late else ""))
             return
         pos = self.s["pos"].get(m)
@@ -340,16 +372,21 @@ class LiveTrader(object):
                   "avg": funds / vol, "bb": bb, "slip_pct": round(100 * (funds / vol / bb - 1), 4) if bb else None, "pnl_krw": round(pnl, 2),
                   "pnl_pct": round(100 * pnl / cost_part, 4) if cost_part > 0 else None, "hold_sec": round(now - pos["t_in"], 1), "closed": done,
                   "latency_sec": rec.get("latency_sec"), "ver": pos.get("ver", self.ver)})
+        day_over = self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"] and self.s["day_halted"] != self.s["day"]
+        if day_over:
+            self.s["day_halted"] = self.s["day"]
+            self.log({"ev": "day_halt", "t": now, "day": self.s["day"], "day_pnl": round(self.s["day_pnl"], 2)})
+        all_over = not self.s["halted"] and self.over_total_cap()
+        if all_over:
+            self.s["halted"] = True
+            self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
+        self.keep(now)                                                  # 여기까지 적은 뒤에 알린다(위와 같은 까닭)
         self.notify("%s [시범] %s 매도(%s) %+.0f원 · 누적 %+.0f원" % ("🔵" if pnl >= 0 else "🔴", m, info.get("why"), pnl, self.s["cum_pnl"]))
         if not done:
             self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
-        if self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"] and self.s["day_halted"] != self.s["day"]:
-            self.s["day_halted"] = self.s["day"]
-            self.log({"ev": "day_halt", "t": now, "day": self.s["day"], "day_pnl": round(self.s["day_pnl"], 2)})
-            self.alert("day_halt", "그날 손실 한도(−%d원)에 닿아 오늘(UTC)은 새로 사지 않는다. 그날 %+.0f원" % (self.p["daily_loss_cap_krw"], self.s["day_pnl"]), now, gap=0)
-        if not self.s["halted"] and self.over_total_cap():
-            self.s["halted"] = True
-            self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
+        if day_over:
+            self.alert("day_halt", "그날 손실 한도(−%d원)에 닿아 새로 사지 않는다. 그날 %+.0f원. 다음 아침 9시(KST)부터 다시 산다" % (self.p["daily_loss_cap_krw"], self.s["day_pnl"]), now, gap=0)
+        if all_over:
             self.alert("halt", "누적 손실 한도(−%d원)에 닿아 멈췄다. 누적 %+.0f원. 다시 하려면 --reset-halt" % (self.p["loss_cap_krw"], self.s["cum_pnl"]), now, gap=0)
 
     # ---------------------------------------------------------------- 결과 모르는 주문
@@ -403,9 +440,11 @@ class LiveTrader(object):
             x = pos.get("x") or p                                           # 살 때의 나오는 규칙(12/22 전의 포지션에는 없다)
             q = quotes.get(m)
             if not q:
-                if now - pos["t_in"] > x["hold_sec"] + 300:
-                    self.alert("noquote_" + m, "%s 시세를 못 읽어 나오지 못하고 있다" % m, now)
+                blind = now - pos.setdefault("t_quote", now)
+                if blind > NOQUOTE_SEC:
+                    self.alert("noquote_" + m, "%s 호가를 %d분째 못 읽는다 — 그동안은 값이 어떻게 움직여도 팔지 못한다. 읽히면 규칙대로 판다" % (m, blind // 60), now)
                 continue
+            pos["t_quote"] = now
             bb = q[0]
             why = pos.get("exiting") or exit_reason(bb, pos["entry"], now - pos["t_in"], x)
             if why is None:
@@ -422,7 +461,7 @@ class LiveTrader(object):
             if vol * bb < hx.MIN_ORDER_KRW:
                 first = not pos.get("stuck")
                 pos["stuck"] = True
-                self.save()
+                self.keep(now)
                 self.alert("stuck_" + m, "%s 를 지금 팔 수 없다(%.8g × %s < 5,000원) — 읽기마다 다시 본다. 계속되면 앱에서 정리한 뒤 --forget-live %s" % (
                     m, vol, bb, m), now, gap=0 if first else ALERT_GAP_SEC)
                 continue
@@ -440,18 +479,20 @@ class LiveTrader(object):
                     break
                 continue
             bb, ba = quotes[m][0], quotes[m][1]
-            self.s["day_entries"] += 1
             sig = {k: round(float(sc[k]), 4) for k in ("score", "r_bid", "r_ask", "r_share", "m15", "h4", "btc24") if k in sc}
             self.send(now, m, "bid", krw=self.p["order_krw"], info={
                 "sig": sig, "bb": bb, "ba": ba, "ver": self.ver, "x": {k: self.p[k] for k in ("target", "stop", "hold_sec")}})
 
     def step(self, now, quotes, cands):
         self.roll_day(now)
-        self.settle(now, quotes)
+        try:
+            self.settle(now, quotes)
+        except Exception as exc:                                        # 한 주문의 확인이 탈 나도 다른 것을 파는 일은 한다(그 주문이 남아 있는 동안은 사지 않는다)
+            self.alert("settle", "앞 주문을 확인하는 중 오류(%s) — 그동안 새로 사지 않는다. 다른 들고 있는 것은 판다" % type(exc).__name__, now)
         self.exits(now, quotes)
         if cands is not None:
             self.entries(now, quotes, cands)
-        self.save()
+        self.keep(now)
 
     def startup(self, now):
         """다시 띄웠을 때: 결과 모르는 주문부터 조회하고, 열린 포지션 수량을 계좌와 대조한다(고치지 않고 알린다)."""
@@ -465,7 +506,7 @@ class LiveTrader(object):
                 break
             if cbal + clock < pos["qty"] * 0.999:
                 self.alert("reconcile_" + m, "%s 장부 %.8g 인데 계좌에 %.8g 뿐이다 — 밖에서 팔렸는지 확인" % (m, pos["qty"], cbal + clock), now, gap=0)
-        self.save()
+        self.keep(now)
         self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · 그날 −%d원 · 누적 −%d원 멈춤 · 누적 %+.0f원 · 열린 것 %d" % (
             self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], self.p["daily_loss_cap_krw"], self.p["loss_cap_krw"],
             self.s["cum_pnl"], len(self.s["pos"])))
@@ -511,7 +552,7 @@ def reset_halt(state_dir, now=None):
 def forget(state_dir, market, got, now=None):
     """사람이 앱에서 정리한 포지션을 장부에서 뺀다(주문은 내지 않는다). → 장부 줄(dict) 또는 None(그 종목이 장부에 없음).
     got = 앱에서 팔아 받은 원화(모르면 0): 손익(got − cost)을 적는 날(UTC) · 누적에 더한다.
-    got 이 0 이상의 수가 아니거나 그 종목에 결과 모르는 주문이 있으면 ValueError — 아무것도 바꾸지 않는다."""
+    got 이 0 이상의 수가 아니거나, 그 종목에 결과 모르는 주문이 있거나, 팔 수 있는 것(stuck 도 아니고 거래소에 없던 주문도 없음)이면 ValueError — 아무것도 바꾸지 않는다."""
     now = now or time.time()
     if got is None or not (math.isfinite(got) and got >= 0):
         raise ValueError("--got 에 앱에서 팔아 받은 원화를 0 이상의 수로 적어야 한다(모르면 0)")
@@ -522,6 +563,8 @@ def forget(state_dir, market, got, now=None):
     mine = [o for o in tr.unresolved().values() if o["m"] == market]
     if any(not confirmed_absent(o, now) for o in mine):
         raise ValueError("%s 에 결과 모르는 주문이 있다 — 시범을 켜 두면 조회로 정리된다. 그 뒤에 다시" % market)
+    if not (st["pos"][market].get("stuck") or mine):
+        raise ValueError("%s 는 '팔 수 없다' 고 알린 것이 아니다 — 시범이 규칙대로 판다. 앱에서 이미 팔았으면 그 알림이 온 뒤에 다시" % market)
     for o in mine:
         o["status"] = "absent"
     tr.roll_day(now)                                                    # 날이 바뀐 뒤에 적으면 오늘 손익으로 센다(그날 한도가 걸리게)

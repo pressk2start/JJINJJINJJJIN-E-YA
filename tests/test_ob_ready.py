@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scalp", "pilot"))
@@ -99,6 +100,32 @@ class Score(unittest.TestCase):
             rd.set_blind(path, False)
             with open(path, encoding="utf-8") as f:
                 self.assertFalse(ob.check_config(json.load(f))["blind_ok"])
+
+    def test_the_copy_used_at_the_next_start_changes_too(self):
+        """start_live.sh 는 score_all10.json 에서 설정을 다시 만든다: score.json 만 바꾸면 다음에 켤 때 되돌아간다."""
+        with tempfile.TemporaryDirectory() as td:
+            path, all10 = os.path.join(td, "score.json"), os.path.join(td, "score_all10.json")
+            write_rows(td, ["KRW-SANC"])
+            cfg, _ = rd.build_score(td, NOW, get=candles, sleep=lambda s: None)
+            for p in (path, all10):
+                ob.save_json(p, cfg)
+            rd.set_blind(path, True)
+            for p in (path, all10):
+                with open(p, encoding="utf-8") as f:
+                    self.assertIs(json.load(f)["pilot"]["blind_ok"], True)
+            with open(all10, "w", encoding="utf-8") as f:
+                f.write('{"pilot": {"x": 1}}')
+            with self.assertRaises(ValueError):                                                # 한 파일이 틀리면 어느 것도 바꾸지 않는다
+                rd.set_blind(path, False)
+            with open(path, encoding="utf-8") as f:
+                self.assertIs(json.load(f)["pilot"]["blind_ok"], True)
+            with mock.patch.object(rd, "build_score", lambda *a, **k: (dict(cfg, version="new"), [])), \
+                    mock.patch.dict(os.environ, {"OB_PILOT_STATE_DIR": td}), redirect_stdout(io.StringIO()):
+                self.assertEqual(rd.main(["score", "--force"]), 0)
+            for p in (path, all10):
+                with open(p, encoding="utf-8") as f:
+                    self.assertEqual(json.load(f)["version"], "new")
+                self.assertTrue(os.path.exists(p + ".bak"))
 
     def test_an_existing_file_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as td:
