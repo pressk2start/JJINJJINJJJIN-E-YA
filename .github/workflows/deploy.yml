@@ -44,7 +44,7 @@ jobs:
           echo "::error::이 워크플로는 main 에서만 실행한다 (지금: $GITHUB_REF)"
           exit 1
       - name: SSH (${{ inputs.action }})
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262   # v1.0.3 — 서버 열쇠를 건네는 곳이라 이름표가 아니라 번호로 고정한다
         env:
           ACTION: ${{ inputs.action }}
           SHA: ${{ inputs.sha }}

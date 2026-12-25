@@ -107,9 +107,10 @@ class OnTheServer(unittest.TestCase):
 
     def test_a_stopped_pilot_is_not_started(self):
         self.server("inactive", "inactive")
-        code, out = self.press()
-        self.assertEqual((code, self.restarts(), self.pilot("score.json")["order_krw"]), (0, [], 6000))
-        self.assertIn("켜지 않았다", out)
+        for _ in range(2):                                                    # 두 번째는 '이미 그 금액' 이어도 꺼져 있다고 알린다
+            code, out = self.press()
+            self.assertEqual((code, self.restarts(), self.pilot("score.json")["order_krw"]), (0, [], 6000))
+            self.assertIn("꺼져 있다(inactive). 켜지 않았다", out)
 
     def test_it_says_so_when_the_pilot_does_not_come_back(self):
         self.server("active", "failed")

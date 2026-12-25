@@ -196,6 +196,11 @@ class NothingElseReachesTheServer(unittest.TestCase):
             for word in banned:
                 self.assertNotIn(word, body, "%s: %s" % (path.name, word))
 
+    def test_the_step_that_gets_the_server_key_is_pinned_to_one_commit(self):
+        """이름표(v1.0.3)는 남이 옮길 수 있다 — 그러면 서버 열쇠를 다른 코드가 받는다."""
+        uses = [ln.split("uses:")[1].split("#")[0].strip() for path in sorted(WF.glob("*.yml")) for ln in path.read_text(encoding="utf-8").splitlines() if "ssh-action@" in ln]
+        self.assertEqual(uses, ["appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262"] * 2)
+
     def test_scheduled_workflows_commit_only_the_forward_folder(self):
         """Forward watch(매주)와 discover(매월)가 main 에 올리는 것은 scalp/research/forward 아래뿐이다."""
         for name in ("forward-watch.yml", "discover.yml"):
