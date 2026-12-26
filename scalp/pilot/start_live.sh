@@ -10,6 +10,7 @@
 #     적어 둔 것은 지우지 않고 평소를 낼 때 같이 쓴다. 기존 10종목의 12/24 ~ 1/13 은 급락 연구의 검증 구간이라 규칙 찾기에 쓰지 않는다.
 #  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
 #     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
+#     산 뒤 4시간의 값과 '다르게 팔았으면'(ob_paths.py, 사용자 12/27 "기록만 하자")은 실매매 프로그램이 주문을 다 낸 뒤에 적는다. 파는 법은 바꾸지 않는다.
 # 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대다).
 # 동시에 드는 종목은 1 → 3 (사용자 12/26: "종목 수도 여유 있게 늘리자". 3 은 코드가 허락하는 최대다).
 # 목표 · 손절 · 보유 시간, 한 번 금액 · 손실 한도는 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
@@ -53,7 +54,7 @@ back() {                                                             # 바꿔 �
 main() {
   local sha="${1:-}" only="${2:-}" count="${3:-60}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
   local base="$home/ob_pilot" state="$home/ob_pilot_state" units="${PILOT_UNITS:-/etc/systemd/system}" unit="ob-pilot-live.service" src out f was
-  local files="scalp/pilot/ob_live.py scalp/pilot/ob_pilot.py scalp/pilot/ob_ready.py scalp/pilot/crash_live.py trend/h3_executor.py"
+  local files="scalp/pilot/ob_live.py scalp/pilot/ob_pilot.py scalp/pilot/ob_paths.py scalp/pilot/ob_ready.py scalp/pilot/crash_live.py trend/h3_executor.py"
   [ "$only" = "all" ] && only=""
   [ -d "$base/trend" ] && [ -f "$state/score.json" ] || fail "예전 시범 파일이나 점수 설정이 없다"
   touch "$state/STOP" || fail "STOP 파일을 만들지 못했다"

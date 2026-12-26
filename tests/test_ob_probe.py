@@ -11,6 +11,7 @@ import time
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scalp" / "pilot"))
@@ -300,6 +301,139 @@ class PublicData(unittest.TestCase):
             self.assertIn(M, pr.markets)                                                     # 들락날락하는 종목은 10분 더 읽는다
             pr.follow(1781.0)
             self.assertEqual(pr.markets, ["KRW-HELD", "KRW-NEW"])
+
+
+class Flow(unittest.TestCase):
+    """4시간 따라간 것(ob_paths 의 whatif.jsonl)마다 그동안의 체결을 5초마다로 모은다."""
+    DAY = 86400.0 * 20000                                                                    # 09:00 KST
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.live, self.out = Path(self.td.name) / "live", Path(self.td.name) / "probe"
+        (self.live / "paths").mkdir(parents=True)
+        self.out.mkdir()
+        self.t0, self.now, self.urls, self.fail = self.DAY - 7200, self.DAY + 7260, [], None    # 산 뒤 두 시간에 날이 바뀐다
+        self.ticks = [self.tick(self.t0 + 10 * i, 1.0 + i % 3, "BID" if i % 2 else "ASK") for i in range(-300, 1447)]
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def tick(self, t, vol, side):
+        return {"timestamp": int(t * 1000), "trade_price": 100.0, "trade_volume": vol, "ask_bid": side, "sequential_id": int(t * 1000)}
+
+    def get(self, url):
+        if "/orderbook" in url:
+            return []
+        self.urls.append((self.now, url))
+        if self.fail:
+            raise self.fail
+        ago = int(url.split("days_ago=")[1][0]) if "days_ago=" in url else 0
+        cur = int(url.split("cursor=")[1]) if "cursor=" in url else 1 << 62
+        return [k for k in reversed(self.ticks) if k["timestamp"] // 86400000 == 20000 - ago and k["sequential_id"] < cur][:200]
+
+    def followed(self, *ids, t=None):
+        with open(self.live / "paths" / "whatif.jsonl", "a", encoding="utf-8") as f:
+            for i in ids:
+                f.write(json.dumps({"id": i, "kind": "signal", "m": M, "t": self.t0 if t is None else t, "out": {}}) + "\n")
+
+    def probe(self):
+        return pb.Probe(self.live, self.out, get=self.get, markets=[M])
+
+    def go(self, pr, sec=20.0):
+        end = self.now + sec
+        while self.now < end:
+            pr.step(self.now)
+            self.now = round(self.now + 0.05, 2)
+
+    def got(self, i, day="20241003"):
+        with gzip.open(self.out / "flow" / day / (i + ".json.gz"), "rt", encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_who_bought_and_who_sold_every_five_seconds(self):
+        self.ticks += [self.tick(self.t0 + 1, 5.0, "BID"), self.tick(self.t0 + 3, 2.0, "BID"), self.tick(self.t0 + 4.9, 7.0, "ASK")]
+        self.ticks.sort(key=lambda k: k["timestamp"])
+        self.followed("b1")
+        self.go(self.probe())
+        got = self.got("b1")
+        self.assertEqual((got["id"], got["m"], got["t"], got["full"], got["bin_sec"]), ("b1", M, self.t0, True, 5))
+        want = {2 * i: [100 * (1 + i % 3) * (i % 2), 100 * (1 + i % 3) * (1 - i % 2), i % 2, 1 - i % 2, 100 * (1 + i % 3) * (i % 2), 100 * (1 + i % 3) * (1 - i % 2)] for i in range(-180, 1441)}
+        want[0] = [700, 800, 2, 2, 500, 700]                                                 # 0초: 판 쪽 100원, 1초 · 3초: 산 쪽 500 · 200, 4.9초: 판 쪽 700
+        self.assertTrue([b[0] for b in got["bins"]] == sorted(want))                         # 산 때의 30분 앞부터 4시간 뒤까지, 날이 바뀐 앞의 것도
+        self.assertEqual([b for b in got["bins"] if b[1:] != want[b[0]]][:3], [])
+        times = [t for t, _u in self.urls]
+        self.assertGreaterEqual(min(b - a for a, b in zip(times, times[1:])), pb.FLOW_GAP - 1e-6)
+        self.assertLessEqual(len(times), 12)
+        n = len(times)
+        self.go(self.probe())                                                                # 다시 띄워도 이미 모은 것은 또 받지 않는다
+        self.assertEqual(len(self.urls), n)
+
+    def test_only_what_ended_within_a_day_and_only_whole_lines(self):
+        self.followed("old", t=self.now - 86400 - 14401)
+        self.followed("b1")
+        pr = self.probe()
+        with open(self.live / "paths" / "whatif.jsonl", "a", encoding="utf-8") as f:
+            f.write('{"id": "b2", "m": "%s", ' % M)                                          # 아직 적는 중이다
+        self.go(pr)
+        self.assertEqual(sorted(p.name for p in self.out.rglob("flow/*/*")), ["b1.json.gz"])
+        with open(self.live / "paths" / "whatif.jsonl", "a", encoding="utf-8") as f:
+            f.write('"t": %r}\n' % self.t0)
+        self.go(pr, 100)
+        self.assertEqual(sorted(p.name for p in self.out.rglob("flow/*/*")), ["b1.json.gz", "b2.json.gz"])
+
+    def test_a_long_list_is_read_only_near_its_end(self):
+        self.followed(*("x%05d" % i for i in range(30000)))                                  # 2.6MB
+        pr = self.probe()
+        pr.step(self.now)
+        self.assertTrue(20000 < len(pr.jobs) < 28000)
+        self.assertEqual(pr.jobs[-1]["id"], "x29999")
+
+    def test_a_busy_exchange_makes_it_rest_and_go_on(self):
+        self.followed("b1")
+        pr = self.probe()
+        self.go(pr, 1.2)
+        self.fail = urllib.error.HTTPError("u", 429, "Too Many Requests", {}, None)
+        self.go(pr, 1.0)
+        n, at, self.fail = len(self.urls), self.urls[-1][0], None
+        self.go(pr, 90)
+        self.assertGreaterEqual(self.urls[n][0] - at, 60)
+        self.assertEqual((self.got("b1")["full"], len(self.got("b1")["bins"])), (True, 1621))
+
+    def test_a_delisted_coin_a_full_disk_and_an_odd_answer(self):
+        self.followed("b1")
+        pr = self.probe()
+        self.go(pr, 1.2)
+        self.fail = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        self.go(pr, 5.0)
+        self.assertFalse(self.got("b1")["full"])                                             # 받은 데까지만
+        self.fail = None
+        with mock.patch.object(pb.shutil, "disk_usage", lambda p: mock.Mock(free=5e8)):
+            self.followed("b2")
+            self.go(pr, 100)
+        self.assertIsNone(pr.job)
+        self.assertFalse(self.out.joinpath("flow", "20241003", "b2.json.gz").exists())
+        self.followed("b3")
+        self.ticks[-1]["trade_price"] = None
+        with mock.patch("builtins.print") as said:
+            self.go(pr, 70)
+        self.assertTrue(any("체결을 모으지 못함" in str(c) for c in said.call_args_list))
+        self.assertGreater(pr.next_book, self.now - 5)                                       # 호가는 이어서 읽는다
+
+    def test_a_trade_always_comes_first(self):
+        self.followed("b1")
+        pr = self.probe()
+        pr.fast_until = self.now + 30                                                        # 주문이 오가는 중이다
+        self.go(pr, 29)
+        self.assertEqual(self.urls, [])
+        self.go(pr, 5)
+        self.assertGreater(len(self.urls), 0)
+
+    def test_old_ones_are_removed(self):
+        for name, days in (("raw", (30, 31)), ("flow", (90, 91))):
+            for d in days:
+                (self.out / name / ob.utc_day(self.now - d * 86400).replace("-", "")).mkdir(parents=True)
+        self.probe().prune(self.now)
+        self.assertEqual([[p.name for p in (self.out / name).iterdir()] for name in ("raw", "flow")],
+                         [[ob.utc_day(self.now - d * 86400).replace("-", "")] for d in (30, 90)])
 
 
 class CannotOrder(unittest.TestCase):

@@ -10,7 +10,11 @@
   만약   산 뒤 목표 값에 지정가 매도를 걸어 뒀다면 / 매수 1호가에 걸어 60초를 기다렸다면 — 그 값을 '지나간' 체결이 있을 때만 됐다고 본다(줄 맨 뒤)
   가상   같은 신호의 그림자 장부(taker) 손익과의 차이
 
-파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치)
+4시간 동안 따라간 것마다(ob_paths.py — 산 것과 사지 못한 신호) 적는 것
+  체결   그 앞 30분부터 4시간 뒤까지의 체결을 5초마다 [칸, 산 쪽 금액, 판 쪽 금액, 건수 둘, 가장 큰 것 둘] 로. 호가만으로는 누가 급하게 샀고 팔았는지 모른다.
+         업비트가 지난 체결을 며칠만 주므로 끝나면 곧 받아 둔다(사용자 12/27 "나중에 충분히 검토가 가능하게 다방면으로")
+
+파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치)
   python3 ob_probe.py            탐지(서비스 ob-probe)
   python3 ob_probe.py --report   모은 것의 요약
 종목의 방향이나 신호의 좋고 나쁨은 여기서 따지지 않는다. 집행 비용만 잰다.
@@ -40,6 +44,8 @@ DEPTH, THIN_DEPTH = 15, 5                       # 주문 앞뒤 20초는 15단, 
 MAX_PAGES = 40                                  # 체결 500개씩
 DAYS_BACK = 2                                   # 체결을 이만큼 앞날까지 받는다(보유는 길어야 몇 시간이라 넉넉하다)
 KEEP_DAYS, MIN_FREE_MB = 30, 1000
+FLOW_FROM, FLOW_TO, FLOW_BIN = -1800, 14400, 5  # 체결 모으기: 산 때부터 센 초의 처음과 끝, 한 칸의 길이
+FLOW_GAP, FLOW_PAGES, FLOW_KEEP = 0.5, 400, 90  # 한 쪽마다 쉬는 초(업비트는 1초에 10번까지 준다), 많아야 몇 쪽, 며칠 두나
 NEAR_KEEP = 600                                 # 직전 조건에서 벗어난 종목도 이만큼은 더 읽는다
 TOL = 1e-9
 DONE = ("done", "rejected", "absent")
@@ -253,6 +259,23 @@ def count_fails(ledger):
     return out
 
 
+def new_rows(path, at):
+    """파일의 at 바이트 뒤에 새로 적힌 줄들 → (줄들, 다음에 볼 자리). 쓰다 만 끝줄은 다음에."""
+    size = os.path.getsize(path) if os.path.exists(path) else 0
+    if size <= at:
+        return [], size
+    with open(path, "rb") as f:
+        f.seek(at)
+        text = f.read(size - at)
+    text, out = text[:text.rfind(b"\n") + 1], []
+    for line in text.splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out, at + len(text)
+
+
 class Watcher(threading.Thread):
     """상태 파일이 바뀔 때마다 (바뀐 시각, 내용)을 줄에 넣는다. ob_live 는 주문을 보내기 바로 앞에 상태를 저장하므로 그 시각이 곧 보낸 시각이다."""
 
@@ -287,6 +310,8 @@ class Probe(object):
         self.lag = deque(maxlen=300)                                 # 받은 시각 − 거래소 시각(ms): 시계 차이 + 오는 시간
         self.errors, self.gone = 0, False                            # gone = 없는 종목이 끼어 답을 못 받았다
         self.near = {}                                               # {종목: 직전 조건에 마지막으로 맞은 때}
+        self.jobs, self.job, self.next_flow, done = deque(), None, 0.0, self.live / "paths" / "whatif.jsonl"      # 체결을 모을 것들, 지금 모으는 것
+        self.jobs_at = max(0, done.stat().st_size - 2000000) if done.exists() else 0   # 여기부터 읽는다. 끝의 2MB 면 하루치가 넘는다
 
     def follow(self, now):
         """지금 직전 조건에 맞아 곧 살 수 있는 종목(ob_pilot 이 1분마다 적는다)을 미리 읽어 둔다 — 사기 전 1분의 호가도 남기려고.
@@ -365,24 +390,62 @@ class Probe(object):
                 if tr["m"] == m and (tr["t_end"] is None or recv <= tr["t_end"] + POST_SEC):
                     tr["snaps"].append(snap)
 
-    def pull_ticks(self, tr, now):
-        """끝난 매매의 체결을 한 번에 한 쪽씩 뒤로 받는다. 다 받았으면 True.
+    def page(self, tr, now):
+        """체결 한 쪽을 뒤로 받는다 → 체결들. [] = 그 앞은 없다. None = 이번에는 없다(못 받았거나, 하루 앞으로 넘어갔다).
         업비트는 한 번에 하루(UTC) 안의 체결만 준다: 그날 것이 끝나면 빈 답이 온다 → 하루 앞(days_ago)으로 넘어간다(09:00 KST 를 걸친 매매, 2026-12-26 확인)."""
-        since = min(o["t_sig"] for o in tr["orders"].values()) - PRE_SEC
         got = self.fetch("/trades/ticks?market=%s&count=500%s%s" % (
             tr["m"], "&days_ago=%d" % tr["ago"] if tr["ago"] else "", "&cursor=%d" % tr["cursor"] if tr["cursor"] else ""), now)
         tr["pages"] += 1
         if got:
             tr["cursor"] = got[-1]["sequential_id"]
-            tr["ticks"] += [[k["timestamp"] / 1000.0, k["trade_price"], k["trade_volume"], k["ask_bid"], k["sequential_id"]] for k in got]
-            tr["ticks_full"] = tr["ticks"][-1][0] <= since
         elif got == [] and tr["ago"] < DAYS_BACK:                       # 그날 것이 끝났다(09:00 직후라 오늘 체결이 아직 없을 때도)
             tr["ago"], tr["cursor"] = tr["ago"] + 1, None
-            return False
+            return None
+        return got
+
+    def pull_ticks(self, tr, now):
+        """끝난 매매의 체결을 한 번에 한 쪽씩 뒤로 받는다. 다 받았으면 True."""
+        since = min(o["t_sig"] for o in tr["orders"].values()) - PRE_SEC
+        got = self.page(tr, now)
+        if got:
+            tr["ticks"] += [[k["timestamp"] / 1000.0, k["trade_price"], k["trade_volume"], k["ask_bid"], k["sequential_id"]] for k in got]
+            tr["ticks_full"] = tr["ticks"][-1][0] <= since
         if tr["ticks_full"] or got == [] or tr["pages"] >= MAX_PAGES:
             tr["ticks"] = sorted((k for k in tr["ticks"] if since <= k[0] <= tr["t_end"] + POST_SEC), key=lambda k: k[4])
             return True
         return False
+
+    def flow_file(self, r):
+        return self.out / "flow" / ob.utc_day(r["t"]).replace("-", "") / (r["id"] + ".json.gz")
+
+    def flow(self, now):
+        """4시간이 끝난 것(ob_paths 의 whatif.jsonl)마다 그동안의 체결을 한 쪽씩 받아 모은다. 하루 넘게 밀린 것은 받지 않는다(지금부터 거꾸로 받아야 해서 너무 많다)."""
+        if now < self.next_flow:
+            return
+        self.next_flow = now + FLOW_GAP
+        if self.job is None:
+            rows, self.jobs_at = new_rows(self.live / "paths" / "whatif.jsonl", self.jobs_at)
+            self.jobs += [r for r in rows if r["t"] + FLOW_TO > now - 86400 and not self.flow_file(r).exists()]
+            if not self.jobs:
+                self.next_flow = now + 60
+                return
+            r = self.jobs.popleft()
+            self.job = {"id": r["id"], "m": r["m"], "t": r["t"], "bins": {}, "full": False, "cursor": None, "ago": 0, "pages": 0}
+        j = self.job
+        got = self.page(j, now)
+        for k in got or ():
+            sec, i, won = k["timestamp"] / 1000.0 - j["t"], 0 if k["ask_bid"] == "BID" else 1, k["trade_price"] * k["trade_volume"]
+            if FLOW_FROM <= sec <= FLOW_TO:
+                b = j["bins"].setdefault(int(sec // FLOW_BIN), [0.0, 0.0, 0, 0, 0.0, 0.0])
+                b[i], b[2 + i], b[4 + i] = b[i] + won, b[2 + i] + 1, max(b[4 + i], won)
+        if got:
+            j["full"] = got[-1]["timestamp"] / 1000.0 - j["t"] <= FLOW_FROM
+        if j["full"] or got == [] or (got is None and self.gone) or j["pages"] >= FLOW_PAGES:      # gone = 거래가 끝난 종목
+            self.job, path = None, self.flow_file(j)
+            if shutil.disk_usage(self.out).free >= MIN_FREE_MB * 1e6:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with gzip.open(path, "wt", encoding="utf-8") as f:
+                    json.dump({"id": j["id"], "m": j["m"], "t": j["t"], "full": j["full"], "bin_sec": FLOW_BIN, "bins": [[k] + [round(v) for v in b] for k, b in sorted(j["bins"].items())]}, f)
 
     # ---------------------------------------------------------------- 마무리
     def finish(self, tr, now):
@@ -408,13 +471,14 @@ class Probe(object):
         print("[ob_probe] " + json.dumps(row, ensure_ascii=False), flush=True)
 
     def prune(self, now):
-        cut = ob.utc_day(now - KEEP_DAYS * 86400).replace("-", "")
-        for d in (self.out / "raw").glob("[0-9]*"):
-            if d.name < cut:
-                shutil.rmtree(d, ignore_errors=True)
+        for name, days in (("raw", KEEP_DAYS), ("flow", FLOW_KEEP)):
+            cut = ob.utc_day(now - days * 86400).replace("-", "")
+            for d in (self.out / name).glob("[0-9]*"):
+                if d.name < cut:
+                    shutil.rmtree(d, ignore_errors=True)
 
     def step(self, now):
-        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다."""
+        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다. 그럴 일이 없으면 4시간 경로의 체결을 한 쪽 받는다."""
         if now < self.quiet_until:
             return
         if self.gone:                                                # 하나라도 없는 종목이 끼면 전부 못 읽는다 → 지금 있는 것만 남긴다
@@ -434,7 +498,13 @@ class Probe(object):
                         self.finish(tr, now)
                     except Exception as exc:                         # 한 건의 계산 실패가 탐지를 멈추지 않는다
                         print("[ob_probe] ✗ %s 를 적지 못함: %s %s" % (tr["id"], type(exc).__name__, exc), flush=True)
-                break
+                return
+        if now >= max(self.fast_until, self.quiet_until):
+            try:
+                self.flow(now)
+            except Exception as exc:
+                self.job, self.next_flow = None, now + 60
+                print("[ob_probe] ✗ 체결을 모으지 못함: %s %s" % (type(exc).__name__, exc), flush=True)
 
 
 def main(argv=None):
