@@ -167,8 +167,8 @@ class Daily(unittest.TestCase):
         self.assertFalse(os.path.exists(OD.OUT))
         self.assertEqual(len(self.sent), 1)
         # 시간이 모자라면 그 사실을 알리고, 계산한 지표는 남긴다
-        code, _ = self.run_daily("--time-min", "0.02")
-        self.assertIn("끝나지 않았습니다", self.sent[-1][1])
+        code, out = self.run_daily("--time-min", "0.02")
+        self.assertIn("끝나지 않았습니다", self.sent[-1][1], out)       # 12/26 자동 검사에서 한 번 ValueError 로 나왔다(143번 되풀이해도 안 나옴) — 다음에는 까닭이 남게
         self.assertTrue(os.path.isdir(os.path.join(OD.OUT, "feat")))
 
     def test_one_clip_over_the_memory_cap_is_skipped_not_fatal(self):
