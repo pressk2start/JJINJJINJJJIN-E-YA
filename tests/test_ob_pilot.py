@@ -192,6 +192,7 @@ class Config(unittest.TestCase):
                     {"pilot": {"fade_sec": True}},
                     {"pilot": {"fade_min": 0.001}},                                                        # 수수료만큼만 올라서는 남는 것이 없다
                     {"pilot": {"fade_gap": 0}},                                                            # 꼭대기에 닿자마자 팔게 된다
+                    {"pilot": {"fade_gap": 0.3}}, {"pilot": {"fade_min": 0.2}},                            # 0.3% 를 0.3 으로 적었다 → 꺾여도 팔지 않게 된다
                     {"pilot": {"fade_gap": float("nan")}},
                     {"fit": {"value": 1e9}},                                                               # 모르는 조건을 조용히 지나치지 않는다
                     {"fit": {"range": 0}},
@@ -469,11 +470,11 @@ class Turn(unittest.TestCase):
         self.assertIsNone(self.why(100.49, still=9999))                                                    # 얇은 이익(+0.2 ~ 0.5%)에 가만히 있는 것은 팔지 않는다
         self.assertIsNone(self.why(100.5, still=9999, strong=True))
 
-    def test_strength_is_left_alone_until_half_of_the_gain_is_gone(self):
-        for top, sold, kept in ((104.0, 102.0, 102.01), (102.0, 100.7, 101.01), (101.0, 100.39, 100.4)):   # 절반, 또는 꼭대기에서 0.6% — 더 멀리 내려온 쪽
-            self.assertIsNone(self.why(kept, top, strong=True))
-            self.assertEqual(self.why(sold, top, strong=True), "turn")
-            self.assertEqual(self.why(kept, top), "turn")                                                  # 힘이 빠져 있었으면 벌써 팔았다
+    def test_strength_is_left_alone_however_far_it_came_down(self):
+        """지금 다시 골라도 살 종목을 팔면 1분 안에 도로 사면서 왕복 비용만 낸다(처음 판은 번 것의 절반을 돌려주면 팔았다)."""
+        for bb, top in ((103.5, 104.0), (102.0, 104.0), (100.3, 104.0), (100.7, 102.0)):
+            self.assertIsNone(self.why(bb, top, strong=True))
+            self.assertEqual(self.why(bb, top), "turn")                                                    # 힘이 빠진 분에 바로 판다
 
     def test_the_old_exits_and_it_is_off_unless_asked(self):
         for strong in (False, True):
@@ -488,11 +489,29 @@ class Turn(unittest.TestCase):
         p = ob.Pilot(dict(PARAMS), {m: MC for m in ms if m != "KRW-OLD"}, ms)                              # OLD 는 오늘 목록에서 빠졌다
         t = warm(p, ms[:3])                                                                                # NEW 는 막 들어와 아직 값이 없다
         p.on_poll(t, {**signal_quotes(ms, t), "KRW-BBB": quote(100.0, 101.0, acc=5000.0)})
-        self.assertEqual((p.strong, [m for m, _ in p.last_cands]), ({"KRW-AAA"}, ["KRW-AAA"]))
-        p.on_poll(t + 5, {})
-        self.assertEqual(p.strong, {"KRW-AAA"})                                                            # 분마다 다시 본다
-        p.on_poll(t + 60, {})
-        self.assertEqual(p.strong, set())                                                                  # 호가를 못 읽은 분은 힘이 없는 것으로 본다
+        self.assertEqual((p.strong(t), [m for m, _ in p.last_cands]), ({"KRW-AAA"}, ["KRW-AAA"]))
+        p.on_poll(t + 60, {"KRW-AAA": quote(100.0, 101.0, acc=5000.0)})
+        self.assertEqual(p.strong(t + 60), set())                                                          # 분마다 다시 본다
+
+    def test_a_missed_read_is_not_lost_strength(self):
+        """현재가를 한 번 못 읽으면 그 분의 값이 없다. 그것을 '힘이 빠졌다' 로 보면 잘 가던 종목을 판다(검토에서 찾음, 12/26)."""
+        p = ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ["KRW-AAA"])
+        t = warm(p, ["KRW-AAA"])
+        p.on_poll(t, signal_quotes(["KRW-AAA"], t))
+        for k in range(1, 6):
+            p.on_poll(t + 60 * k, {"KRW-AAA": dict(signal_quotes(["KRW-AAA"], t)["KRW-AAA"], acc=None)})
+            self.assertEqual((p.decided, p.last_cands, p.strong(t + 60 * k)), (True, [], {"KRW-AAA"}))     # 새로 사지는 않는다
+        self.assertEqual(p.strong(t + ob.STRONG_SEC + 1), set())                                           # 계속 못 내면 힘이 없는 것으로 본다
+
+    def test_a_book_holds_through_missed_reads_and_lets_go_after_five_minutes(self):
+        p, m = ob.Pilot(dict(self.P), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker"), ["KRW-AAA"]
+        t = t0 = warm(p, m)
+        p.on_poll(t, signal_quotes(m, t, ba=100.1))
+        got = []
+        while not got:                                                                                     # 꼭대기 101.5 에서 0.5% 밀린 채 현재가를 계속 못 읽는다
+            t += 5
+            got = p.on_poll(t, {"KRW-AAA": quote(101.5 if t == t0 + 5 else 101.0, 101.6, acc=None)})[0]
+        self.assertEqual((got[0]["why"], got[0]["px_out"], t - t0), ("turn", 101.0, ob.STRONG_SEC + 5))
 
     def test_a_book_follows_the_peak_and_buys_the_next_signal_at_once(self):
         p, m = ob.Pilot(dict(self.P), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker"), ["KRW-AAA"]
@@ -624,12 +643,12 @@ class Recent(unittest.TestCase):
             t += 5
             self.poll(p, t, dict.fromkeys(ms, 2e9))
         ev, rows = self.poll(p, self.MID, {"KRW-AAA": 2e9, "KRW-BBB": 9e8}, signal=True)
-        self.assertEqual(([e["m"] for e in ev], p.near, p.s["near"], p.strong), (["KRW-AAA"], ["KRW-AAA"], ["KRW-AAA"], {"KRW-AAA"}))      # BBB 도 신호는 켜졌지만 거래가 적다
+        self.assertEqual(([e["m"] for e in ev], p.near, p.s["near"], p.strong(t)), (["KRW-AAA"], ["KRW-AAA"], ["KRW-AAA"], {"KRW-AAA"}))      # BBB 도 신호는 켜졌지만 거래가 적다
         self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA"])                                        # 실주문에 넘기는 것도 같다
         for i in range(1, 24):
             self.poll(p, self.MID + 5 * i, {"KRW-AAA": 2e9, "KRW-BBB": 9e8})
         ev, rows = self.poll(p, self.MID + 120, {"KRW-AAA": 9e8, "KRW-BBB": 2e9}, signal=True)             # 2분 뒤 둘이 바뀌었다
-        self.assertEqual(([e["m"] for e in ev], p.near, p.strong), (["KRW-BBB"], ["KRW-BBB"], {"KRW-BBB"}))
+        self.assertEqual(([e["m"] for e in ev], p.near, p.strong(t)), (["KRW-BBB"], ["KRW-BBB"], {"KRW-BBB"}))
         self.assertEqual([(r["m"], "score" in r) for r in rows], [("KRW-BBB", True)])
 
     def test_nothing_is_reset_at_nine(self):

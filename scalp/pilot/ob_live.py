@@ -18,7 +18,7 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   hold_sec 이 지나면 시장가로 판다. fade_sec 을 켜면 목표에서 파는 대신 꼭대기를 따라가다 꺾이면 판다(ob_pilot 맨 위 4).
 
   꺾여서 판 것은, 그대로 들고 있었으면 원래 규칙(목표 · 손절 · 시간)으로 얼마에 팔렸을지를 호가로 끝까지 따라가 장부에 적는다(if_held).
-  들고 있는 동안 이미 목표에 닿았던 것은 그때의 값으로 견준다. 새로 사는 것은 막지 않는다. 꼭대기를 따라가는 것이 나은지를 이 짝으로 안다 —
+  들고 있는 동안 이미 목표에 닿았던 것은 (그 뒤 손절 · 시간으로 나왔어도) 그때의 값으로 견준다. 새로 사는 것은 막지 않는다. 꼭대기를 따라가는 것이 나은지를 이 짝으로 안다 —
   합을 아침 한 줄과 --status 에 적는다.
 
 사지 않는 때 (하나라도)
@@ -103,11 +103,9 @@ def exit_reason(bb, entry, held_sec, p, top=0.0, still_sec=0.0, strong=False):
         return "stop"
     if held_sec >= p["hold_sec"]:
         return "time"
-    if turn and bb >= entry * (1 + p["fade_min"]) * (1 - TOL):
+    if turn and not strong and bb >= entry * (1 + p["fade_min"]) * (1 - TOL):
         gap = p.get("fade_gap", 0.003)
-        line = min(top * (1 - 2 * gap), (top + entry) / 2) if strong else top * (1 - gap)
-        flat = not strong and still_sec >= turn and bb >= entry * (1 + p["fade_min"] + gap) * (1 - TOL)
-        if flat or bb <= line * (1 + TOL):
+        if bb <= top * (1 - gap) * (1 + TOL) or (still_sec >= turn and bb >= entry * (1 + p["fade_min"] + gap) * (1 - TOL)):
             return "turn"
     return None
 
@@ -129,7 +127,7 @@ def confirmed_absent(rec, now):
 def new_state():
     return {"version": 1, "pos": {}, "orders": {}, "seq": 0, "cum_pnl": 0.0, "cum_base": 0.0, "halted": False, "day": "", "day_pnl": 0.0,
             "day_entries": 0, "day_halted": "", "alerts": {}, "skips": {}, "n_buys": 0, "n_sells": 0,
-            "ghosts": {}, "turn": {"n": 0, "real": 0.0, "held": 0.0}}       # 꺾여서 판 것: 따라가는 중인 것, 끝난 것의 합(실제 · 그대로 뒀으면)
+            "ghosts": {}, "turn": {"n": 0, "real": 0.0, "held": 0.0}}       # 꼭대기를 따라간 것: 견주는 중인 것, 끝난 것의 합(실제 · 예전 규칙이면)
 
 
 def load_state(state_dir):
@@ -388,7 +386,7 @@ class LiveTrader(object):
         if info.get("why") == "turn" or pos.get("hit"):
             x = pos.get("x") or self.p
             self.s["ghosts"][oid] = {"m": m, "entry": pos["entry"], "t_in": pos["t_in"], "x": {k: x[k] for k in ("target", "stop", "hold_sec")},
-                                     "qty": vol, "cost": cost_part, "pnl": pnl, "hit": pos.get("hit")}
+                                     "qty": vol, "cost": cost_part, "pnl": pnl, "hit": pos.get("hit"), "why": info.get("why"), "ver": pos.get("ver", self.ver)}
         day_over = self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"] and self.s["day_halted"] != self.s["day"]
         if day_over:
             self.s["day_halted"] = self.s["day"]
@@ -468,7 +466,7 @@ class LiveTrader(object):
             bb = q[0]
             if bb > pos.get("top", 0.0):
                 pos["top"], pos["t_top"] = bb, now
-            if x.get("fade_sec") and "hit" not in pos and bb >= pos["entry"] * (1 + x["target"]) * (1 - TOL):
+            if x.get("fade_sec") and "hit" not in pos and not pos.get("exiting") and bb >= pos["entry"] * (1 + x["target"]) * (1 - TOL):
                 pos["hit"] = [now, bb]                                      # 꺾이면 팔기를 쓰지 않았으면 여기서 팔렸다(견줄 때만 쓴다)
             why = pos.get("exiting") or exit_reason(bb, pos["entry"], now - pos["t_in"], x, pos["top"], now - pos["t_top"], m in strong)
             if why is None:
@@ -508,7 +506,8 @@ class LiveTrader(object):
             pnl, f = g["qty"] * bb * (1 - hx.FEE) - g["cost"], self.s["turn"]
             if "hit" in g:                                                  # 없으면 12/26 밤까지의 규칙(식음)으로 판 것이다 — 장부에만 적고 합에는 넣지 않는다
                 f["n"], f["real"], f["held"] = f["n"] + 1, f["real"] + g["pnl"], f["held"] + pnl
-            self.log({"ev": "if_held", "m": g["m"], "t": now, "id": oid, "why": why, "pnl_krw": round(pnl, 2), "real_krw": round(g["pnl"], 2), "hold_sec": round(held, 1)})
+            self.log({"ev": "if_held", "m": g["m"], "t": now, "id": oid, "why": why, "pnl_krw": round(pnl, 2), "real_krw": round(g["pnl"], 2), "hold_sec": round(held, 1),
+                      "sold": g.get("why", "fade"), "ver": g.get("ver", "")})   # sold = 실제로 나온 까닭, ver = 살 때의 설정(12/26 밤 전에 판 것에는 적혀 있지 않다)
 
     def entries(self, now, quotes, cands):
         if not cands:
@@ -557,9 +556,9 @@ class LiveTrader(object):
 
 
 def turn_text(s):
-    """꺾여서 판 것과, 그대로 들고 있었으면 어땠을지의 합. 아직 없으면 빈 글."""
+    """꼭대기를 따라간 것(꺾여서 판 것 + 목표를 지나 따라가다 손절 · 시간으로 나온 것)과, 예전 규칙이면 어땠을지의 합. 아직 없으면 빈 글."""
     f = s["turn"]
-    return " · 지금까지 꺾여서 판 것 %d번 %+.0f원(예전처럼 목표나 손절까지 뒀으면 %+.0f원)" % (f["n"], f["real"], f["held"]) if f["n"] else ""
+    return " · 지금까지 꼭대기를 따라간 것 %d번 %+.0f원(예전처럼 목표나 손절에 팔았으면 %+.0f원)" % (f["n"], f["real"], f["held"]) if f["n"] else ""
 
 
 # ---------------------------------------------------------------- 만들기 · 사람이 쓰는 것

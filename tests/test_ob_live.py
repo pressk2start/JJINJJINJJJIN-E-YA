@@ -940,20 +940,21 @@ class Turn(Base):
     def test_strength_is_left_alone_and_checked_again_every_time(self):
         tr = self.make()
         self.buy(tr)
-        t = self.path(tr, 101.5, 101.0, 100.9, strong=("KRW-AAA",))                         # 0.6% 밀렸지만 힘이 붙어 있고 번 것의 절반은 남았다
+        t = self.path(tr, 101.5, 101.0, 100.4, strong=("KRW-AAA",))                         # 1.1% 밀렸지만 힘이 붙어 있다
         self.assertEqual(self.sells(), [])
         t = self.path(tr, 102.0, 103.0, 102.5, t=t, strong=("KRW-AAA",))                    # 다시 오른다
         self.assertEqual(self.sells(), [])
         self.go(tr, t, 102.5)                                                               # 힘이 빠졌다 → 이미 꼭대기에서 0.3% 넘게 내려와 있으니 지금 값에 판다
         self.assertEqual(self.sells(), ["turn"])
 
-    def test_strength_does_not_keep_a_coin_that_gave_back_half(self):
+    def test_strength_does_not_hold_back_the_stop_or_the_time(self):
         tr = self.make()
         self.buy(tr)
-        self.path(tr, 104.1, 102.2, strong=("KRW-AAA",))
-        self.assertEqual(self.sells(), [])
-        self.path(tr, 102.1, t=1015.0, strong=("KRW-AAA",))
-        self.assertEqual(self.sells(), ["turn"])
+        self.path(tr, 104.1, 98.0, strong=("KRW-AAA",))
+        self.assertEqual(self.sells(), ["stop"])
+        self.buy(tr, 2000.0)
+        self.path(tr, 104.1, t=2000.0 + 14400, strong=("KRW-AAA",))
+        self.assertEqual(self.sells(), ["stop", "time"])
 
     def test_ten_minutes_without_a_new_high_count_from_the_last_high(self):
         tr = self.make()
@@ -984,9 +985,20 @@ class Turn(Base):
         self.path(tr, 102.4, 97.0)
         self.assertEqual(self.sells(), ["stop"])
         row, = [e for e in self.ledger() if e["ev"] == "if_held"]
-        self.assertEqual((row["why"], row["real_krw"]), ("target", round(tr.s["cum_pnl"], 2)))
+        self.assertEqual((row["why"], row["real_krw"], row["sold"], row["ver"]), ("target", round(tr.s["cum_pnl"], 2), "stop", "v-test"))
         self.assertAlmostEqual(row["pnl_krw"], 10000 / 100.1 * 102.4 * 0.9995 - 10005, places=1)
         self.assertEqual(tr.s["turn"]["n"], 1)
+
+    def test_a_target_touched_after_the_stop_was_decided_is_not_compared(self):
+        """손절로 정했는데 거래소가 거절한 사이 +2% 를 찍고 내려온 것: 예전 규칙이어도 같은 값에 팔렸다."""
+        tr = self.make()
+        self.buy(tr)
+        for t, bb in ((1005.0, 98.0), (1070.0, 102.4)):
+            self.ex.fail = "reject"
+            self.go(tr, t, bb)
+        self.go(tr, 1140.0, 99.0)
+        self.assertEqual((self.sells(), len(self.ex.placed), tr.s["ghosts"], tr.s["turn"]["n"]), (["stop"], 4, {}, 0))
+        self.assertEqual([e for e in self.ledger() if e["ev"] == "if_held"], [])
 
     def test_what_holding_on_would_have_made_is_written_down_without_a_message(self):
         tr = self.make()
@@ -1003,7 +1015,7 @@ class Turn(Base):
         self.assertEqual((row["why"], row["hold_sec"], row["real_krw"]), ("stop", 1000.0, round(real, 2)))
         self.assertAlmostEqual(row["pnl_krw"], held, places=2)
         self.assertEqual((tr.s["ghosts"], tr.s["cum_pnl"], len(self.sent)), ({}, real, n))  # 손익 · 알림에는 넣지 않는다
-        want = " · 지금까지 꺾여서 판 것 1번 %+.0f원(예전처럼 목표나 손절까지 뒀으면 %+.0f원)" % (real, held)
+        want = " · 지금까지 꼭대기를 따라간 것 1번 %+.0f원(예전처럼 목표나 손절에 팔았으면 %+.0f원)" % (real, held)
         self.assertIn(want, tr.day_text())
         self.assertIn(want, ol.summary(self.dir))
         self.assertIn("꺾임 1 / 식음 0", ol.summary(self.dir))
@@ -1061,10 +1073,11 @@ class Turn(Base):
         self.buy(tr)
         self.assertEqual(sorted(tr.s["pos"]["KRW-AAA"]["x"]), ["fade_gap", "fade_min", "fade_sec", "hold_sec", "stop", "target"])
         del tr.s["pos"]["KRW-AAA"]["x"]["fade_gap"]
+        tr.ver = "v-new"                                                                    # 장부에는 살 때의 설정 이름이 남는다
         tr.s["ghosts"]["old"] = {"m": "KRW-AAA", "entry": 100.0, "t_in": 900.0, "x": {"target": 0.02, "stop": 0.02, "hold_sec": 14400}, "qty": 1.0, "cost": 100.05, "pnl": 0.2}
         self.path(tr, 103.0, 102.6)
         self.assertEqual(self.sells(), ["turn"])
-        self.assertEqual([(e["id"] == "old", e["why"]) for e in self.ledger() if e["ev"] == "if_held"], [(True, "target"), (False, "target")])
+        self.assertEqual([(e["id"] == "old", e["why"], e["sold"], e["ver"]) for e in self.ledger() if e["ev"] == "if_held"], [(True, "target", "fade", ""), (False, "target", "turn", "v-test")])
         self.assertEqual((tr.s["ghosts"], tr.s["turn"]["n"]), ({}, 1))
 
     def test_a_state_file_without_the_new_fields_loads(self):
