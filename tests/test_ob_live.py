@@ -845,6 +845,40 @@ class Honest(Base):
         self.assertIn("누적 손실 한도로 멈춰 있음", tr.day_text())
 
 
+class Score(Base):
+    """매도 알림의 성적(사용자 12/26 "수익률 수수료 제외 몇 프로 · 여태까지 평균 · 몇 건에 몇 건")."""
+
+    def rows(self, *rows):
+        with open(self.dir + "/ledger_live.jsonl", "a", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" if isinstance(r, dict) else r for r in rows))
+
+    def sold(self, m, cost, got, fee=3.0, **more):
+        return dict({"ev": "sell", "m": m, "funds": got + fee, "fee": fee, "pnl_krw": got - cost, "closed": True}, **more)
+
+    def test_the_message_counts_what_was_sold_before_too(self):
+        self.rows(self.sold("KRW-X", 10000, 10200), self.sold("KRW-Y", 6000, 5880), self.sold("KRW-X", 10000, 9900))       # +2% −2% −1%
+        tr = self.trader()
+        self.buy(tr)
+        self.ex.px["KRW-AAA"] = 98.0
+        tr.step(1005.0, quotes(bb=98.0, ba=98.1), None)
+        pct = [json.loads(x) for x in open(self.dir + "/ledger_live.jsonl", encoding="utf-8")][-1]["pnl_pct"]
+        first, second = self.sent[-1].split("\n")
+        self.assertIn("🔴 [시범] KRW-AAA 매도(손절) %+.2f%% " % pct, first)
+        self.assertTrue(first.endswith("원 (수수료 뺀 값)"))
+        self.assertLess(pct, 100 * (98.0 / 100.1 - 1))                                        # 수수료가 빠져 있다
+        self.assertTrue(second.startswith("지금까지 4건 중 1건 이김(25%%) · 평균 %+.2f%% · 누적 " % ((2 - 2 - 1 + pct) / 4)), second)
+        self.assertIn("끝난 4건 중 1건 이김", ol.summary(self.dir))
+
+    def test_a_sale_in_pieces_is_one_and_what_a_person_cleared_is_none(self):
+        self.rows(self.sold("KRW-X", 5000, 5150, closed=False), self.sold("KRW-Y", 6000, 6060), self.sold("KRW-X", 5000, 4950),   # X: +100/10000 = +1%
+                  self.sold("KRW-Z", 3000, 2000, closed=False), {"ev": "forget", "m": "KRW-Z", "pnl_krw": -3000.0}, self.sold("KRW-Z", 6000, 5940), '{"ev": "sell", "m"')
+        n, won, avg = ol.tally(self.dir)
+        self.assertEqual((n, won, round(avg, 9)), (3, 2, round(1 / 3, 9)))
+
+    def test_nothing_sold_yet(self):
+        self.assertEqual((ol.tally(self.dir), ol.tally_text(self.dir)), ((0, 0, 0.0), ""))
+
+
 class Fade(Base):
     """식으면 작은 이익에 판다 — 실주문 쪽(사용자 12/26). 산 값 100.1, 식음으로 파는 가장 낮은 값 100.3002."""
 
@@ -880,7 +914,7 @@ class Fade(Base):
         self.assertEqual(self.sells(), [])
         self.go(tr, 1615.0, 100.6)
         self.assertEqual((self.sells(), tr.s["pos"]), (["fade"], {}))
-        self.assertRegex(self.sent[-1], r"^🔵 \[시범\] KRW-AAA 매도\(식음\) \+\d+원 · 누적 \+\d+원$")
+        self.assertRegex(self.sent[-1], r"^🔵 \[시범\] KRW-AAA 매도\(식음\) \+0\.\d\d% \+\d+원 \(수수료 뺀 값\)\n지금까지 1건 중 1건 이김\(100%\) · 평균 \+0\.\d\d% · 누적 \+\d+원$")
         self.go(tr, 1620.0, 100.6, weak=(), cands=[("KRW-AAA", SC)])                        # 쉬지 않는다: 다음 신호에 바로 산다
         self.assertIn("KRW-AAA", tr.s["pos"])
 

@@ -392,7 +392,9 @@ class LiveTrader(object):
             self.s["halted"] = True
             self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
         self.keep(now)                                                  # 여기까지 적은 뒤에 알린다(위와 같은 까닭)
-        self.notify("%s [시범] %s 매도(%s) %+.0f원 · 누적 %+.0f원" % ("🔵" if pnl >= 0 else "🔴", m, WHY.get(info.get("why"), info.get("why")), pnl, self.s["cum_pnl"]))
+        self.notify("%s [시범] %s 매도(%s)%s %+.0f원 (수수료 뺀 값)\n%s누적 %+.0f원" % (
+            "🔵" if pnl >= 0 else "🔴", m, WHY.get(info.get("why"), info.get("why")), " %+.2f%%" % (100 * pnl / cost_part) if cost_part > 0 else "", pnl,
+            tally_text(self.dir), self.s["cum_pnl"]))
         if not done:
             self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
         if day_over:
@@ -614,6 +616,40 @@ def forget(state_dir, market, got, now=None):
     return row
 
 
+def tally(state_dir):
+    """실주문 장부에서 끝난 매매 → (건수, 이긴 건수, 한 건 수익률의 평균 %). 수수료를 뺀 값이고, 나눠 팔린 것은 다 팔렸을 때 한 건으로 센다.
+    사람이 앱에서 정리한 것(forget)은 세지 않는다."""
+    got, part = [], {}
+    path = Path(state_dir) / LEDGER_NAME
+    if path.exists():
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                    if e.get("ev") == "forget":
+                        part.pop(e["m"], None)
+                    if e.get("ev") != "sell":
+                        continue
+                    pnl, cost = part.pop(e["m"], (0.0, 0.0))
+                    pnl, cost = pnl + e["pnl_krw"], cost + e["funds"] - e["fee"] - e["pnl_krw"]
+                except (ValueError, KeyError, TypeError, AttributeError):       # 쓰다 만 줄
+                    continue
+                if not e.get("closed", True):
+                    part[e["m"]] = (pnl, cost)
+                elif cost > 0:
+                    got.append(100 * pnl / cost)
+    return len(got), sum(1 for x in got if x > 0), sum(got) / len(got) if got else 0.0
+
+
+def tally_text(state_dir):
+    """매도 알림에 붙이는 지금까지의 성적. 장부를 못 읽으면 빈 글 — 알림이 파는 일을 막지 않는다."""
+    try:
+        n, won, avg = tally(state_dir)
+    except (OSError, ValueError):
+        return ""
+    return "지금까지 %d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%% · " % (n, won, 100.0 * won / n, avg) if n else ""
+
+
 def summary(state_dir):
     """실주문 장부 → 요약 글. 실주문 상태가 없으면 빈 글."""
     path = Path(state_dir) / STATE_NAME
@@ -638,9 +674,9 @@ def summary(state_dir):
         la = [b["latency_sec"] for b in buys if b.get("latency_sec") is not None]
         out.append("  매수 미끄러짐(신호 때 매도 1호가 대비) 평균 %+.3f%% · 체결까지 평균 %.2f초" % (sum(sl) / len(sl) if sl else 0.0, sum(la) / len(la) if la else 0.0))
     if sells:
-        pp = [e["pnl_pct"] for e in sells if e.get("pnl_pct") is not None]
-        out.append("  매도 %d번: 평균 %+.3f%% · 합 %+.0f원 · %s%s" % (
-            len(sells), sum(pp) / len(pp) if pp else 0.0, sum(e.get("pnl_krw") or 0 for e in sells),
+        n, won, avg = tally(state_dir)
+        out.append("  매도 %d번: 끝난 %d건 중 %d건 이김 · 평균 %+.3f%% · 합 %+.0f원 · %s%s" % (
+            len(sells), n, won, avg, sum(e.get("pnl_krw") or 0 for e in sells),
             " / ".join("%s %d" % (nm, sum(1 for e in sells if e.get("why") == k)) for k, nm in WHY.items()), fade_text(st)))
     if st["skips"]:
         out.append("  안 산 까닭(분 단위 신호 수): " + ", ".join("%s %d" % kv for kv in sorted(st["skips"].items(), key=lambda kv: -kv[1])))
