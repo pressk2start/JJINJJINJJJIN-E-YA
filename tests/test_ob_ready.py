@@ -317,6 +317,13 @@ class Check(unittest.TestCase):
         self.assertIn("48시간 동안만", text)
         self.assertNotIn("50000", text)                                                             # 잔고 금액은 찍지 않는다
 
+    def test_it_says_how_things_are_sold(self):
+        for pilot, want in (({}, "파는 때: +1% / −1% / 30분"), ({"target": 0.02, "stop": 0.02, "hold_sec": 14400, "fade_sec": 600},
+                                                             "파는 때: 꼭대기에서 0.3% 꺾이면(+0.2% 위에서만 · 힘이 붙어 있으면 둔다) / −2% / 240분")):
+            self.cfg["pilot"] = pilot
+            self.write()
+            self.assertIn(want, self.run_check()[2])
+
     def test_each_blocker_is_named(self):
         cases = [("원화가", dict(ex=FakeEx(krw=5000.0))), ("허용 IP", dict(ex=FakeEx(deny="account"))), ("주문하기", dict(ex=FakeEx(deny="order"))),
                  ("옛 봇", dict(pids=(7,))), ("검증 구간", dict(now=ol.BLIND_FROM + 1)), ("모든 종목의 호가 차이", dict(ask=102.0))]

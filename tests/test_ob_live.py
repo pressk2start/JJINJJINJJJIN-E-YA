@@ -556,7 +556,7 @@ class Stub(object):
     """main 이 부르는 것을 적기만 하는 실주문."""
 
     def __init__(self):
-        self.s, self.calls, self.warned, self.said, self.weak = {"day": "", "pos": {}}, [], [], [], []
+        self.s, self.calls, self.warned, self.said, self.strong = {"day": "", "pos": {}}, [], [], [], []
 
     def unresolved(self):
         return {}
@@ -564,9 +564,9 @@ class Stub(object):
     def startup(self, now, note=""):
         self.calls.append("startup" + note)
 
-    def step(self, now, quotes, cands, weak=()):
+    def step(self, now, quotes, cands, strong=()):
         self.calls.append((sorted(quotes), cands))
-        self.weak.append(sorted(weak))
+        self.strong.append(sorted(strong))
 
     def alert(self, key, text, now, gap=0):
         self.warned.append((key, text, gap))
@@ -657,9 +657,9 @@ class Loop(Base):
             return self.flowing(markets)
         out = self.run_main(tr, fetch, 9, coins=("KRW-AAA", "KRW-BBB", "KRW-CCC", "KRW-DDD"), pilot={"fade_sec": 600})
         self.assertEqual((asked[2], asked[3], asked[8]), (["KRW-AAA", "KRW-BBB", "KRW-CCC", "KRW-DDD"], ["KRW-AAA", "KRW-BBB", "KRW-CCC", "KRW-NEW"], asked[3]))   # AAA 는 --markets 로 준 것
-        self.assertIn("종목마다의 평소 값을 새로 읽었다: 1종목(새로 1 · 빠짐 4) · 설정 auto-x+fade", out)
+        self.assertIn("종목마다의 평소 값을 새로 읽었다: 1종목(새로 1 · 빠짐 4) · 설정 auto-x+turn", out)
         self.assertEqual([x[:14] for x in self.sent if "매수" not in x and "실주문 시작" not in x], ["⚠ [시범] 종목 목록을 "])      # 틀린 설정만 알린다. 평소를 새로 내는 것은 날마다 하는 일이다
-        self.assertEqual((tr.ver, tr.p["order_krw"], out.count("종목 목록을 새로 읽지 못했다")), ("auto-x+fade", 10000, 1))
+        self.assertEqual((tr.ver, tr.p["order_krw"], out.count("종목 목록을 새로 읽지 못했다")), ("auto-x+turn", 10000, 1))
         self.assertIn("KRW-BBB", tr.s["pos"])
 
     def test_says_so_when_todays_levels_do_not_come(self):
@@ -720,10 +720,18 @@ class Loop(Base):
             self.run_main(st, self.flowing, polls, fit=self.FIT, listed=["KRW-AAA"])
             self.assertEqual({(key, gap) for key, text, gap in st.warned}, {("no_fit", 12 * 3600)} if want else set(), polls)
 
-    def test_the_trader_is_told_which_coins_lost_their_signal(self):
+    def test_the_trader_is_told_which_coins_are_strong_every_minute(self):
+        """사는 신호가 켜진 분에는 그 종목이, 꺼진 분에는 아무것도 넘어가지 않는다."""
         st = Stub()
-        self.run_main(st, self.flowing, 200)
-        self.assertEqual((st.weak[0], st.weak[-1]), ([], ["KRW-AAA"]))                      # 값이 나기 전에는 모른다. 나온 뒤로는 점수가 가운데라 신호가 아니다
+
+        def fetch(markets):
+            minute = int((self.clock.t - self.T0) // 60)
+            size = (2.0, 0.5) if minute in (32, 33) else (1.0, 1.0)                         # 매수 잔량이 두 배, 매도 잔량이 절반
+            return {m: dict(q, units=[dict(u, bid_size=size[0], ask_size=size[1]) for u in q["units"]]) for m, q in self.flowing(markets).items()}
+        self.run_main(st, fetch, 36 * 6)
+        told = [st.strong[6 * k: 6 * k + 6] for k in range(36)]                             # 분마다 여섯 번 읽는다
+        self.assertEqual([k for k in range(36) if told[k] == [["KRW-AAA"]] * 6], [32, 33])
+        self.assertTrue(all(told[k] == [[]] * 6 for k in range(36) if k not in (32, 33)))
 
     def test_a_shadow_failure_does_not_stop_live_selling(self):
         """신호 계산이 탈 나면 새로 사지는 않지만, 들고 있는 것은 읽은 호가로 판다. 다른 가상 장부의 탈은 실주문과 상관없다."""
@@ -864,7 +872,7 @@ class Score(Base):
         pct = [json.loads(x) for x in open(self.dir + "/ledger_live.jsonl", encoding="utf-8")][-1]["pnl_pct"]
         first, second = self.sent[-1].split("\n")
         self.assertIn("🔴 [시범] KRW-AAA 매도(손절) %+.2f%% " % pct, first)
-        self.assertTrue(first.endswith("원 (수수료 뺀 값)"))
+        self.assertTrue(first.endswith("원 (수수료 뺀 값)"))                                  # 산 뒤로 오른 적이 없으면 꼭대기는 적지 않는다
         self.assertLess(pct, 100 * (98.0 / 100.1 - 1))                                        # 수수료가 빠져 있다
         self.assertTrue(second.startswith("지금까지 4건 중 1건 이김(25%%) · 평균 %+.2f%% · 누적 " % ((2 - 2 - 1 + pct) / 4)), second)
         self.assertIn("끝난 4건 중 1건 이김", ol.summary(self.dir))
@@ -879,63 +887,127 @@ class Score(Base):
         self.assertEqual((ol.tally(self.dir), ol.tally_text(self.dir)), ((0, 0, 0.0), ""))
 
 
-class Fade(Base):
-    """식으면 작은 이익에 판다 — 실주문 쪽(사용자 12/26). 산 값 100.1, 식음으로 파는 가장 낮은 값 100.3002."""
+class Turn(Base):
+    """꼭대기를 따라가다 꺾이면 판다 — 실주문 쪽(사용자 12/26). 산 값 100.1: 바닥(+0.2%) 100.3002, 목표(+2%) 102.102."""
 
     def make(self, **over):
         return self.trader(**dict({"fade_sec": 600, "target": 0.02, "stop": 0.02, "hold_sec": 14400}, **over))
 
-    def go(self, tr, t, bb, weak=("KRW-AAA",), cands=None):
+    def go(self, tr, t, bb, strong=(), cands=None):
         self.ex.px["KRW-AAA"] = bb
-        tr.step(t, quotes(bb=bb, ba=bb + 0.1), cands, weak)
+        tr.step(t, quotes(bb=bb, ba=bb + 0.1), cands, strong)
+
+    def path(self, tr, *steps, t=1005.0, strong=()):
+        for bb in steps:
+            self.go(tr, t, bb, strong)
+            t += 5
+        return t
 
     def sells(self):
         return [e["why"] for e in self.ledger() if e["ev"] == "sell"]
 
     def test_the_rule_is_the_shadows_rule(self):
         p = dict(PARAMS, target=0.02, stop=0.02, hold_sec=14400, fade_sec=600)
-        n = 0
-        for bb in (97.9, 98.0, 99.0, 100.19, 100.2, 100.5, 101.0, 102.0, 103.0):
-            for top in (100.2, 101.0, 101.9):
+        got = {}
+        for bb in (97.9, 98.0, 99.0, 100.19, 100.2, 100.39, 100.5, 100.7, 101.0, 101.695, 102.0, 103.0, 104.0):
+            for top in (100.2, 100.5, 101.0, 102.0, 104.0, 108.0):
                 for still in (0, 599, 600):
                     for held in (0, 14400):
-                        for weak in (True, False):
-                            for q in (p, dict(p, fade_sec=0), {k: p[k] for k in ("target", "stop", "hold_sec")}):
-                                self.assertEqual(ol.exit_reason(bb, 100.0, held, q, top, still, weak), ob.exit_reason(bb, 100.0, held, q, top, still, weak))
-                                n += ol.exit_reason(bb, 100.0, held, q, top, still, weak) == "fade"
-        self.assertGreater(n, 10)
+                        for strong in (True, False):
+                            for q in (p, dict(p, fade_gap=0.005), dict(p, fade_sec=0), {k: p[k] for k in ("target", "stop", "hold_sec")}):
+                                why = ol.exit_reason(bb, 100.0, held, q, max(top, bb), still, strong)
+                                self.assertEqual(why, ob.exit_reason(bb, 100.0, held, q, max(top, bb), still, strong))
+                                got[why] = got.get(why, 0) + 1
+        self.assertEqual(sorted(map(str, got)), ["None", "stop", "target", "time", "turn"])
 
-    def test_sells_a_small_gain_when_it_cools_and_buys_the_next_signal_at_once(self):
+    def test_follows_the_rise_past_the_target_and_sells_near_the_peak(self):
         tr = self.make()
         self.buy(tr)
-        self.go(tr, 1005.0, 100.6)                                                          # 여기가 고점
-        self.go(tr, 1600.0, 100.6)
-        self.go(tr, 1610.0, 100.6, weak=())                                                 # 사는 신호가 켜져 있으면 들고 간다
-        self.assertEqual(self.sells(), [])
-        self.go(tr, 1615.0, 100.6)
-        self.assertEqual((self.sells(), tr.s["pos"]), (["fade"], {}))
-        self.assertRegex(self.sent[-1], r"^🔵 \[시범\] KRW-AAA 매도\(식음\) \+0\.\d\d% \+\d+원 \(수수료 뺀 값\)\n지금까지 1건 중 1건 이김\(100%\) · 평균 \+0\.\d\d% · 누적 \+\d+원$")
-        self.go(tr, 1620.0, 100.6, weak=(), cands=[("KRW-AAA", SC)])                        # 쉬지 않는다: 다음 신호에 바로 산다
+        t = self.path(tr, 100.0, 100.6, 101.4, 102.5, 104.0, 105.0, 104.8)
+        self.assertEqual(self.sells(), [])                                                  # +2% 를 넘어도 오르는 동안은 둔다. 0.2% 밀린 것은 꺾인 것이 아니다
+        self.go(tr, t, 104.6)
+        self.assertEqual((self.sells(), tr.s["pos"]), (["turn"], {}))
+        sell, held = [e for e in self.ledger() if e["ev"] in ("sell", "if_held")]
+        self.assertEqual((sell["bb"], sell["top"]), (104.6, 105.0))
+        self.assertAlmostEqual(sell["pnl_krw"], 10000 / 100.1 * 104.6 * 0.9995 - 10005, places=1)
+        self.assertRegex(self.sent[-1], r"^🔵 \[시범\] KRW-AAA 매도\(꺾임\) \+4\.39% \+439원 \(수수료 뺀 값 · 꼭대기였으면 \+4\.79%\)\n지금까지 1건 중 1건 이김\(100%\) · 평균 \+4\.39% · 누적 \+439원$")
+        self.assertEqual((held["why"], held["hold_sec"], held["real_krw"]), ("target", 20.0, sell["pnl_krw"]))      # 예전 규칙이면 102.5 에 닿았을 때 팔렸다 — 그 값으로 바로 견준다
+        self.assertAlmostEqual(held["pnl_krw"], 10000 / 100.1 * 102.5 * 0.9995 - 10005, places=1)
+        self.assertEqual((tr.s["ghosts"], tr.s["turn"]["n"]), ({}, 1))
+        self.go(tr, t + 5, 104.6, cands=[("KRW-AAA", SC)])                                  # 쉬지 않는다: 다음 신호에 바로 산다
         self.assertIn("KRW-AAA", tr.s["pos"])
 
-    def test_the_other_exits_still_work(self):
-        for bb, why in ((102.2, "target"), (98.0, "stop")):
-            self.tearDown()
-            self.setUp()
-            tr = self.make()
-            self.buy(tr)
-            self.go(tr, 1005.0, bb)
-            self.assertEqual(self.sells(), [why])
+    def test_strength_is_left_alone_and_checked_again_every_time(self):
+        tr = self.make()
+        self.buy(tr)
+        t = self.path(tr, 101.5, 101.0, 100.4, strong=("KRW-AAA",))                         # 1.1% 밀렸지만 힘이 붙어 있다
+        self.assertEqual(self.sells(), [])
+        t = self.path(tr, 102.0, 103.0, 102.5, t=t, strong=("KRW-AAA",))                    # 다시 오른다
+        self.assertEqual(self.sells(), [])
+        self.go(tr, t, 102.5)                                                               # 힘이 빠졌다 → 이미 꼭대기에서 0.3% 넘게 내려와 있으니 지금 값에 판다
+        self.assertEqual(self.sells(), ["turn"])
+
+    def test_strength_does_not_hold_back_the_stop_or_the_time(self):
+        tr = self.make()
+        self.buy(tr)
+        self.path(tr, 104.1, 98.0, strong=("KRW-AAA",))
+        self.assertEqual(self.sells(), ["stop"])
+        self.buy(tr, 2000.0)
+        self.path(tr, 104.1, t=2000.0 + 14400, strong=("KRW-AAA",))
+        self.assertEqual(self.sells(), ["stop", "time"])
+
+    def test_ten_minutes_without_a_new_high_count_from_the_last_high(self):
+        tr = self.make()
+        self.buy(tr)
+        self.go(tr, 1005.0, 100.7)
+        self.go(tr, 1500.0, 100.8)                                                          # 새 고점 — 여기서부터 다시 센다
+        self.go(tr, 1700.0, 100.8)
+        self.go(tr, 2095.0, 100.8)
+        self.assertEqual(self.sells(), [])
+        self.go(tr, 2100.0, 100.8, strong=("KRW-AAA",))                                     # 10분이 됐지만 힘이 붙어 있다
+        self.assertEqual(self.sells(), [])
+        self.go(tr, 2105.0, 100.8)
+        self.assertEqual(self.sells(), ["turn"])
+
+    def test_below_the_floor_it_waits_for_the_stop(self):
+        tr = self.make()
+        self.buy(tr)
+        self.path(tr, 101.0, 100.3, 99.0, 98.2)
+        self.assertEqual(self.sells(), [])
+        self.path(tr, 98.0, t=1100.0)
+        self.assertEqual((self.sells(), tr.s["ghosts"], tr.s["turn"]["n"]), (["stop"], {}, 0))      # 예전 규칙과 같은 값에 팔렸다 — 견줄 것이 없다
+        self.assertRegex(self.sent[-1], r"매도\(손절\) -2\.\d\d% -\d+원 \(수수료 뺀 값 · 꼭대기였으면 \+0\.80%\)")
+
+    def test_a_stop_after_the_target_was_passed_is_compared_too(self):
+        """목표를 지나 따라가다 한 번에 손절까지 떨어진 것: 예전 규칙이면 목표에서 팔렸다. 이 손해가 견줌에서 빠지면 새 규칙이 좋아 보인다."""
+        tr = self.make()
+        self.buy(tr)
+        self.path(tr, 102.4, 97.0)
+        self.assertEqual(self.sells(), ["stop"])
+        row, = [e for e in self.ledger() if e["ev"] == "if_held"]
+        self.assertEqual((row["why"], row["real_krw"], row["sold"], row["ver"]), ("target", round(tr.s["cum_pnl"], 2), "stop", "v-test"))
+        self.assertAlmostEqual(row["pnl_krw"], 10000 / 100.1 * 102.4 * 0.9995 - 10005, places=1)
+        self.assertEqual(tr.s["turn"]["n"], 1)
+
+    def test_a_target_touched_after_the_stop_was_decided_is_not_compared(self):
+        """손절로 정했는데 거래소가 거절한 사이 +2% 를 찍고 내려온 것: 예전 규칙이어도 같은 값에 팔렸다."""
+        tr = self.make()
+        self.buy(tr)
+        for t, bb in ((1005.0, 98.0), (1070.0, 102.4)):
+            self.ex.fail = "reject"
+            self.go(tr, t, bb)
+        self.go(tr, 1140.0, 99.0)
+        self.assertEqual((self.sells(), len(self.ex.placed), tr.s["ghosts"], tr.s["turn"]["n"]), (["stop"], 4, {}, 0))
+        self.assertEqual([e for e in self.ledger() if e["ev"] == "if_held"], [])
 
     def test_what_holding_on_would_have_made_is_written_down_without_a_message(self):
         tr = self.make()
         self.buy(tr)
-        self.go(tr, 1005.0, 101.1)
-        self.go(tr, 1010.0, 100.5)                                                          # 번 것의 절반 넘게 돌려줬다
-        self.assertEqual(self.sells(), ["fade"])
+        self.path(tr, 101.1, 100.7)
+        self.assertEqual(self.sells(), ["turn"])
         real, n = tr.s["cum_pnl"], len(self.sent)
         self.go(tr, 1500.0, 99.0)
-        self.assertEqual((tr.s["fade"]["n"], len(tr.s["ghosts"])), (0, 1))                  # 아직 정해지지 않았다
+        self.assertEqual((tr.s["turn"]["n"], len(tr.s["ghosts"])), (0, 1))                  # 아직 정해지지 않았다
         tr.s = ol.load_state(self.dir)                                                      # 다시 띄워도 이어진다
         self.go(tr, 2000.0, 98.0)
         row, = [e for e in self.ledger() if e["ev"] == "if_held"]
@@ -943,22 +1015,22 @@ class Fade(Base):
         self.assertEqual((row["why"], row["hold_sec"], row["real_krw"]), ("stop", 1000.0, round(real, 2)))
         self.assertAlmostEqual(row["pnl_krw"], held, places=2)
         self.assertEqual((tr.s["ghosts"], tr.s["cum_pnl"], len(self.sent)), ({}, real, n))  # 손익 · 알림에는 넣지 않는다
-        want = " · 지금까지 식어서 판 것 1번 %+.0f원(안 팔고 뒀으면 %+.0f원)" % (real, held)
+        want = " · 지금까지 꼭대기를 따라간 것 1번 %+.0f원(예전처럼 목표나 손절에 팔았으면 %+.0f원)" % (real, held)
         self.assertIn(want, tr.day_text())
         self.assertIn(want, ol.summary(self.dir))
+        self.assertIn("꺾임 1 / 식음 0", ol.summary(self.dir))
 
     def test_a_comparison_that_cannot_be_finished_is_dropped(self):
         tr = self.make()
         self.buy(tr)
-        self.go(tr, 1005.0, 101.1)
-        self.go(tr, 1010.0, 100.5)
+        self.path(tr, 101.1, 100.5)
         tr.step(1000.0 + 14400 + ol.NOQUOTE_SEC - 1, {}, None)
         self.assertEqual(len(tr.s["ghosts"]), 1)
         tr.step(1000.0 + 14400 + ol.NOQUOTE_SEC, {}, None)
-        self.assertEqual((tr.s["ghosts"], tr.s["fade"]["n"]), ({}, 0))
+        self.assertEqual((tr.s["ghosts"], tr.s["turn"]["n"]), ({}, 0))
 
     def test_a_sale_that_did_not_go_through_is_decided_again_at_the_next_price(self):
-        """목표 · 손절은 한 번 정하면 끝까지 팔지만, 식음은 이익일 때만 파는 것이라 값이 내려왔으면 팔지 않는다."""
+        """목표 · 손절은 한 번 정하면 끝까지 팔지만, 꺾임은 이익일 때만 파는 것이라 값이 바닥 아래로 내려왔으면 팔지 않는다."""
         tr = self.make()
         self.buy(tr)
         self.go(tr, 1005.0, 101.1)
@@ -968,7 +1040,7 @@ class Fade(Base):
         self.go(tr, 1080.0, 100.2)
         self.assertEqual((self.sells(), len(self.ex.placed)), ([], 2))
         self.go(tr, 1085.0, 100.4)
-        self.assertEqual(self.sells(), ["fade"])
+        self.assertEqual(self.sells(), ["turn"])
 
     def test_the_rest_of_a_partly_filled_sale_follows_the_same_rule(self):
         tr = self.make()
@@ -979,9 +1051,9 @@ class Fade(Base):
         self.ex.sell_only = None
         self.assertEqual((len(tr.s["ghosts"]), round(tr.s["pos"]["KRW-AAA"]["qty"], 3)), (1, round(10000 / 100.1 - 20, 3)))
         self.go(tr, 1015.0, 100.0)
-        self.assertEqual(self.sells(), ["fade"])
+        self.assertEqual(self.sells(), ["turn"])
         self.go(tr, 1020.0, 98.0)
-        self.assertEqual(self.sells(), ["fade", "stop"])
+        self.assertEqual(self.sells(), ["turn", "stop"])
 
     def test_what_was_bought_before_keeps_the_rule_of_that_time(self):
         tr = self.make(fade_sec=0)
@@ -989,15 +1061,30 @@ class Fade(Base):
         self.assertEqual(sorted(tr.s["pos"]["KRW-AAA"]["x"]), ["hold_sec", "stop", "target"])
         tr2 = self.make()
         tr2.s = ol.load_state(self.dir)
-        self.go(tr2, 1005.0, 101.1)
-        self.go(tr2, 9000.0, 100.5)
+        self.path(tr2, 102.0, 100.5)
         self.assertEqual(self.sells(), [])
+        self.go(tr2, 9000.0, 102.2)
+        self.assertEqual((self.sells(), tr2.s["turn"]["n"]), (["target"], 0))
+        self.assertEqual([e for e in self.ledger() if e["ev"] == "if_held"], [])            # 새 규칙으로 판 것이 아니다
+
+    def test_what_was_bought_under_the_cooling_rule_follows_the_new_one(self):
+        """12/26 밤 판을 바꿀 때 들고 있던 것: 산 때의 규칙에 fade_gap 이 없다. 그때 판 것을 견주던 것(hit 이 없다)은 끝까지 견주되 새 규칙의 합에는 넣지 않는다."""
+        tr = self.make()
+        self.buy(tr)
+        self.assertEqual(sorted(tr.s["pos"]["KRW-AAA"]["x"]), ["fade_gap", "fade_min", "fade_sec", "hold_sec", "stop", "target"])
+        del tr.s["pos"]["KRW-AAA"]["x"]["fade_gap"]
+        tr.ver = "v-new"                                                                    # 장부에는 살 때의 설정 이름이 남는다
+        tr.s["ghosts"]["old"] = {"m": "KRW-AAA", "entry": 100.0, "t_in": 900.0, "x": {"target": 0.02, "stop": 0.02, "hold_sec": 14400}, "qty": 1.0, "cost": 100.05, "pnl": 0.2}
+        self.path(tr, 103.0, 102.6)
+        self.assertEqual(self.sells(), ["turn"])
+        self.assertEqual([(e["id"] == "old", e["why"], e["sold"], e["ver"]) for e in self.ledger() if e["ev"] == "if_held"], [(True, "target", "fade", ""), (False, "target", "turn", "v-test")])
+        self.assertEqual((tr.s["ghosts"], tr.s["turn"]["n"]), ({}, 1))
 
     def test_a_state_file_without_the_new_fields_loads(self):
-        st = {k: v for k, v in ol.new_state().items() if k not in ("ghosts", "fade")}
-        (Path(self.dir) / ol.STATE_NAME).write_text(json.dumps(st), encoding="utf-8")
+        st = {k: v for k, v in ol.new_state().items() if k not in ("ghosts", "turn")}
+        (Path(self.dir) / ol.STATE_NAME).write_text(json.dumps(dict(st, fade={"n": 3, "real": 50.0, "held": 10.0})), encoding="utf-8")
         got = ol.load_state(self.dir)
-        self.assertEqual((got["ghosts"], got["fade"]), ({}, {"n": 0, "real": 0.0, "held": 0.0}))
+        self.assertEqual((got["ghosts"], got["turn"], ol.turn_text(got)), ({}, {"n": 0, "real": 0.0, "held": 0.0}, ""))      # 예전 규칙의 합은 섞지 않는다
 
 
 class Guards(Base):

@@ -22,12 +22,13 @@ r"""ob_ready — 호가 실매매를 켜기 전과 돌리는 동안 쓰는 것�
 
   python3 ob_ready.py blind on|off
       있는 점수 설정에서 그 구간의 매매(pilot.blind_ok)만 켜고 끈다. 경계와 version 은 그대로다. 다시 띄워야 적용된다.
-      사용자 결정 2026-12-22: "그 기간에도 매매". 그 기간에는 매매 규칙을 바꾸지 않기로 적어 두었으나 두 번 바꿨다:
-      12/24 ±2% · 4시간(쓰기 세션이 권함), 12/26 식으면 팔기(사용자 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")와 위의 직전 조건으로 종목 정하기.
+      사용자 결정 2026-12-22: "그 기간에도 매매". 그 기간에는 매매 규칙을 바꾸지 않기로 적어 두었으나 세 번 바꿨다:
+      12/24 ±2% · 4시간(쓰기 세션이 권함), 12/26 낮 식으면 팔기(사용자 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")와 위의 직전 조건으로 종목 정하기,
+      12/26 밤 식으면 팔기 대신 꼭대기를 따라가다 꺾이면 팔기(사용자 "올라가고 있다 꺾이면 팔고 … 힘이 붙으면 놔둬야지").
       급락 연구의 고정된 기준과 지표는 그대로다. 이 기간의 실매매 성적은 그 연구에도, 규칙의 값을 고르는 데에도 쓰지 않는다.
 
   python3 ob_ready.py fade on|off
-      식으면 팔기(ob_pilot 맨 위 4)를 켜고 끈다. 다시 띄워야 적용되고, 그 전에 산 것은 살 때의 규칙대로 판다.
+      꺾이면 팔기(ob_pilot 맨 위 4)를 켜고 끈다. 끄면 +목표에서 판다. 다시 띄워야 적용되고, 그 전에 산 것은 살 때의 규칙대로 판다.
 
   python3 ob_ready.py check
       실주문이 실제로 될지 본다: 점수 설정, 키와 계좌 조회, 원화, 주문 조회 권한, **주문 테스트**(POST /v1/orders/test —
@@ -58,7 +59,7 @@ FIT = {"value24": 1e9, "range": 3.0, "spread30": 0.25}   # 직전 조건(맨 위
 SKIP = frozenset("KRW-" + c for c in (
     "BTC ETH XRP SOL TRX DOGE NEAR SUI ERA "                      # 호가 신호가 보이지 않던 큰 9종목(고문 12/16 ② B). BTC · ETH 는 H3 도 같은 계좌로 사고판다
     "USDT USDC USDS USDE USD1 USDG RLUSD PYUSD EURC XAUT").split())  # 달러 · 유로 · 금을 따라가는 것
-FADE_SEC = 600                     # 식으면 팔기를 켤 때의 값: 10분째 새 고점이 없으면 멈춘 것으로 본다(결과를 보기 전에 정함, start_live.sh 와 같다)
+FADE_SEC = 600                     # 꺾이면 팔기를 켤 때의 값: 10분째 새 고점이 없으면 제자리로 본다(결과를 보기 전에 정함, start_live.sh 와 같다)
 FIELDS = ("bid_chg", "ask_chg", "share5")
 
 
@@ -211,8 +212,9 @@ def check_live(state_dir, cfg_path, now, make=None, fetch=None, bot_pids=None):
     if not markets:
         return ["점수 설정에 종목이 없다"], info
     info.append("점수 설정 %s · 종목 %d%s" % (cfg.get("version", "이름 없음"), len(markets), " 가운데 직전 조건에 맞는 것만 산다" if cfg.get("fit") else ""))
-    info.append("파는 때: +%g%% / −%g%% / %d분%s" % (100 * params["target"], 100 * params["stop"], params["hold_sec"] // 60,
-                                                 " / 식으면 +%g%% 부터" % (100 * params["fade_min"]) if params["fade_sec"] else ""))
+    info.append("파는 때: %s / −%g%% / %d분" % (
+        "꼭대기에서 %g%% 꺾이면(+%g%% 위에서만 · 힘이 붙어 있으면 둔다)" % (100 * params["fade_gap"], 100 * params["fade_min"]) if params["fade_sec"] else "+%g%%" % (100 * params["target"]),
+        100 * params["stop"], params["hold_sec"] // 60))
     trader, why = (make or ol.make_trader)(params, state_dir, version=cfg.get("version", ""))
     if trader is None:
         return bad + [why], info
@@ -337,7 +339,7 @@ def main(argv=None):
         except ValueError as e:
             print("바꾸지 못했다: %s\n%s_FAIL" % (e, a.cmd.upper()))
             return 2
-        print("12/24 ~ 1/13 매매: %s" % ("함" if on else "안 함") if a.cmd == "blind" else "식으면 팔기: %s (다시 띄워야 적용된다)" % ("켬" if on else "끔"))
+        print("12/24 ~ 1/13 매매: %s" % ("함" if on else "안 함") if a.cmd == "blind" else "꺾이면 팔기: %s (다시 띄워야 적용된다)" % ("켬" if on else "끔"))
         return 0
     bad, info = check_live(state_dir, cfg_path, now)
     for x in info:
