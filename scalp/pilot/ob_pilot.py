@@ -68,6 +68,8 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   ledger_shadow_taker.jsonl · ledger_shadow_maker.jsonl  가상 매매의 사건(들어감 · 걸어 둠 · 체결 · 취소 · 나옴 · 멈춤) 한 줄씩.
   decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보고, 종목마다의 평소를 내는 데 쓴다). keep_days 지난 파일은
                            지운다. 직전 조건에 맞지 않은 종목은 3분마다 값만 적는다. 업비트에 새로 들어온 종목도 바로 적기 시작한다.
+                           평소를 내는 데 다 쓴 것은 날마다 눌러 둔다(ob_ready.pack — decisions_*.jsonl.gz, 60일).
+  paths/                   (LIVE) 산 것과 사지 못한 신호마다 4시간의 경로와, 다르게 팔았으면 얼마였을지(ob_paths.py). 파는 판단에는 쓰지 않는다.
 
 환경변수
   OB_PILOT_MODE=SHADOW (기본) | LIVE (ob_live 로 실제 주문. 점수 설정 파일과 키가 있어야 한다). 다른 값이면 아무것도 하지 않고 끝난다.
@@ -833,8 +835,22 @@ def main(argv=None):
                 listed, t_list = got, now + LIST_SEC
                 follow(now)
 
+        paths = None                                                     # 산 뒤 4시간의 기록(ob_paths). 파는 판단과 상관없고, 여기서 난 탈은 알리기만 한다
         if trader:
+            try:
+                import ob_paths
+                paths = ob_paths.Recorder(state_dir)
+            except Exception as e:
+                trouble("산 뒤의 값을 따로 남기는 일을 시작하지 못했다 — 매매는 그대로다", e, time.time())
             trader.startup(time.time(), " · 살 종목은 직전 거래로 그때그때(%d종목 가운데)" % len(cfg["markets"]) if cfg.get("fit") else "")
+
+        def compared(now):
+            """아침 글에 붙일 '다르게 팔았으면'. 탈이 나도 아침 글은 간다."""
+            try:
+                return paths.day_text(now) if paths else ""
+            except Exception as e:
+                trouble("다르게 팔았으면 얼마였을지를 아침 글에 붙이지 못했다", e, now)
+                return ""
         while not stop["now"]:
             t0 = time.time()
             try:
@@ -863,7 +879,7 @@ def main(argv=None):
                     line = trader.day_text() if trader.s["day"] not in ("", utc_day(t0)) else ""        # 날이 바뀌면(09:00 KST) 어제 하루 한 줄
                     trader.step(t0, live, cands, lead.strong(t0))
                     if line:
-                        trader.notify(line + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else ""))
+                        trader.notify(line + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else "") + compared(t0))
                     look = cands is not None and int(t0 // 60) % 30 == 0                                # 30분마다 한 번 본다
                     gone = lead.no_value(t0) if look else []
                     if look and "made" in cfg and cfg["made"] < utc_day(t0 - 7200):                     # 날마다 새로 내는데 오늘 것이 두 시간이 지나도 없다
@@ -890,6 +906,11 @@ def main(argv=None):
                     prune_decisions(state_dir, t0, params["keep_days"])
             except OSError as e:
                 trouble("기록을 적지 못했다 — 실주문은 그대로다", e, t0)
+            if paths:
+                try:
+                    paths.step(t0, lead, cands, trader.s["pos"])
+                except Exception as e:
+                    trouble("산 뒤의 값을 따로 남기지 못했다 — 매매는 그대로다", e, t0)
             if t0 - last_beat >= 600:
                 last_beat = t0
                 print("[ob_pilot] 읽기 %d · 못 읽음 %d · " % (n_poll, n_err) + " · ".join("%s 열린 것 %d · 걸어 둔 것 %d · 누적 %+.0f원%s" % (
@@ -903,6 +924,11 @@ def main(argv=None):
                 left = params["poll_sec"] - (time.time() - t0)
         for b in BOOKS:
             save_json(state_paths[b], pilots[b].s)
+        if paths:
+            try:
+                paths.close()
+            except Exception as e:
+                trouble("산 뒤의 값을 마저 적지 못했다", e, time.time())
         print("[ob_pilot] 끝. 읽기 %d · 못 읽음 %d" % (n_poll, n_err), flush=True)
         return 0
     finally:

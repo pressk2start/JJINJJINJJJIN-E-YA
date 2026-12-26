@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ob_ready 검사 — 종목마다의 평소 내기, 설정 바꾸기, 켜기 전 점검(가짜 거래소). 실제 주문을 내지 않는다."""
 import datetime
+import gzip
 import io
 import json
 import os
@@ -186,6 +187,48 @@ class BaselineCommand(unittest.TestCase):
                 mock.patch.dict(os.environ, env), redirect_stdout(io.StringIO()) as buf:
             rc = rd.main(["baseline"])
         return rc, buf.getvalue()
+
+    def test_old_decisions_are_packed_and_kept_for_sixty_days(self):
+        """평소를 내는 데 쓰는 것(오늘과 앞의 닷새)은 그대로 두고, 더 지난 것을 눌러 담는다. 한 번에 셋까지."""
+        name = lambda n: "decisions_%s.jsonl" % ob.utc_day(NOW - n * 86400).replace("-", "")
+        at = lambda n: os.path.join(self.td.name, name(n))
+        for n in range(12):
+            with open(at(n), "w", encoding="utf-8") as f:
+                f.write("%d일 전\n" % n * 1000)
+        for n in (13, 14, 15, 59, 60, 61):
+            with gzip.open(at(n) + ".gz", "wt", encoding="utf-8") as f:
+                f.write("%d일 전\n" % n)
+        have = lambda: sorted(f for f in os.listdir(self.td.name) if f.startswith("decisions"))
+        rd.pack(self.td.name, NOW)
+        self.assertEqual(have(), sorted([name(n) for n in range(9)] + [name(n) + ".gz" for n in (9, 10, 11, 13, 14, 15, 59, 60)]))
+        rd.pack(self.td.name, NOW)
+        rd.pack(self.td.name, NOW)
+        self.assertEqual(have(), sorted([name(n) for n in range(7)] + [name(n) + ".gz" for n in (7, 8, 9, 10, 11, 13, 14, 15, 59, 60)]))
+        with gzip.open(at(8) + ".gz", "rt", encoding="utf-8") as f:
+            self.assertEqual(f.read(), "8일 전\n" * 1000)
+        self.assertLess(name(rd.BASE_DAYS + 1), name(rd.BASE_DAYS))
+        with mock.patch.object(rd.shutil, "disk_usage", lambda p: mock.Mock(free=9e8)):          # 디스크가 모자라면 14일
+            rd.pack(self.td.name, NOW)
+        self.assertEqual(have(), sorted([name(n) for n in range(7)] + [name(n) + ".gz" for n in (7, 8, 9, 10, 11, 13, 14)]))
+
+    def test_packing_does_not_change_what_the_daily_job_gives(self):
+        write_rows(self.td.name, ["KRW-AAA", "KRW-BBB"], n=9000)                                  # 엿새 남짓의 줄이 한 파일에
+        before = rd.baseline([self.td.name], NOW, get=upbit(["KRW-AAA", "KRW-BBB"]), sleep=lambda s: None)
+        with open(os.path.join(self.td.name, "decisions_20261215.jsonl"), "w", encoding="utf-8") as f:
+            f.write("{}\n")
+        rd.pack(self.td.name, NOW)
+        self.assertTrue(os.path.exists(os.path.join(self.td.name, "decisions_20261215.jsonl.gz")))
+        self.assertEqual(rd.baseline([self.td.name], NOW, get=upbit(["KRW-AAA", "KRW-BBB"]), sleep=lambda s: None), before)
+
+    def test_packing_never_changes_the_result_of_the_job(self):
+        ok, bad = lambda *a: ({"KRW-NEW": self.OLD["markets"]["KRW-OLD"]}, "평소를 낸 종목 1개"), mock.Mock(side_effect=ValueError("x"))
+        for baseline, rc, last in ((bad, 2, "BASELINE_FAIL"), (ok, 0, "BASELINE_OK"), (bad, 0, "BASELINE_OK")):          # 못 낸 날 · 낸 날 · 이미 있는 날
+            for pack in (mock.Mock(), mock.Mock(side_effect=OSError(28, "No space left on device"))):
+                ob.save_json(self.path, dict(self.read(), made="" if baseline is ok else self.read()["made"]))
+                with mock.patch.object(rd, "pack", pack):
+                    got, out = self.run_it(baseline)
+                pack.assert_called_once_with(self.td.name, NOW)
+                self.assertEqual((got, [x for x in out.splitlines() if x.startswith("BASELINE")]), (rc, [last]))
 
     def test_only_the_coins_change_and_only_once_a_day(self):
         asked = []

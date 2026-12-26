@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 얼마였을지를 나란히 적는다.
+**주문 코드가 없고, 사고파는 판단에 아무것도 돌려주지 않는다.** ob_pilot 이 읽기마다 주문을 다 낸 뒤에 부르고, 여기서 난 탈은 부르는 쪽이 잡아 알리기만 한다.
+
+왜 있나 (사용자 2026-12-27 "기록만 하자 일단", "대신 제대로, 나중에 충분히 검토가 가능하게 다방면으로")
+  이익은 얇게 끝나는데 손절은 −2% 까지 간다. +0.2% 밑에서 힘이 빠진 것을 더 일찍 정리하면 나을지 물었다. 가짜 시장으로는 가려지지 않았다 —
+  손실 하나하나는 작아지지만 돌아올 것까지 팔아 합은 같거나 나빴다. 그래서 파는 법은 그대로 두고, 실제 값으로 견줄 것을 모은다.
+
+무엇을 따라가나: 산 때부터 PATH_SEC(4시간 — 가장 오래 들고 있는 시간)까지. 판 뒤에도 끝까지 본다.
+  buy     실제로 산 것 모두
+  signal  사는 신호가 켜졌는데 사지 않은 것(자리가 없다 · 한도에 닿았다 …). 매도 1호가에 산 셈으로 친다. 이미 따라가고 있는 종목은 새로 시작하지 않는다.
+
+견주는 파는 법(RULES)은 결과를 보기 전에 정했다(2026-12-27). 다른 것도 raw 로 나중에 돌려 볼 수 있지만, **으뜸 비교는 g8 대 now 하나뿐이다** —
+  열세 가지를 늘어놓으면 그 가운데 하나는 우연으로도 좋아 보인다. 넷은 손실 쪽(힘 게이지 8 · 4, 나쁜 채 5분, −1% 이고 나쁨), 셋은 손절 폭, 셋은 이익 쪽, 둘은 견줄 기준이다.
+  힘 게이지: 산 때 0. 1분마다 점수가 위 경계를 넘으면(사는 신호의 점수) 0 으로, 아니면 (아래 경계 − 점수) ÷ (위 경계 − 아래 경계) 만큼 움직인다(한 번에 +1 까지,
+  0 밑으로는 안 간다). 호가가 나쁠수록 빨리 차고 좋아지면 준다. 값을 못 낸 분에는 그대로다. 차 있어도 +0.2% 위에서는 꺾이면 팔기에 맡긴다.
+
+적는 것 (상태 폴더의 paths/ 한 곳. 이 폴더만 내려받으면 된다)
+  raw/YYYYMMDD/<번호>.jsonl.gz   따라간 것 하나가 한 파일. 이것만으로 어떤 파는 법이든 처음부터 다시 돌려 볼 수 있다(--replay). 줄의 꼴:
+      {"head": …}                산 값 · 산 때의 점수 · 직전 조건의 값 · 그때 시장
+      [초, 매수 1호가, 매도 1호가, 매수 15단 합, 매도 15단 합, 매수 5단 합, 매도 5단 합, 앞 줄부터의 거래대금(못 읽었으면 null), 마지막 체결가]
+                                 읽을 때마다(5초). 초는 산 때부터 센 것이라 사기 전은 −, 사기 30분 전부터 있다. 못 읽은 때는 줄이 없다.
+      {"v": [초, 신호, 직전 조건, 30분 거래대금, 점수, 매수 순위, 매도 순위, 쏠림 순위], "mk": [BTC 값, 1분 변화, 30분 변화, 30분 동안 오른 종목의 %]}
+                                 1분마다. 변화는 모든 종목의 가운데값(%). v 가 짧으면 그 분에 값을 못 낸 것이다.
+      {"cuts": [아래 경계, 위 경계, 거래 많음 경계]}   그 종목의 경계가 바뀔 때마다 · {"sell": …} 실제로 판 줄(장부 그대로) · {"restart": 1} 프로그램을 다시 띄운 곳
+  open/<번호>.jsonl              따라가는 중인 것. 다시 띄우면 이것을 처음부터 먹여 이어 간다 — 상태를 따로 두지 않는다.
+  whatif.jsonl                   끝난 것마다 한 줄: 파는 법마다 [초, 까닭, 수수료 뺀 %], 실제로 판 것, 가장 높고 낮았던 때, 몇 분 뒤의 값, 어디까지 내려갔다 돌아왔나.
+  raw 는 KEEP_DAYS 지나면 지운다(남은 디스크가 MIN_FREE_MB 의 두 배 밑이면 30일). MIN_FREE_MB 밑이면 새로 만들지 않는다. whatif.jsonl 은 지우지 않는다.
+
+  '더 낫다 · 더 나쁘다' 는 같은 날 산 것을 한 덩이로 세어(시장을 함께 탄다) MIN_DAYS 이상이고, 차이가 오차의 WIDE 배를 넘을 때만 적는다.
+  날마다 들여다보면 두 배쯤은 우연으로도 자주 넘기 때문에 세 배로 한다.
+  기존 10종목의 2026-12-24 ~ 2027-01-13 은 급락 연구의 검증 구간이라 적기만 하고, 1/14 까지는 표와 아침 줄에서 뺀다(몇 개를 뺐는지는 적는다).
+
+쓰기
+  python3 ob_paths.py                                       지금까지 모은 것의 표
+  python3 ob_paths.py --dir 받은폴더 --replay               raw 를 처음부터 다시 돌린 표. 서버에서 말고, 내려받은 PC 에서 한다
+  python3 ob_paths.py --dir 받은폴더 --rule gauge=6,stop=0.015 --rule bad=3     다른 파는 법도 함께(BASE 에서 다른 값만 적는다)
+"""
+import argparse
+import datetime
+import gzip
+import json
+import os
+import shutil
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ob_pilot as ob  # noqa: E402  (점수 · 파는 규칙을 그대로 불러 쓴다)
+
+PATH_SEC = 14400                   # 산 뒤 따라가는 시간
+LATE_SEC = 600                     # 그때까지 다 팔리지 않았거나 호가가 안 읽히면 이만큼 더 기다린다
+MAX_OPEN = 60                      # 함께 따라가는 수가 이만큼이면 사지 않은 신호는 새로 시작하지 않는다(산 것은 늘 따라간다)
+KEEP_DAYS, MIN_FREE_MB = 90, 1000  # 하나에 60KB 안팎, 하루 100 ~ 200개면 하루 10MB 안팎
+MIN_DAYS, WIDE = 14, 3             # 차이가 있다고 말하려면(맨 위)
+TELL_DAYS = 60                     # 아침 글은 이만큼의 것으로 센다(서버에서 다 들고 있지 않으려고)
+FEE = ob.DEFAULTS["fee"]
+MARKS = (1, 3, 5, 10, 20, 30, 60, 120, 180, 240)             # 산 뒤 몇 분의 값을 적나
+LEVELS = (-3, -2, -1.5, -1, -0.5, 0.5, 1, 2, 3, 5)           # 산 값에서 이만큼(%) 간 적이 있나
+BASE = {"target": 0.02, "stop": 0.02, "hold_sec": PATH_SEC, "fade_sec": 600, "fade_min": 0.002, "fade_gap": 0.003}       # 2026-12-27 에 쓰는 파는 법(#681)
+RULES = {                                                    # {이름: (읽을 이름, BASE 에서 다른 것)}
+    "now": ("지금처럼", {}),
+    "g8": ("힘이 다 빠지면(8)", {"gauge": 8}),
+    "g4": ("힘이 다 빠지면(4)", {"gauge": 4}),
+    "bad5": ("호가가 나쁜 채 5분이면", {"bad": 5}),
+    "soft": ("−1% 이고 호가도 나쁘면", {"soft": 0.01}),
+    "s10": ("손절 −1%", {"stop": 0.01}),
+    "s15": ("손절 −1.5%", {"stop": 0.015}),
+    "s30": ("손절 −3%", {"stop": 0.03}),
+    "any": ("힘이 붙어 있어도 꺾이면", {"any": 1}),
+    "w5": ("+0.5% 위에서 0.5% 꺾이면", {"fade_min": 0.005, "fade_gap": 0.005}),
+    "w10": ("+1% 위에서 0.5% 꺾이면", {"fade_min": 0.01, "fade_gap": 0.005}),
+    "old": ("예전처럼 +2% 에", {"fade_sec": 0}),
+    "hold": ("4시간 그냥 들고", {"fade_sec": 0, "target": 99.0, "stop": 0.99}),
+}
+MAIN = "g8"                                                  # 으뜸 비교: 이것 대 now
+TELL = ("now", MAIN, "s10", "hold")                          # 아침 줄에 적는 것
+
+
+# ---------------------------------------------------------------- 계산(파일 · 네트워크 없음)
+def leave(r, bb, entry, held, top, still, strong, g, bad):
+    """파는 법 r 이면 지금 파나 → 까닭 또는 None. 손절 · 시간 · 꺾임은 실제로 쓰는 ob_pilot.exit_reason 그대로이고, 이익이 아닐 때 '힘이 빠졌다' 만 여기서 더한다.
+    g = 힘 게이지, bad = 점수가 아래 경계 밑인 채로 이어진 분."""
+    why = ob.exit_reason(bb, entry, held, r, top, still, strong and not r.get("any"))
+    if why is None and bb < entry * (1 + r["fade_min"]) * (1 - ob.TOL) and (
+            g >= r.get("gauge", 1e9) or bad >= r.get("bad", 1e9) or (bad and bb <= entry * (1 - r.get("soft", 1.0)) * (1 + ob.TOL))):
+        return "weak"
+    return why
+
+
+class Trace(object):
+    """산 것 하나의 4시간. 적는 줄을 그대로 차례로 먹는다(feed) → 파는 법마다 언제 얼마에 팔렸을지가 나온다.
+    적으면서 낸 결과와, 적어 둔 파일을 나중에 다시 먹여 낸 결과가 같다 — 그래서 다시 띄울 때도 파일만 다시 먹인다."""
+
+    def __init__(self, head, rules=None):
+        self.head, self.lines, self.raw = head, [], True     # lines = 아직 파일에 안 쓴 줄, raw = 파일에 적고 있나
+        self.rules = {k: dict(BASE, **more) for k, (_name, more) in (rules or RULES).items()}
+        self.cuts, self.g, self.bad, self.t_on = None, 0.0, 0, head.get("t_on")
+        self.top, self.low, self.t_top, self.t_low = 0.0, 1e18, 0.0, 0.0
+        self.last, self.hole, self.n, self.minutes, self.full = head["from"], 0.0, 0, 0, False
+        self.out, self.marks, self.lv, self.k = {}, {}, {}, 0
+        self.real, self.closed, self.cumv = None, False, None
+
+    def add(self, x):
+        self.lines.append(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n")
+        self.feed(x)
+
+    def feed(self, x):
+        if isinstance(x, list):
+            self.tick(x)
+        elif "v" in x:
+            self.minute(x["v"])
+        elif "cuts" in x:
+            self.cuts = x["cuts"]
+        elif "sell" in x:
+            self.sell(x["sell"])
+        elif "restart" in x:
+            self.t_on = None                                 # 다시 띄운 프로그램은 앞의 힘을 모른다(실제 매매도 그렇다)
+
+    def net(self, bb):
+        """매수 1호가 bb 에 팔면 낸 돈의 몇 %(양쪽 수수료를 뺀 값)."""
+        return 100.0 * (bb * (1 - FEE) / self.head["paid"] - 1)
+
+    def minute(self, v):
+        if len(v) < 2:                                       # 그 분에 값을 못 냈다
+            return
+        self.minutes += 1
+        self.t_on = v[0] if v[1] else None
+        if len(v) > 4:
+            (lo, hi), sc = self.cuts[:2], v[4]
+            self.g = 0.0 if sc > hi else max(0.0, self.g + min(1.0, (lo - sc) / max(hi - lo, 1e-9)))
+            self.bad = self.bad + 1 if sc <= lo else 0
+
+    def tick(self, x):
+        sec, bb, entry = x[0], x[1], self.head["entry"]
+        if sec <= self.head["from"] or self.full:            # 사기 전의 것은 적어 두기만 한다
+            return
+        self.hole, self.last, self.n = max(self.hole, sec - self.last), sec, self.n + 1
+        if bb > self.top:
+            self.top, self.t_top = bb, sec
+        if bb < self.low:
+            self.low, self.t_low = bb, sec
+        strong = self.t_on is not None and sec - self.t_on <= ob.STRONG_SEC
+        for k, r in self.rules.items():
+            if k not in self.out:
+                why = leave(r, bb, entry, sec, self.top, sec - self.t_top, strong, self.g, self.bad)
+                if why:
+                    self.out[k] = [sec, why, round(self.net(bb), 4)]
+        up = round(100.0 * (bb / entry - 1), 4)
+        for k in LEVELS:                                     # 거기까지 처음 간 때와, 그 뒤 4시간 안에 가장 좋았던(올랐던 것은 가장 나빴던) 값
+            was = self.lv.get(str(k))
+            if was:
+                was[1] = max(was[1], up) if k < 0 else min(was[1], up)
+            elif up <= k if k < 0 else up >= k:
+                self.lv[str(k)] = [sec, up]
+        while self.k < len(MARKS) and sec >= 60 * MARKS[self.k]:
+            if sec - 60 * MARKS[self.k] <= 60:
+                self.marks[str(MARKS[self.k])] = round(self.net(bb), 4)
+            self.k += 1
+        self.full = sec >= PATH_SEC
+
+    def sell(self, e):
+        """실제로 판 줄. 나눠 팔렸으면 더한다."""
+        r = self.real or {"krw": 0.0, "cost": 0.0}
+        r["krw"], r["cost"] = r["krw"] + e["pnl_krw"], r["cost"] + e["funds"] - e["fee"] - e["pnl_krw"]
+        r.update(sec=round(e["t"] - self.head["t"], 2), why=e.get("why"), bb=e.get("bb"))
+        self.real, self.closed = r, bool(e.get("closed", True))
+
+    def row(self):
+        """끝난 것의 한 줄."""
+        pct = lambda px: round(100.0 * (px / self.head["entry"] - 1), 4)     # noqa: E731
+        out = {k: v for k, v in self.head.items() if k not in ("from", "t_on")}
+        out.update(out=self.out, best=[self.t_top, pct(self.top)] if self.n else None, worst=[self.t_low, pct(self.low)] if self.n else None,
+                   marks=self.marks, lv=self.lv, n=self.n, minutes=self.minutes, hole=round(self.hole, 1), raw=self.raw)
+        if self.head["kind"] == "buy":
+            r = self.real
+            out["real"] = {"sec": r["sec"], "why": r["why"], "net": round(100.0 * r["krw"] / r["cost"], 4), "krw": round(r["krw"], 2), "bb": r["bb"]} if r and self.closed else None
+        return out
+
+
+def load(path, rules=None):
+    """적어 둔 파일 하나를 처음부터 먹인다 → Trace, 머리 줄이 없으면 None. 쓰다 만 줄은 건너뛴다."""
+    tr = None
+    with (gzip.open if path.endswith(".gz") else open)(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            try:
+                x = json.loads(line)
+            except ValueError:
+                continue
+            if tr is not None:
+                tr.feed(x)
+            elif isinstance(x, dict) and "head" in x:
+                tr = Trace(x["head"], rules)
+            else:
+                return None
+    return tr
+
+
+def back(s, ts, slack):
+    """시각이 ts 이하인 표본 가운데 가장 늦은 것을 뒤에서부터 찾는다. slack 초보다 더 앞의 것뿐이면 None."""
+    for raw in reversed(s.q):
+        r = ob.SAMPLE.unpack(raw)
+        if r[0] <= ts:
+            return r if ts - r[0] <= slack else None
+    return None
+
+
+def middle(xs):
+    return sorted(xs)[len(xs) // 2] if xs else None
+
+
+# ---------------------------------------------------------------- 모으기
+class Recorder(object):
+    """읽기마다 step 을 한 번(주문 뒤에). 실제로 사고판 것은 실주문 장부에 새로 적힌 줄로 안다."""
+
+    def __init__(self, state_dir):
+        import ob_live as ol
+        self.dir, self.ledger = os.path.join(state_dir, "paths"), os.path.join(state_dir, ol.LEDGER_NAME)
+        self.blind = (ol.BLIND_MARKETS, ol.BLIND_FROM, ol.BLIND_UNTIL)
+        self.at = os.path.getsize(self.ledger) if os.path.exists(self.ledger) else 0      # 켜기 전의 줄은 보지 않는다
+        self.open, d = {}, os.path.join(self.dir, "open")    # {번호: Trace}
+        self.todo = sorted(os.listdir(d)) if os.path.isdir(d) else []            # 앞 프로그램이 따라가던 것들. 읽는 것은 처음 부를 때부터 — 파는 일이 먼저다
+        self.t_flush, self.seen = 0.0, (None, None)          # seen = (시각, 그때의 market)
+
+    def file(self, tr):
+        return os.path.join(self.dir, "open", tr.head["id"] + ".jsonl")
+
+    def step(self, now, lead, cands, held):
+        """lead = 신호를 내는 ob_pilot.Pilot(보기만 한다), cands = 그 분의 신호 또는 None(판단하는 분이 아니다), held = 실주문의 들고 있는 것."""
+        if self.todo:
+            self.resume()
+            if self.todo:                                    # 다 되살린 다음에 이어 간다(그동안 사고판 것은 장부에 남아 있다)
+                return
+        if cands is not None:                                # 실제 매매와 같은 차례: 그 분의 점수를 먼저, 그 다음에 지금 값
+            self.minute(now, lead)
+        for tr in self.open.values():
+            s = lead.series.get(tr.head["m"])
+            if s is not None and s.t_last == now:
+                tr.add(self.sample(tr, ob.SAMPLE.unpack(s.q[-1]), lead.last_quotes.get(tr.head["m"])))
+        if self.begin(now, lead, cands or (), held) or now - self.t_flush >= 55:
+            self.t_flush = now
+            self.flush()
+        self.finish(now)
+
+    def news(self):
+        """실주문 장부에 새로 적힌 줄들(다 적힌 줄까지만)."""
+        size = os.path.getsize(self.ledger) if os.path.exists(self.ledger) else 0
+        if size <= self.at:
+            self.at = size
+            return []
+        with open(self.ledger, "rb") as f:
+            f.seek(self.at)
+            text = f.read(size - self.at)
+        text = text[:text.rfind(b"\n") + 1]
+        self.at += len(text)
+        out = []
+        for line in text.splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return [e for e in out if isinstance(e, dict)]
+
+    def sold(self, e):
+        mine = [tr for tr in self.open.values() if tr.head["kind"] == "buy" and tr.head["m"] == e.get("m") and not tr.closed]
+        if not mine:
+            return                                           # 이 기록을 켜기 전에 산 것
+        tr = max(mine, key=lambda tr: tr.head["t"])
+        if e["ev"] == "sell":
+            tr.add({"sell": {k: e.get(k) for k in ("t", "id", "why", "bb", "avg", "funds", "fee", "pnl_krw", "closed", "late")}})
+        else:                                                # 사람이 앱에서 정리한 것: 얼마에 팔렸는지 견줄 수 없다
+            tr.closed = True
+
+    def sample(self, tr, r, q):
+        """표본(ob_pilot.SAMPLE) → 적는 줄."""
+        dv = None
+        if r[8]:
+            dv, tr.cumv = 0 if tr.cumv is None else round(r[7] - tr.cumv), r[7]
+        return [round(r[0] - tr.head["t"], 2), r[5], r[6]] + [float("%.5g" % v) for v in r[1:5]] + [dv, q[2] if q else None]
+
+    def market(self, now, lead):
+        """→ ([BTC 값, 모든 종목의 1분 · 30분 변화의 가운데값(%), 30분 동안 오른 종목의 %], {종목: 30분 변화 %}). 같은 읽기에서는 한 번만 센다."""
+        if self.seen[0] == now:
+            return self.seen[1]
+        mid, slack = (lambda r: (r[5] + r[6]) / 2.0), lead.p["gap_tol_sec"]
+        one, half, btc = [], {}, None
+        for m, s in lead.series.items():
+            if s.t_last != now or not s.q:
+                continue
+            cur, a, b = mid(ob.SAMPLE.unpack(s.q[-1])), back(s, now - 60 + 1, slack), s.at_or_before(now - lead.p["window_sec"])
+            if m == "KRW-BTC":
+                btc = cur
+            if a:
+                one.append(100.0 * (cur / mid(a) - 1))
+            if b and now - lead.p["window_sec"] - b[0] <= slack:
+                half[m] = 100.0 * (cur / mid(b) - 1)
+        r4 = lambda x: None if x is None else round(x, 4)    # noqa: E731
+        self.seen = now, ([btc, r4(middle(one)), r4(middle(half.values())), round(100.0 * sum(x > 0 for x in half.values()) / len(half), 1) if half else None], half)
+        return self.seen[1]
+
+    def minute(self, now, lead):
+        if not self.open:
+            return
+        (mk, _), near, p = self.market(now, lead), set(lead.near), lead.p
+        for tr in self.open.values():
+            m = tr.head["m"]
+            s, mc, v = lead.series.get(m), lead.mcfg.get(m), [round(now - tr.head["t"], 2)]
+            f = s.features(now, p["window_sec"], p["gap_tol_sec"]) if s is not None else None
+            if f:
+                v += [int(lead.t_on.get(m) == now), int(m in near), round(f["value30"])]
+                if mc:
+                    cuts, sc = list(mc["score_cuts"]) + [mc["busy_cut"]], ob.score_of(f, mc)
+                    if cuts != tr.cuts:
+                        tr.add({"cuts": cuts})
+                    v += [round(sc[k], 5) for k in ("score", "r_bid", "r_ask", "r_share")]
+            tr.add({"v": v, "mk": mk})
+
+    def begin(self, now, lead, cands, held):
+        """장부에 새로 적힌 것(산 것 · 판 것)을 적힌 차례대로 옮기고, 사지 못한 신호를 시작한다 → 새로 적힌 것이 있나."""
+        rank, n, news = {m: i + 1 for i, (m, _sc) in enumerate(cands)}, len(self.open), self.news()
+        for e in news:
+            if e.get("ev") in ("sell", "forget"):
+                self.sold(e)
+            elif e.get("ev") == "buy" and e["id"] not in self.open:
+                pos = held.get(e["m"]) or {}
+                mine = pos.get("buy_id") == e["id"]
+                self.start(now, lead, "buy", e["id"], e["m"], pos["t_in"] if mine else e["t"], e["avg"], (e["funds"] + e["fee"]) / e["qty"],
+                           (e.get("bb"), e.get("ba")), e.get("sig"), (rank.get(e["m"]), len(cands)), pos.get("x") if mine else None)
+        busy = {tr.head["m"] for tr in self.open.values()}
+        for m, sc in cands:
+            bb, ba = lead.last_quotes[m][:2]
+            if m not in busy and len(self.open) < MAX_OPEN and (ba - bb) / ((ba + bb) / 2) <= lead.p["max_spread_pct"] / 100.0:
+                self.start(now, lead, "signal", "sig-%s-%s" % (time.strftime("%y%m%d%H%M%S", time.gmtime(now)), m.split("-", 1)[-1]), m, now, ba, ba * (1 + FEE),
+                           (bb, ba), {k: round(sc[k], 4) for k in ("score", "r_bid", "r_ask", "r_share")}, (rank[m], len(cands)), None)
+        return bool(news) or len(self.open) > n
+
+    def start(self, now, lead, kind, oid, m, t_in, entry, paid, quote, sig, rank, x):
+        s, p, (mk, half) = lead.series[m], lead.p, self.market(now, lead)
+        rows = list(s.rows())
+        wide = middle([r[6] / r[5] for r in rows if r[0] >= now - p["window_sec"]])
+        ends = [v for k, v in s.hl.items() if k >= int(now // ob.HALF) - int(p["hold_sec"] // ob.HALF)]
+        hi, lo = (max(v[0] for v in ends), min(v[1] for v in ends)) if ends else (0.0, 0.0)
+        head = {"id": oid, "kind": kind, "m": m, "t": t_in, "from": round(now - t_in, 2), "entry": entry, "paid": paid, "bb": quote[0], "ba": quote[1], "ver": lead.ver, "sig": sig,
+                "t_on": round(lead.t_on[m] - t_in, 2) if m in lead.t_on else None, "unit": p["depth_unit"], "x": x,
+                "at": {"rank": rank[0], "signals": rank[1], "value24": s.value24, "range": round(s.swing(now, p["hold_sec"]), 3), "spread30": round(100.0 * (wide - 1), 4) if wide else None,
+                       "place": round((rows[-1][5] - lo) / (hi - lo), 3) if hi > lo and rows else None,        # 직전 4시간의 가장 낮은 값 0 ~ 가장 높은 값 1
+                       "chg30": round(half[m], 4) if m in half else None, "btc30": round(half["KRW-BTC"], 4) if "KRW-BTC" in half else None, "mk": mk}}
+        if m in self.blind[0] and self.blind[1] <= t_in < self.blind[2]:
+            head["blind_until"] = self.blind[2]
+        os.makedirs(os.path.join(self.dir, "open"), exist_ok=True)
+        tr = self.open[oid] = Trace(head)
+        tr.raw = shutil.disk_usage(self.dir).free >= MIN_FREE_MB * 1e6
+        tr.lines.append(json.dumps({"head": head}, ensure_ascii=False) + "\n")
+        if m in lead.mcfg:
+            tr.add({"cuts": list(lead.mcfg[m]["score_cuts"]) + [lead.mcfg[m]["busy_cut"]]})
+        for r in rows:
+            tr.add(self.sample(tr, r, lead.last_quotes.get(m) if r[0] == now else None))
+
+    # ---------------------------------------------------------------- 파일
+    def flush(self):
+        """모아 둔 줄을 파일에. 못 쓴 것은 그 뒤로 파일에 적지 않는다(견주기는 이어 간다)."""
+        bad = None
+        for tr in self.open.values():
+            text, tr.lines = "".join(tr.lines), []
+            if text and tr.raw:
+                try:
+                    with open(self.file(tr), "a", encoding="utf-8") as f:
+                        f.write(text)
+                except OSError as e:
+                    bad, tr.raw = e, False
+        if bad:
+            raise bad
+
+    def resume(self):
+        """다시 띄웠다: 따라가던 것들을 파일에서 되살린다. 한 번에 1초어치까지(파는 일을 오래 막지 않게). 읽지 못하는 파일은 그대로 두고 넘어간다."""
+        t = time.perf_counter()
+        while self.todo and time.perf_counter() - t < 1:
+            tr = load(os.path.join(self.dir, "open", self.todo.pop(0)))
+            if tr is not None:
+                tr.lines.append("\n")                        # 앞 프로그램이 줄을 쓰다 만 채 꺼졌을 수 있다
+                tr.add({"restart": 1})
+                self.open[tr.head["id"]] = tr
+
+    def finish(self, now):
+        """다 본 것을 눌러 담고 한 줄로 적는다. 한 번에 하나만(눌러 담는 데 수십 ms 걸린다). 하다가 탈이 나면 open/ 에 남아 다음에 띄울 때 다시 한다."""
+        for oid, tr in self.open.items():
+            if now - tr.head["t"] >= PATH_SEC + LATE_SEC or (tr.full and (tr.closed or tr.head["kind"] != "buy")):
+                self.flush()
+                del self.open[oid]
+                path, days = self.file(tr), os.path.join(self.dir, "raw")
+                if os.path.exists(path):
+                    day = os.path.join(days, ob.utc_day(tr.head["t"]).replace("-", ""))
+                    os.makedirs(day, exist_ok=True)
+                    to = os.path.join(day, os.path.basename(path) + ".gz")
+                    with open(path, "rb") as f, gzip.open(to + ".tmp", "wb", 6) as z:
+                        shutil.copyfileobj(f, z)
+                    os.replace(to + ".tmp", to)
+                ob.append_lines(os.path.join(self.dir, "whatif.jsonl"), [tr.row()])
+                if os.path.exists(path):
+                    os.remove(path)
+                cut = ob.utc_day(now - 86400 * (KEEP_DAYS if shutil.disk_usage(self.dir).free >= 2 * MIN_FREE_MB * 1e6 else 30)).replace("-", "")
+                for d in os.listdir(days) if os.path.isdir(days) else ():
+                    if d.isdigit() and d < cut:
+                        shutil.rmtree(os.path.join(days, d), ignore_errors=True)
+                return
+
+    def close(self):
+        if self.open:
+            self.flush()
+
+    def day_text(self, now):
+        """아침 알림에 붙이는 줄. 끝난 것이 없으면 빈 글."""
+        return tell(*read_rows(self.dir, now, now - TELL_DAYS * 86400, TELL))
+
+
+# ---------------------------------------------------------------- 보기
+def read_rows(folder, now, since=0, names=None):
+    """whatif.jsonl → (줄들, 급락 연구의 검증 구간이라 아직 뺀 수). 같은 번호가 둘이면(적다가 꺼졌다 켜진 것) 뒤의 것.
+    since = 이때부터 산 것만, names = 이 파는 법들의 결과만 들고 온다(서버의 아침 글)."""
+    by, path = {}, os.path.join(folder, "whatif.jsonl")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    if r["t"] >= since:
+                        by[r["id"]] = r if names is None else {"kind": r["kind"], "t": r["t"], "blind_until": r.get("blind_until", 0), "out": {k: r["out"][k] for k in names if k in r["out"]}}
+                except (ValueError, KeyError, TypeError):
+                    continue
+    return visible(by.values(), now)
+
+
+def visible(rows, now):
+    rows = sorted(rows, key=lambda r: r["t"])
+    got = [r for r in rows if r.get("blind_until", 0) <= now]
+    return got, len(rows) - len(got)
+
+
+def error(ds, ts):
+    """차이들의 (평균, 표준오차, 날 수). 같은 날(09:00 KST 부터) 산 것들은 시장을 함께 타므로 한 덩이로 센다 — 따로 세면 오차가 실제보다 작게 나온다."""
+    mean, by = sum(ds) / len(ds), {}
+    for d, t in zip(ds, ts):
+        by.setdefault(int(t // 86400), []).append(d - mean)
+    k = len(by)
+    return mean, (k / (k - 1.0) * sum(sum(x) ** 2 for x in by.values())) ** 0.5 / len(ds) if k > 1 else None, k
+
+
+def compare(rows, k):
+    """→ (평균, 표준오차, 날 수, 쌍의 수): 파는 법 k − 지금처럼, 한 번에 몇 %p. 견줄 것이 없으면 None."""
+    both = [r for r in rows if k in r["out"] and "now" in r["out"]]
+    return error([r["out"][k][2] - r["out"]["now"][2] for r in both], [r["t"] for r in both]) + (len(both),) if both else None
+
+
+def spread(c):
+    """→ '+0.123%p(±0.456)'. ± = 우연으로도 나는 폭."""
+    return "%+.3f%%p%s" % (c[0], "(±%.3f)" % (WIDE * c[1]) if c[1] is not None else "")
+
+
+def verdict(c):
+    mean, se, k, _n = c
+    return "%s — %s" % (spread(c), "아직 모른다" if se is None or k < MIN_DAYS or abs(mean) <= WIDE * se else "더 낫다" if mean > 0 else "더 나쁘다")
+
+
+def average(xs):
+    return sum(xs) / len(xs) if xs else None
+
+
+def tell(rows, hidden=0):
+    """아침 글: 산 것들을 다르게 팔았으면, 그리고 사지 못한 신호까지 합친 으뜸 비교. 끝난 것이 없으면 빈 글."""
+    mine, c = [r for r in rows if r["kind"] == "buy"], compare(rows, MAIN)
+    out = []
+    if mine:
+        out.append("📒 산 것 %d번을 다르게 팔았으면(한 번 평균)%s" % (len(mine), " — 1/14 까지 빼 둔 것 %d" % hidden if hidden else ""))
+        out += ["· %s: %+.2f%%" % (RULES[k][0].split("(")[0], average([r["out"][k][2] for r in mine if k in r["out"]])) for k in TELL if any(k in r["out"] for r in mine)]
+    if c:
+        out.append("%s%s'%s' 이 '%s' 보다 %s" % ("" if mine else "📒 ", "사지 못한 신호까지 %d번으로 보면 " % len(rows) if len(rows) > len(mine) else "", RULES[MAIN][0].split("(")[0],
+                                             RULES["now"][0], verdict(c)))
+    return "\n" + "\n".join(out) if out else ""
+
+
+def table(rows, rules):
+    lines = []
+    for k, (name, _more) in rules.items():
+        xs = [r["out"][k][2] for r in rows if k in r["out"]]
+        if not xs:
+            continue
+        up, dn, c = [x for x in xs if x > 0], [x for x in xs if x <= 0], compare(rows, k)
+        lines.append("  %s: 평균 %+.3f%% · 이김 %.0f%% · 이길 때 %s · 질 때 %s%s" % (
+            name, average(xs), 100.0 * len(up) / len(xs), "%+.2f%%" % average(up) if up else "-", "%+.2f%%" % average(dn) if dn else "-",
+            "" if k == "now" or not c else " · 지금보다 " + spread(c)))
+    return lines
+
+
+def report(rows, hidden, rules=None):
+    """모은 것 → 요약 글."""
+    rules, day = rules or RULES, lambda r: datetime.datetime.fromtimestamp(r["t"] + 9 * 3600, datetime.timezone.utc).strftime("%m/%d")
+    mine = [r for r in rows if r["kind"] == "buy"]
+    out = ["[파는 법 견주기] 끝난 것 %d (산 것 %d · 사지 못한 신호 %d)%s" % (len(rows), len(mine), len(rows) - len(mine), " · %s ~ %s" % (day(rows[0]), day(rows[-1])) if rows else "")]
+    if hidden:
+        out.append("  급락 연구의 검증 구간이라 1/14 까지 빼 둔 것 %d" % hidden)
+    if not rows:
+        return "\n".join(out)
+    done = [r for r in mine if r.get("real") and "now" in r["out"] and (r.get("x") or BASE) == BASE]
+    if done:
+        same = sum(1 for r in done if r["real"]["why"] == r["out"]["now"][1] and abs(r["real"]["sec"] - r["out"]["now"][0]) < 1)
+        out.append("  적은 것이 맞나 — 실제로 판 때 · 까닭이 '%s' 과 같은 것 %d/%d · 실제 평균 %+.3f%%" % (RULES["now"][0], same, len(done), average([r["real"]["net"] for r in done])))
+    for name, part in (("산 것 %d" % len(mine), mine), ("사지 못한 신호까지 %d" % len(rows), rows)):
+        if part and (part is mine or len(rows) > len(mine)):
+            out += ["■ %s — 수수료를 뺀 값, ± 는 우연으로도 나는 폭" % name] + table(part, rules)
+    out.append("■ 으뜸 비교('%s' − '%s')를 나눠 보면" % (RULES[MAIN][0], RULES["now"][0]))
+    half = len(rows) // 2
+    for name, part in (("모두", rows), ("산 때 시장이 내리고 있던 것", [r for r in rows if (r["at"]["mk"][2] or 0) < 0]), ("산 때 시장이 오르고 있던 것", [r for r in rows if (r["at"]["mk"][2] or 0) > 0]),
+                       ("앞 절반", rows[:half]), ("뒤 절반", rows[half:])):
+        c = compare(part, MAIN)
+        if c:
+            out.append("  %s %d: %s" % (name, c[3], verdict(c)))
+    out.append("■ 4시간 동안 어디까지 갔나(산 값에서, 수수료 빼기 전)")
+    out.append("  오른 쪽: " + " · ".join("+%g%% %.0f%%" % (k, 100.0 * sum(str(k) in r["lv"] for r in rows) / len(rows)) for k in LEVELS if k > 0))
+    for k in LEVELS[::-1]:
+        hit = [r["lv"][str(k)] for r in rows if str(k) in r["lv"]]
+        if k < 0 and hit:
+            out.append("  %g%% 까지 내려간 것 %d(%.0f%%) — 그 뒤 +0.2%% 위로 돌아온 것 %.0f%%" % (k, len(hit), 100.0 * len(hit) / len(rows), 100.0 * sum(x[1] >= 0.2 for x in hit) / len(hit)))
+    out.append("  그냥 들고 있었으면(한 번 평균): " + " · ".join("%d분 %+.2f%%" % (k, average([r["marks"][str(k)] for r in rows if str(k) in r["marks"]]))
+                                                   for k in MARKS if any(str(k) in r["marks"] for r in rows)))
+    holes = sum(r["hole"] > 120 for r in rows)
+    out.append("  2분 넘게 끊긴 데가 있는 것 %d · raw 가 다 있지 않은 것 %d" % (holes, sum(not r["raw"] for r in rows)))
+    return "\n".join(out)
+
+
+def parse_rule(text):
+    """'gauge=6,stop=0.015' → (읽을 이름, 다른 것)."""
+    more = {}
+    for part in text.split(","):
+        k, _, v = part.partition("=")
+        if k not in tuple(BASE) + ("gauge", "bad", "soft", "any"):
+            raise ValueError("모르는 이름 %r — %s" % (k, " · ".join(tuple(BASE) + ("gauge", "bad", "soft", "any"))))
+        more[k] = float(v)
+    if more.get("hold_sec", 0) > PATH_SEC:
+        raise ValueError("%d초까지만 적혀 있다" % PATH_SEC)
+    return text, more
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="산 뒤 4시간의 기록으로 파는 법을 견준다(주문 없음)")
+    ap.add_argument("--dir", default=os.path.join(os.path.expanduser(os.environ.get("OB_PILOT_STATE_DIR", "~/ob_pilot_state")), "paths"))
+    ap.add_argument("--replay", action="store_true", help="raw 를 처음부터 다시 돌린다")
+    ap.add_argument("--rule", action="append", default=[], help="다시 돌려 볼 파는 법, 예: gauge=6,stop=0.015 (여러 번 적을 수 있다)")
+    a = ap.parse_args(argv)
+    try:
+        rules = dict(RULES, **{t: parse_rule(t) for t in a.rule})
+    except ValueError as e:
+        print("파는 법을 읽지 못했다: %s" % e)
+        return 2
+    if a.replay or a.rule:
+        got = [load(os.path.join(d, fn), rules) for d, _, fns in os.walk(os.path.join(a.dir, "raw")) for fn in sorted(fns) if fn.endswith(".gz")]
+        rows, hidden = visible([tr.row() for tr in got if tr is not None], time.time())
+    else:
+        rows, hidden = read_rows(a.dir, time.time())
+    print(report(rows, hidden, rules))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

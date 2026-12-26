@@ -18,7 +18,8 @@ r"""ob_ready — 호가 실매매를 켜기 전과 돌리는 동안 쓰는 것�
         · hl: 최근 4시간의 반시간마다 고가 · 저가. 막 켠 ob_pilot 도 직전 4시간의 움직임을 바로 알게 한다.
       기록은 실매매 프로그램이 전 종목에 대해 적어 둔 것이다(12/26 까지는 ob-watch 가 60종목을 따로 적었다 — 있으면 같이 쓴다). 값이 그 뒤 어떻게 됐는지는 세지 않는다.
       낼 종목이 없거나, 신호가 어느 종목에서도 MIN_SIGNAL_PCT 를 못 넘거나, 중간에 탈이 나면 쓰던 것을 그대로 둔다.
-      설정의 markets · fit · version · made 만 바꾼다. 돌고 있는 ob_pilot 이 알아서 새로 읽는다. 오늘(UTC) 것이 있으면 아무것도 하지 않는다.
+      설정의 markets · fit · version · made 만 바꾼다. 돌고 있는 ob_pilot 이 알아서 새로 읽는다. 오늘(UTC) 것이 있으면 새로 내지 않는다.
+      끝으로, 평소를 내는 데 다 쓴 판단 줄(decisions_*.jsonl)을 눌러 둔다(pack) — 전 종목의 값이 분마다 있어 나중에 되짚어 볼 때 쓴다(사용자 12/27).
 
   python3 ob_ready.py blind on|off
       있는 점수 설정에서 그 구간의 매매(pilot.blind_ok)만 켜고 끈다. 경계와 version 은 그대로다. 다시 띄워야 적용된다.
@@ -40,8 +41,10 @@ r"""ob_ready — 호가 실매매를 켜기 전과 돌리는 동안 쓰는 것�
 import argparse
 import datetime
 import glob
+import gzip
 import json
 import os
+import shutil
 import sys
 import time
 from array import array
@@ -55,6 +58,7 @@ N_CANDLES = 200                    # 30분봉 개수(한 번에 받는 최대)
 MIN_SIGNAL_PCT = 1.0
 BASE_DAYS = 5                      # 평소를 낼 기록의 길이(일). 연구의 1차 녹화와 같다
 MAX_LOST = 5                       # 봉을 끝내 못 받은 종목이 이보다 많으면 그날 일은 실패로 친다(30분 뒤에 다시 한다)
+PACK_DAYS = 60                     # 눌러 둔 판단 줄을 이만큼 둔다(하루 25MB → 7MB 안팎)
 FIT = {"value24": 1e9, "range": 3.0, "spread30": 0.25}   # 직전 조건(맨 위)
 SKIP = frozenset("KRW-" + c for c in (
     "BTC ETH XRP SOL TRX DOGE NEAR SUI ERA "                      # 호가 신호가 보이지 않던 큰 9종목(고문 12/16 ② B). BTC · ETH 는 H3 도 같은 계좌로 사고판다
@@ -157,6 +161,21 @@ def baseline(dirs, now, get=ob.http_json, sleep=time.sleep):
     if most < MIN_SIGNAL_PCT:
         raise ValueError("신호가 거의 켜지지 않는다(가장 많은 종목도 %.1f%%) — 이 설정으로는 사지 않는다" % most)
     return out, note
+
+
+def pack(state_dir, now, most=3):
+    """평소를 내는 데 더 쓰지 않는 날(BASE_DAYS 보다 하루 더 지난 것)의 판단 줄을 눌러 담는다. 한 번에 most 개까지. PACK_DAYS 가 지났거나, 디스크가 1GB 밑이면 14일이 지난 것부터 지운다."""
+    day = lambda n: ob.utc_day(now - n * 86400).replace("-", "")
+    old = [p for p in sorted(glob.glob(os.path.join(state_dir, "decisions_*.jsonl"))) if os.path.basename(p)[10:18] < day(BASE_DAYS + 1)]
+    for p in old[:most]:
+        with open(p, "rb") as f, gzip.open(p + ".gz.tmp", "wb", 6) as z:
+            shutil.copyfileobj(f, z)
+        os.replace(p + ".gz.tmp", p + ".gz")
+        os.remove(p)
+    cut = day(PACK_DAYS if shutil.disk_usage(state_dir).free >= 1e9 else 14)
+    for p in glob.glob(os.path.join(state_dir, "decisions_*.jsonl.gz")):
+        if os.path.basename(p)[10:18] < cut:
+            os.remove(p)
 
 
 def near_now(markets, hold_sec, now, get=ob.http_json):
@@ -297,6 +316,33 @@ def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
     return bad, info
 
 
+def make_baseline(state_dir, cfg_path, now):
+    """종목마다의 평소를 새로 내어 점수 설정에 놓는다 → 끝나는 번호(0 됨 · 2 못 냄)."""
+    watch_dir = os.path.expanduser(os.environ.get("OB_WATCH_STATE_DIR", "~/ob_watch_state"))
+    try:
+        with open(cfg_path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        if cfg.get("made") == ob.utc_day(now):
+            print("오늘 것이 이미 있다(%d종목)\nBASELINE_OK" % len(cfg["markets"]))
+            return 0
+        markets, note = baseline([state_dir, watch_dir], now)
+        with open(cfg_path, encoding="utf-8") as f:                  # 내는 사이에 금액 단추 등이 설정을 바꿨을 수 있다 → 다시 읽어 종목의 것만 바꾼다
+            cfg = json.load(f)
+        cfg.update(markets=markets, fit=FIT, version="auto-" + ob.utc_day(now).replace("-", ""), made=ob.utc_day(now))
+        params = ob.check_config(cfg)
+        ob.save_json(cfg_path, cfg)
+    except Exception as e:
+        print("종목마다의 평소 값을 내지 못했다(%s: %s) — 쓰던 것을 그대로 둔다\nBASELINE_FAIL" % (type(e).__name__, str(e)[:300]))
+        return 2
+    print(note)
+    try:
+        print(ob.near_text(near_now(markets, params["hold_sec"], now)))
+    except Exception as e:                                           # 보여 주기만 하는 것이다
+        print("지금 살 만한 종목은 세어 보지 못했다(%s)" % type(e).__name__)
+    print("BASELINE_OK")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="호가 실매매: 종목마다의 평소 내기 · 설정 바꾸기 · 켜기 전 점검 (실제 주문 없음)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -309,29 +355,12 @@ def main(argv=None):
     cfg_path = os.path.expanduser(os.environ.get("OB_PILOT_CONFIG", os.path.join(state_dir, "score.json")))
     now = time.time()
     if a.cmd == "baseline":
-        watch_dir = os.path.expanduser(os.environ.get("OB_WATCH_STATE_DIR", "~/ob_watch_state"))
+        rc = make_baseline(state_dir, cfg_path, now)
         try:
-            with open(cfg_path, encoding="utf-8") as f:
-                cfg = json.load(f)
-            if cfg.get("made") == ob.utc_day(now):
-                print("오늘 것이 이미 있다(%d종목)\nBASELINE_OK" % len(cfg["markets"]))
-                return 0
-            markets, note = baseline([state_dir, watch_dir], now)
-            with open(cfg_path, encoding="utf-8") as f:                  # 내는 사이에 금액 단추 등이 설정을 바꿨을 수 있다 → 다시 읽어 종목의 것만 바꾼다
-                cfg = json.load(f)
-            cfg.update(markets=markets, fit=FIT, version="auto-" + ob.utc_day(now).replace("-", ""), made=ob.utc_day(now))
-            params = ob.check_config(cfg)
-            ob.save_json(cfg_path, cfg)
-        except Exception as e:
-            print("종목마다의 평소 값을 내지 못했다(%s: %s) — 쓰던 것을 그대로 둔다\nBASELINE_FAIL" % (type(e).__name__, str(e)[:300]))
-            return 2
-        print(note)
-        try:
-            print(ob.near_text(near_now(markets, params["hold_sec"], now)))
-        except Exception as e:                                           # 보여 주기만 하는 것이다
-            print("지금 살 만한 종목은 세어 보지 못했다(%s)" % type(e).__name__)
-        print("BASELINE_OK")
-        return 0
+            pack(state_dir, now)
+        except OSError as e:                                             # 나중에 볼 것일 뿐이다 — 평소를 낸 것은 그대로다
+            print("지난 판단 줄을 눌러 두지 못했다(%s)" % type(e).__name__)
+        return rc
     if a.cmd in ("blind", "fade"):
         on = a.value == "on"
         try:
