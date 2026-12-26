@@ -5,9 +5,9 @@
 
 산 것마다(산 뒤 ~ 판 뒤 2분) 적는 것
   사기   신호 때 값 → 보낸 순간의 값(그 사이 달아난 것) → 실제 체결가(밀린 것), 보내고 체결까지의 시간, 1호가에 있던 금액, 산 뒤 1 · 5 · 30 · 60초의 값
-  들고   1초마다의 호가. 목표 · 손절에 닿은 순간과 실제로 판 순간의 차이, 5초 읽기가 놓친 목표
+  들고   1초마다의 호가. 목표 · 손절에 닿은 순간과 실제로 판 순간의 차이, 5초 읽기가 놓친 목표, 꺾여서 판 것은 꼭대기에서 판 값까지
   팔기   판단 때 값 → 보낸 순간의 값 → 실제 체결가
-  만약   산 뒤 +1% 에 지정가 매도를 걸어 뒀다면 / 매수 1호가에 걸어 60초를 기다렸다면 — 그 값을 '지나간' 체결이 있을 때만 됐다고 본다(줄 맨 뒤)
+  만약   산 뒤 목표 값에 지정가 매도를 걸어 뒀다면 / 매수 1호가에 걸어 60초를 기다렸다면 — 그 값을 '지나간' 체결이 있을 때만 됐다고 본다(줄 맨 뒤)
   가상   같은 신호의 그림자 장부(taker) 손익과의 차이
 
 파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치)
@@ -144,7 +144,7 @@ def measure(tr, buy, sells, shadow=None):
         out["best"], out["worst"] = pct(max(s[2][0][0] for s in hold), entry), pct(min(s[2][0][0] for s in hold), entry)
         hit = {"target": [s for s in hold if s[2][0][0] >= up], "stop": [s for s in hold if s[2][0][0] <= dn]}
         out["target_seen"] = len(hit["target"])                      # 1초 호가에서 목표 위였던 횟수
-        out["missed_target"] = bool(hit["target"]) and last.get("why") != "target"
+        out["missed_target"] = bool(hit["target"]) and last.get("why") not in ("target", "turn") and "fade_gap" not in x      # 꺾이면 파는 매매는 목표에서 팔지 않는다
         if hit.get(last.get("why")):
             out["react_sec"] = round(t_out - hit[last["why"]][0][0], 2)
     step = tick_size(snaps)
@@ -211,10 +211,11 @@ def report(rows, fails):
         lines.append("■ 나올 때")
         show("닿은 뒤 팔기까지", lambda r: r.get("react_sec"), "초")
         lines.append("  목표에 닿았는데 못 판 것 %d건" % sum(1 for r in done if r.get("missed_target")))
+        show("꺾여서 판 것: 꼭대기에서 판 값까지", lambda r: pct(r["sell"]["avg"], r["buy"]["avg"]) - r["best"], src=[r for r in done if r.get("why") == "turn" and "best" in r])
         lines.append("■ 이렇게 했다면 (줄 맨 뒤로 엄하게)")
         al = [r for r in done if "ask_limit" in r]
         if al:
-            show("+1% 지정가 매도를 걸어 뒀다면", lambda r: r["ask_limit"]["pnl"], src=al)
+            show("목표 값에 지정가 매도를 걸어 뒀다면", lambda r: r["ask_limit"]["pnl"], src=al)
             show("그 건들의 실제", lambda r: r["real"], src=al)
         bl = [r for r in rows if "bid_limit" in r]
         if bl:

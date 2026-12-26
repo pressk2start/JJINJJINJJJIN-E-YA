@@ -35,12 +35,14 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
      위의 '거래 많음' 과 호가 점수도 직전 30분의 값이다.
      나오는 법: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
      수수료는 양쪽 fee(0.05%)씩. 닿았는지는 poll_sec 간격으로만 본다.
-     fade_sec 을 켜면 하나 더 — **식으면 판다**(사용자 12/26 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게"). 셋이 다 맞을 때:
-       ① 산 까닭이 사라졌다: 마지막 분의 판단이 '거래 많음 × 위 3분의 1' 이 아니다(값을 못 낸 분은 모르는 것이라 식었다고 보지 않는다).
-       ② 오름이 멈췄다: 산 뒤의 최고 매수 1호가가 fade_sec 동안 그대로이거나, 거기까지 번 것의 절반을 돌려줬다.
-       ③ 그래도 들어간 값보다 fade_min(0.2% = 양쪽 수수료 0.1% + 0.1%) 넘게 위다.
-     판 뒤에는 쉬지 않고 다음 신호에 바로 산다(사용자 12/26 "그냥 팔면 판 시점에서 알아서 다시").
-     가짜 시세(무작위 걸음, 2026-12-26)로 미리 안 것: 이기는 비율은 43% → 68% 로 오르지만 한 번 평균은 그대로이고, 사고파는 횟수가 두 배가 넘어 비용도 그만큼 는다.
+     fade_sec 을 켜면 +target 에서 파는 대신 **꼭대기를 따라가다 꺾이면 판다**(사용자 12/26 "올라가고 있다 꺾이면 팔고 … 꼭대기에서 최대한 팔도록",
+     "가다가도 힘이 붙으면 놔둬야지 계속 체크해서"). 꼭대기 = 산 뒤의 최고 매수 1호가. 들어간 값보다 fade_min(0.2% = 양쪽 수수료 0.1% + 0.1%) 넘게 위일 때만:
+       힘이 없으면  꼭대기에서 fade_gap(0.3%) 내려오면 판다. fade_sec(10분) 동안 새 고점이 없으면 내려오기 전에도 판다 — +(fade_min + fade_gap) 위에서만.
+       힘이 있으면  둔다. 번 것의 절반을 돌려주고 꼭대기에서 2 × fade_gap 넘게 내려왔을 때만 판다.
+     힘 = 마지막 분의 판단에서 사는 신호가 켜져 있다(지금 다시 골라도 살 종목이다). 1분마다 다시 본다. 값을 못 낸 분은 힘이 없는 것으로 본다.
+     −stop 과 hold_sec 은 그대로다. 판 뒤에는 쉬지 않고 다음 신호에 바로 산다(사용자 12/26 "그냥 팔면 판 시점에서 알아서 다시").
+     가짜 시세(무작위 걸음, 2026-12-26)로 미리 안 것: 파는 법만으로는 한 번 평균이 그대로다. 이길 때 버는 것이 커지고(0.35% → 0.50%) 이기는 비율은 준다(81% → 76%).
+     12/26 밤까지의 식으면 팔기(장부의 why 'fade', 이름표 '+fade')는 힘이 없을 때 10분 제자리거나 번 것의 절반을 돌려주면 팔았고, +target 에서는 늘 팔았다.
   5) 호가 차이가 max_spread_pct(0.5%)를 넘는 종목에는 들어가지 않는다(실주문과 같게 — CP · BARD 처럼 한 칸이 큰 종목이 걸린다).
   5') 한도(사용자 2026-12-18 '보수적으로 시작' — 첫 30건): 한 번 order_krw(1만 원), 한 종목에 하나, 동시에 max_open(1),
      UTC 하루 max_entries_per_day(10)번, 열린 금액의 합 ≤ budget_krw(10만 원).
@@ -110,8 +112,9 @@ DEFAULTS = {
     "max_entries_per_day": 10,     # UTC 하루의 들어가기 · 걸기 횟수. 사용자 12/18
     "target": 0.01, "stop": 0.01,  # 들어간 값 대비
     "hold_sec": 1800,              # 이 시간이 지나면 나온다
-    "fade_sec": 0,                 # 식으면 팔기: 새 고점이 이만큼 없으면 오름이 멈춘 것으로 본다. 0 이면 쓰지 않는다
-    "fade_min": 0.002,             # 식었을 때 파는 가장 작은 오름(들어간 값 대비, 수수료 빼기 전)
+    "fade_sec": 0,                 # 꺾이면 팔기(맨 위 4): 새 고점이 이만큼 없으면 제자리로 본다. 0 이면 쓰지 않고 target 에서 판다
+    "fade_min": 0.002,             # 그 규칙으로 파는 가장 작은 오름(들어간 값 대비, 수수료 빼기 전)
+    "fade_gap": 0.003,             # 산 뒤의 꼭대기에서 이만큼 내려오면 꺾인 것으로 본다
     "maker_wait_sec": 60,          # 걸어 둔 주문을 기다리는 시간
     "fee": 0.0005,                 # 한쪽 수수료
     "max_spread_pct": 0.5,         # 호가 차이(%)가 이보다 크면 들어가지 않는다
@@ -124,6 +127,7 @@ MIN_ORDER_KRW = 5000               # 업비트 최소 주문 금액. −stop 뒤
 TOL = 1e-9                         # 문턱 비교의 상대 여유: 1.1 × 1.01 = 1.1110000000000002 같은 소수 오차로 정확히 닿은 것을 놓치지 않게(연구의 #656 과 같은 고침)
 HARD_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 설정 파일로도 넘을 수 없는 값.
             "budget_krw": 100000, "max_entries_per_day": 60}                                         # 사용자가 정한 둘째 단계(동시 3 · 누적 3만 원)까지만. 넘기려면 코드를 고친다
+WHY = {"target": "목표", "stop": "손절", "time": "시간", "turn": "꺾임", "fade": "식음"}                  # 나온 까닭(식음 = 12/26 밤까지의 규칙)
 NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 못 내면 알린다(그동안 그 종목은 사지 않는다)
 NO_FIT_SEC = 10800                 # 직전 조건에 맞는 종목이 이만큼 하나도 없으면 알린다
 HALF = 1800                        # 고가 · 저가를 모아 두는 칸의 길이(초)
@@ -307,8 +311,8 @@ def check_config(cfg):
             raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(사용자가 정한 둘째 단계까지만 — 넘기려면 코드를 고친다)" % (k, p[k], cap))
     if p["order_krw"] * (1 - p["stop"]) * (1 - 0.02) < MIN_ORDER_KRW:      # 손절 값에서 2% 더 밀려도 최소 주문 금액 위
         raise ValueError("order_krw 가 작다: 손절 뒤에 최소 주문 금액(%d원) 아래로 내려갈 수 있다" % MIN_ORDER_KRW)
-    if p["fade_sec"] < 0 or p["fade_min"] <= 2 * p["fee"]:
-        raise ValueError("fade_sec 은 0 이상, fade_min 은 양쪽 수수료(%g)보다 커야 한다" % (2 * p["fee"]))
+    if p["fade_sec"] < 0 or p["fade_min"] <= 2 * p["fee"] or p["fade_gap"] <= 0:
+        raise ValueError("fade_sec 은 0 이상, fade_min 은 양쪽 수수료(%g)보다, fade_gap 은 0 보다 커야 한다" % (2 * p["fee"]))
     if p["max_spread_pct"] <= 0:
         raise ValueError("max_spread_pct 는 0 보다 커야 한다")
     if p["daily_loss_cap_krw"] <= 0 or p["loss_cap_krw"] <= 0:
@@ -320,17 +324,22 @@ def check_config(cfg):
     return p
 
 
-def exit_reason(bb, entry, held_sec, p, top=0.0, still_sec=0.0, weak=False):
-    """매수 1호가 bb · 들어간 값 entry · 들고 있은 시간 → 'target' | 'stop' | 'time' | 'fade' | None. 문턱은 TOL 만큼 넉넉히 본다(정확히 닿은 것을 놓치지 않게).
-    top = 산 뒤의 최고 매수 1호가, still_sec = 그 뒤로 새 고점이 없던 시간, weak = 사는 신호가 꺼져 있다(식으면 팔기 — 맨 위 4)."""
-    if bb >= entry * (1 + p["target"]) * (1 - TOL):
+def exit_reason(bb, entry, held_sec, p, top=0.0, still_sec=0.0, strong=False):
+    """매수 1호가 bb · 들어간 값 entry · 들고 있은 시간 → 'target' | 'stop' | 'time' | 'turn' | None. 문턱은 TOL 만큼 넉넉히 본다(정확히 닿은 것을 놓치지 않게).
+    top = 산 뒤의 최고 매수 1호가, still_sec = 그 뒤로 새 고점이 없던 시간, strong = 사는 신호가 켜져 있다(꺾이면 팔기 — 맨 위 4)."""
+    turn = p.get("fade_sec")
+    if not turn and bb >= entry * (1 + p["target"]) * (1 - TOL):
         return "target"
     if bb <= entry * (1 - p["stop"]) * (1 + TOL):
         return "stop"
     if held_sec >= p["hold_sec"]:
         return "time"
-    if weak and p.get("fade_sec") and bb >= entry * (1 + p["fade_min"]) * (1 - TOL) and (still_sec >= p["fade_sec"] or bb - entry <= (top - entry) / 2):
-        return "fade"
+    if turn and bb >= entry * (1 + p["fade_min"]) * (1 - TOL):
+        gap = p.get("fade_gap", 0.003)
+        line = min(top * (1 - 2 * gap), (top + entry) / 2) if strong else top * (1 - gap)
+        flat = not strong and still_sec >= turn and bb >= entry * (1 + p["fade_min"] + gap) * (1 - TOL)
+        if flat or bb <= line * (1 + TOL):
+            return "turn"
     return None
 
 
@@ -355,7 +364,7 @@ class Pilot:
         self.mcfg, self.fit = market_cfg or {}, fit or {}
         self.ver = str(version)
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
-        self.weak = set()                                                   # 마지막 분의 판단에서 사는 신호가 꺼져 있던 종목(직전 조건에 안 맞는 것도. 값을 못 낸 종목은 모르는 것이라 넣지 않는다)
+        self.strong = set()                                                 # 마지막 분의 판단에서 사는 신호가 켜져 있던 종목(힘이 붙어 있다 — 들고 있으면 놔둔다)
         self.near, self.t_near = [], None                                   # 마지막 분에 직전 조건에 맞은 종목(점수 · 거래 많음은 빼고), 하나라도 있던 마지막 때
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
@@ -444,7 +453,7 @@ class Pilot:
             pos, bb = s["open"][m], q[0]
             if bb > pos.get("top", 0.0):
                 pos["top"], pos["t_top"] = bb, now
-            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p, pos["top"], now - pos["t_top"], m in self.weak)
+            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p, pos["top"], now - pos["t_top"], m in self.strong)
             if why is None:
                 continue
             cost = pos["qty"] * pos["entry"] * (1 + p["fee"])
@@ -453,7 +462,7 @@ class Pilot:
             s["cum_pnl"] += pnl
             s["day_pnl"] += pnl
             s["stats"]["exits"] += 1
-            ev.append({"ev": "exit", "m": m, "t": now, "style": pos["style"], "why": why, "px_in": pos["entry"], "px_out": bb, "pnl_krw": round(pnl, 2),
+            ev.append({"ev": "exit", "m": m, "t": now, "style": pos["style"], "why": why, "px_in": pos["entry"], "px_out": bb, "top": pos["top"], "pnl_krw": round(pnl, 2),
                        "pnl_pct": round(100 * pnl / cost, 4), "hold_sec": round(now - pos["t_in"], 1), "sig": pos["sig"], "ver": pos.get("ver", "")})
             if s["day_pnl"] <= -p["daily_loss_cap_krw"] and s["day_halted"] != s["day"]:
                 s["day_halted"] = s["day"]
@@ -499,7 +508,7 @@ class Pilot:
     def decide(self, now, live, ev):
         p, s = self.p, self.s
         self.roll_day(now)
-        rows, cands, self.near, self.weak, known, every = [], [], [], set(), False, int(now // 60) % ROW_EVERY == 0
+        rows, cands, self.near, self.strong, known, every = [], [], [], set(), False, int(now // 60) % ROW_EVERY == 0
         for m in self.markets:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
             if f is None:
@@ -511,10 +520,10 @@ class Pilot:
             if ok:
                 self.near.append(m)
                 self.t_near = now
-            if not (ok and sc["busy"] and sc["tier"] == 2):
-                self.weak.add(m)
-            elif m in live:
-                cands.append((sc["score"], m, sc))
+            if ok and sc["busy"] and sc["tier"] == 2:
+                self.strong.add(m)
+                if m in live:
+                    cands.append((sc["score"], m, sc))
             if ok or every:
                 row = {"t": int(now), "m": m}
                 row.update({k: float("%.7g" % f[k]) for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum")}, bb=f["bb"], ba=f["ba"])
@@ -655,9 +664,9 @@ def summarize(ledger_path, state, book=""):
         xs = by[k]
         if xs:
             n = len(xs)
-            why = {w: sum(1 for e in xs if e["why"] == w) for w in ("target", "stop", "time", "fade")}
-            out.append("  %s 나옴 %d: 평균 %+.3f%% · 합 %+.0f원 · 목표 %d / 손절 %d / 시간 %d / 식음 %d" % (
-                k, n, sum(e["pnl_pct"] for e in xs) / n, sum(e["pnl_krw"] for e in xs), why["target"], why["stop"], why["time"], why["fade"]))
+            out.append("  %s 나옴 %d: 평균 %+.3f%% · 합 %+.0f원 · %s" % (
+                k, n, sum(e["pnl_pct"] for e in xs) / n, sum(e["pnl_krw"] for e in xs),
+                " / ".join("%s %d" % (nm, sum(1 for e in xs if e["why"] == w)) for w, nm in WHY.items())))
     return "\n".join(out)
 
 
@@ -738,8 +747,8 @@ def main(argv=None):
         trader = None
 
         def label():
-            """장부에 남는 설정 이름. 파는 법이 다른 매매를 가를 수 있게 식으면 팔기를 켰으면 붙인다."""
-            return str(cfg.get("version", "")) + ("+fade" if params["fade_sec"] else "")
+            """장부에 남는 설정 이름. 파는 법이 다른 매매를 가를 수 있게 꺾이면 팔기를 켰으면 붙인다."""
+            return str(cfg.get("version", "")) + ("+turn" if params["fade_sec"] else "")
         if mode == "LIVE":
             import ob_live
             trader, why = ob_live.make_trader(params, state_dir, version=label())
@@ -751,7 +760,7 @@ def main(argv=None):
 
         def reading():
             """읽을 종목: 정해 둔 것 + 점수 설정의 것(직전 조건을 쓰면 원화 전 종목 — 거래가 끝난 종목은 여기서 빠진다)
-            + 끝까지 볼 것(들고 있는 것 · 걸어 둔 것 · 결과 모르는 주문 · 식어서 판 뒤 견주는 것)."""
+            + 끝까지 볼 것(들고 있는 것 · 걸어 둔 것 · 결과 모르는 주문 · 꺾여서 판 뒤 견주는 것)."""
             first, more = listed or base, set() if listed else set(cfg.get("markets") or {})
             more = more.union(*[set(s["open"]) | set(s["pending"]) for s in states.values()])
             if trader:
@@ -842,13 +851,13 @@ def main(argv=None):
                 except Exception as e:
                     trouble("신호 계산 오류 — 그동안 새로 사지 않는다. 들고 있는 것은 판다" if b == BOOKS[0] else "가상 매매(%s) 계산 오류 — 실주문은 그대로다" % b, e, t0)
             if BOOKS[0] in got:
-                live, cands, weak = lead.last_quotes, lead.last_cands if lead.decided else None, lead.weak
+                live, cands, strong = lead.last_quotes, lead.last_cands if lead.decided else None, lead.strong
             else:                                                            # 신호는 못 내도, 읽은 호가로 들고 있는 것은 판다
-                live, cands, weak = top_of_book(quotes), None, ()
+                live, cands, strong = top_of_book(quotes), None, ()
             if trader:
                 try:
                     line = trader.day_text() if trader.s["day"] not in ("", utc_day(t0)) else ""        # 날이 바뀌면(09:00 KST) 어제 하루 한 줄
-                    trader.step(t0, live, cands, weak)
+                    trader.step(t0, live, cands, strong)
                     if line:
                         trader.notify(line + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else ""))
                     look = cands is not None and int(t0 // 60) % 30 == 0                                # 30분마다 한 번 본다

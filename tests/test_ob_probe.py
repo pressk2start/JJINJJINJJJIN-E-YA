@@ -67,6 +67,19 @@ class Measure(unittest.TestCase):
         self.assertAlmostEqual(r["react_sec"], 1100.3 - 1095.0, places=2)
         self.assertEqual(r["best"], pb.pct(101.31, 100.3))
 
+    def test_a_coin_that_followed_the_peak_did_not_miss_its_target(self):
+        """꺾이면 파는 매매는 목표를 지나 따라간다 — '목표에 닿았는데 못 판 것' 이 아니다. 대신 꼭대기에서 얼마나 내려와 팔았는지를 센다."""
+        snaps = [book(1000.3, 100.1, 100.2), book(1050.0, 103.0, 103.1), book(1097.0, 101.6, 101.7)]
+        x = {"target": 0.01, "stop": 0.01, "hold_sec": 1800, "fade_sec": 600, "fade_min": 0.002, "fade_gap": 0.003}
+        for why, rule, missed in (("turn", x, False), ("turn", {k: v for k, v in x.items() if k != "fade_gap"}, False), ("stop", x, False),
+                                  ("stop", {k: x[k] for k in ("target", "stop", "hold_sec")}, True)):
+            r = pb.measure(self.trade(snaps, [], x=rule), self.BUY, [dict(self.SELL, why=why)])
+            self.assertEqual((r["missed_target"], r["best"]), (missed, pb.pct(103.0, 100.3)))
+            text = pb.report([r], {})
+            self.assertIn("목표에 닿았는데 못 판 것 %d건" % missed, text)
+            line = "꺾여서 판 것: 꼭대기에서 판 값까지 %+.3f%% (1건)" % (pb.pct(101.5, 100.3) - pb.pct(103.0, 100.3))
+            self.assertEqual(line in text, why == "turn")
+
     def test_a_resting_limit_counts_only_when_the_price_went_through(self):
         snaps = [book(1000.3, 100.1, 100.2), book(1050.0, 100.9, 101.0)]
         stop = dict(self.SELL, why="stop", funds=9930.0, avg=99.3, bb=99.3, pnl_krw=-110.0)

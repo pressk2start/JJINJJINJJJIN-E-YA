@@ -191,6 +191,8 @@ class Config(unittest.TestCase):
                     {"pilot": {"fade_sec": -1}},
                     {"pilot": {"fade_sec": True}},
                     {"pilot": {"fade_min": 0.001}},                                                        # 수수료만큼만 올라서는 남는 것이 없다
+                    {"pilot": {"fade_gap": 0}},                                                            # 꼭대기에 닿자마자 팔게 된다
+                    {"pilot": {"fade_gap": float("nan")}},
                     {"fit": {"value": 1e9}},                                                               # 모르는 조건을 조용히 지나치지 않는다
                     {"fit": {"range": 0}},
                     {"fit": {"value24": float("nan")}},
@@ -438,48 +440,72 @@ class Trading(unittest.TestCase):
         self.assertEqual((ev[0]["m"], ev[0]["why"]), ("KRW-OLD", "time"))
 
 
-class Fade(unittest.TestCase):
-    """식으면 작은 이익에 판다(사용자 12/26 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")."""
+class Turn(unittest.TestCase):
+    """꼭대기를 따라가다 꺾이면 판다(사용자 12/26 "올라가고 있다 꺾이면 팔고 … 꼭대기에서 최대한 팔도록", "가다가도 힘이 붙으면 놔둬야지 계속 체크해서")."""
     P = dict(PARAMS, target=0.02, stop=0.02, hold_sec=14400, fade_sec=600)
 
-    def why(self, bb, top=None, still=0, weak=True, held=1000, **over):
-        return ob.exit_reason(bb, 100.0, held, dict(self.P, **over), top or bb, still, weak)
+    def why(self, bb, top=None, still=0, strong=False, held=1000, **over):
+        return ob.exit_reason(bb, 100.0, held, dict(self.P, **over), top or bb, still, strong)
 
-    def test_all_three_must_hold(self):
-        self.assertEqual(self.why(100.5, still=600), "fade")                                               # 10분째 새 고점이 없다
+    def test_it_follows_the_rise_and_sells_when_the_price_turns(self):
+        for top in (100.6, 101.0, 102.0, 105.0, 130.0):                                                    # 오르는 동안은 +2% 를 넘어도 팔지 않는다
+            self.assertIsNone(self.why(top))
+            self.assertIsNone(self.why(top * 0.9971, top))
+            self.assertEqual(self.why(top * 0.997, top), "turn")                                           # 꼭대기에서 0.3% 내려왔다
+            self.assertEqual(self.why(100.2, top), "turn")                                                 # 한 번에 많이 내려왔어도 그 값에 판다
+        self.assertIsNone(self.why(100.7, 101.0, fade_gap=0.004))
+
+    def test_it_never_sells_below_the_floor(self):
+        """0.2% 아래는 예전대로 손절 · 시간으로만 나온다(그 아래를 어떻게 할지는 따로 정한다)."""
+        for top in (100.4, 101.0, 105.0):
+            for strong in (False, True):
+                self.assertIsNone(self.why(100.19, top, still=9999, strong=strong))
+                self.assertIsNone(self.why(98.1, top, still=9999, strong=strong))
+        self.assertIsNone(self.why(100.2, 100.4))                                                          # 꼭대기가 +0.5% 에 못 미쳤으면 0.3% 내려온 자리가 0.2% 아래다 → 기다린다
+
+    def test_standing_still_for_ten_minutes_is_enough_when_the_gain_is_not_thin(self):
+        self.assertEqual(self.why(100.5, still=600), "turn")
         self.assertIsNone(self.why(100.5, still=599))
-        self.assertIsNone(self.why(100.5, still=9999, weak=False))                                         # 사는 신호가 아직 켜져 있으면 들고 간다
-        self.assertEqual(self.why(100.2, still=9999), "fade")
-        self.assertIsNone(self.why(100.19, still=9999))                                                    # 0.2% 아래는 팔지 않는다
-        self.assertEqual(self.why(100.5, top=101.0), "fade")                                               # 번 것의 절반을 돌려줬으면 10분을 기다리지 않는다
-        self.assertIsNone(self.why(100.51, top=101.0))
-        self.assertIsNone(self.why(99.0, top=101.0, still=9999))                                           # 손해일 때는 예전대로 손절 · 시간으로만
+        self.assertIsNone(self.why(100.49, still=9999))                                                    # 얇은 이익(+0.2 ~ 0.5%)에 가만히 있는 것은 팔지 않는다
+        self.assertIsNone(self.why(100.5, still=9999, strong=True))
 
-    def test_the_old_exits_come_first_and_it_is_off_unless_asked(self):
-        self.assertEqual(self.why(102.0, still=9999), "target")
-        self.assertEqual(self.why(98.0, still=9999), "stop")
-        self.assertEqual(self.why(100.5, still=9999, held=14400), "time")
-        self.assertIsNone(self.why(100.5, still=9999, fade_sec=0))
+    def test_strength_is_left_alone_until_half_of_the_gain_is_gone(self):
+        for top, sold, kept in ((104.0, 102.0, 102.01), (102.0, 100.7, 101.01), (101.0, 100.39, 100.4)):   # 절반, 또는 꼭대기에서 0.6% — 더 멀리 내려온 쪽
+            self.assertIsNone(self.why(kept, top, strong=True))
+            self.assertEqual(self.why(sold, top, strong=True), "turn")
+            self.assertEqual(self.why(kept, top), "turn")                                                  # 힘이 빠져 있었으면 벌써 팔았다
+
+    def test_the_old_exits_and_it_is_off_unless_asked(self):
+        for strong in (False, True):
+            self.assertEqual(self.why(98.0, 103.0, strong=strong), "stop")
+            self.assertEqual(self.why(103.0, held=14400, strong=strong), "time")
+            self.assertEqual(self.why(102.0, strong=strong, fade_sec=0), "target")
+            self.assertIsNone(self.why(100.5, 101.9, still=9999, strong=strong, fade_sec=0))
         self.assertEqual(ob.check_config({})["fade_sec"], 0)                                               # 급락 시범도 이 기본값을 쓴다
 
-    def test_weak_means_there_is_no_buy_signal_now(self):
+    def test_strong_means_there_is_a_buy_signal_now(self):
         ms = ["KRW-AAA", "KRW-BBB", "KRW-OLD", "KRW-NEW"]
         p = ob.Pilot(dict(PARAMS), {m: MC for m in ms if m != "KRW-OLD"}, ms)                              # OLD 는 오늘 목록에서 빠졌다
-        t = warm(p, ms[:3])                                                                                # NEW 는 막 들어와 아직 값이 없다 — 모르는 것은 식은 것이 아니다
+        t = warm(p, ms[:3])                                                                                # NEW 는 막 들어와 아직 값이 없다
         p.on_poll(t, {**signal_quotes(ms, t), "KRW-BBB": quote(100.0, 101.0, acc=5000.0)})
-        self.assertEqual(p.weak, {"KRW-BBB", "KRW-OLD"})
-        self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA"])
+        self.assertEqual((p.strong, [m for m, _ in p.last_cands]), ({"KRW-AAA"}, ["KRW-AAA"]))
+        p.on_poll(t + 5, {})
+        self.assertEqual(p.strong, {"KRW-AAA"})                                                            # 분마다 다시 본다
+        p.on_poll(t + 60, {})
+        self.assertEqual(p.strong, set())                                                                  # 호가를 못 읽은 분은 힘이 없는 것으로 본다
 
-    def test_a_book_sells_when_it_cools_and_buys_the_next_signal_at_once(self):
-        p, m = ob.Pilot(dict(self.P, fade_sec=120), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker"), ["KRW-AAA"]
+    def test_a_book_follows_the_peak_and_buys_the_next_signal_at_once(self):
+        p, m = ob.Pilot(dict(self.P), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker"), ["KRW-AAA"]
         t = t0 = warm(p, m)
         self.assertEqual(p.on_poll(t, signal_quotes(m, t, ba=100.1))[0][0]["px"], 100.1)
+        path = {5: 101.0, 10: 100.6, 60: 101.0, 65: 102.5, 70: 104.0, 75: 103.7, 80: 103.68}               # 처음 1분은 힘이 붙어 있어 0.4% 밀려도 둔다. 60초에 신호가 꺼진다
         got = []
         while not got:
             t += 5
-            got = p.on_poll(t, {"KRW-AAA": quote(100.6, 100.7, acc=5000.0)})[0]
-        self.assertEqual((got[0]["why"], got[0]["px_out"], t - t0), ("fade", 100.6, 125))                  # 5초에 고점, 60초에 신호가 꺼지고, 고점에서 120초
-        self.assertGreater(got[0]["pnl_krw"], 0)
+            bb = path.get(t - t0, 100.7)
+            got = p.on_poll(t, {"KRW-AAA": quote(bb, bb + 0.1, acc=5000.0)})[0]
+        self.assertEqual((got[0]["why"], got[0]["px_out"], got[0]["top"], t - t0), ("turn", 103.68, 104.0, 80))
+        self.assertAlmostEqual(got[0]["pnl_pct"], 100 * (103.68 * 0.9995 / (100.1 * 1.0005) - 1), places=3)
         while not (t - t0) % 60 == 55:
             t += 5
             p.on_poll(t, {"KRW-AAA": quote(100.6, 100.7, acc=5000.0)})
@@ -598,12 +624,12 @@ class Recent(unittest.TestCase):
             t += 5
             self.poll(p, t, dict.fromkeys(ms, 2e9))
         ev, rows = self.poll(p, self.MID, {"KRW-AAA": 2e9, "KRW-BBB": 9e8}, signal=True)
-        self.assertEqual(([e["m"] for e in ev], p.near, p.s["near"], p.weak), (["KRW-AAA"], ["KRW-AAA"], ["KRW-AAA"], {"KRW-BBB"}))      # BBB 도 신호는 켜졌지만 거래가 적다
+        self.assertEqual(([e["m"] for e in ev], p.near, p.s["near"], p.strong), (["KRW-AAA"], ["KRW-AAA"], ["KRW-AAA"], {"KRW-AAA"}))      # BBB 도 신호는 켜졌지만 거래가 적다
         self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA"])                                        # 실주문에 넘기는 것도 같다
         for i in range(1, 24):
             self.poll(p, self.MID + 5 * i, {"KRW-AAA": 2e9, "KRW-BBB": 9e8})
         ev, rows = self.poll(p, self.MID + 120, {"KRW-AAA": 9e8, "KRW-BBB": 2e9}, signal=True)             # 2분 뒤 둘이 바뀌었다
-        self.assertEqual(([e["m"] for e in ev], p.near, p.weak), (["KRW-BBB"], ["KRW-BBB"], {"KRW-AAA"}))
+        self.assertEqual(([e["m"] for e in ev], p.near, p.strong), (["KRW-BBB"], ["KRW-BBB"], {"KRW-BBB"}))
         self.assertEqual([(r["m"], "score" in r) for r in rows], [("KRW-BBB", True)])
 
     def test_nothing_is_reset_at_nine(self):
@@ -808,12 +834,13 @@ class Program(unittest.TestCase):
             led = os.path.join(td, "l.jsonl")
             ob.append_lines(led, [{"ev": "exit", "style": "taker", "why": "target", "pnl_pct": 0.8, "pnl_krw": 80.0},
                                   {"ev": "exit", "style": "taker", "why": "stop", "pnl_pct": -1.2, "pnl_krw": -120.0},
+                                  {"ev": "exit", "style": "taker", "why": "turn", "pnl_pct": 0.7, "pnl_krw": 70.0},
                                   {"ev": "exit", "style": "maker", "why": "time", "pnl_pct": 0.1, "pnl_krw": 10.0}, {"ev": "entry"}])
             st = ob.new_state()
             st["cum_pnl"] = -30.0
             out = ob.summarize(led, st)
-            self.assertIn("taker 나옴 2: 평균 -0.200%", out)
-            self.assertIn("목표 1 / 손절 1 / 시간 0 / 식음 0", out)
+            self.assertIn("taker 나옴 3: 평균 +0.100%", out)
+            self.assertIn("목표 1 / 손절 1 / 시간 0 / 꺾임 1 / 식음 0", out)
             self.assertIn("maker 나옴 1", out)
             self.assertIn("누적 손익 -30원", out)
 
