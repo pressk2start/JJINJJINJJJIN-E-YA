@@ -28,7 +28,7 @@ echo "  · 계좌에 이미 있어 시범이 사지 않을 코인: BTC"
 %s
 echo "0123abcd  scalp/pilot/ob_pilot.py"
 echo "[ob_pilot 실주문] 누적 -2877원 · 열린 것 1"
-echo "LIVE_OK (직전 거래로 그때그때 · 하루 60번)"
+echo "LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 60번)"
 """
 
 
@@ -74,7 +74,7 @@ class OnTheServer(unittest.TestCase):
         code, out = self.press()
         self.assertEqual(code, 0)
         self.assertEqual(out, "평소를 낸 종목 61개 · 우리 기록이 모자라 뺌 200 · 유의 종목이라 뺌 3 · 봉을 못 받아 뺌 0\n지금 살 만한 종목 2개(AAA BBB)\nBASELINE_OK\nREADY_OK\n"
-                              "0123abcd  scalp/pilot/ob_pilot.py\nLIVE_OK (직전 거래로 그때그때 · 하루 60번)\n")
+                              "0123abcd  scalp/pilot/ob_pilot.py\nLIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 60번)\n")
         self.assertEqual((self.dir / "asked").read_text().strip(), SHA)
         self.assertEqual((self.dir / "url").read_text().strip(), "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/%s/scalp/pilot/start_live.sh" % SHA)
         self.assertIn("누적 -2877원", (self.dir / "start_live.log").read_text(encoding="utf-8"))      # 빠진 줄은 서버에 남는다

@@ -11,7 +11,8 @@
 #  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
 #     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
 # 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대다).
-# 목표 · 손절 · 보유 시간, 한 번 금액 · 동시 수 · 손실 한도는 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
+# 동시에 드는 종목은 1 → 3 (사용자 12/26: "종목 수도 여유 있게 늘리자". 3 은 코드가 허락하는 최대다).
+# 목표 · 손절 · 보유 시간, 한 번 금액 · 손실 한도는 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
 # 식으면 팔기(사용자 12/26 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")는 설정에 따로 적혀 있지 않으면 켠다(끄려면 ob_ready.py fade off).
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다. 급락 시범(crash-pilot)은 파일만 같은 판으로 맞추고 켜지 않는다.
 set -u
@@ -81,7 +82,7 @@ if only:
 else:                                                                # 'made' 가 있으면 평소 값을 날마다 새로 내는 설정이다. 못 낼 때를 위해 마지막으로 낸 것에서 시작한다
     last = json.load(open(sys.argv[5], encoding='utf-8'))
     c.update({k: last[k] for k in ('markets', 'version', 'fit') if last.get('made')}, made='')
-c['pilot'] = dict({'fade_sec': 600}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4])))
+c['pilot'] = dict({'fade_sec': 600}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3))
 json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" "$state/score.json" || fail "점수 설정에서 $only 를 꺼내지 못했다"
   if [ -z "$only" ]; then
     echo "· 종목마다의 평소 값을 낸다(1 ~ 3분 걸린다)"
@@ -133,7 +134,7 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
   sudo systemctl disable --now ob-watch 2>/dev/null
   if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
   if daily; then echo "TIMER_OK (날마다 평소 값 새로 내기)"; else echo "TIMER_FAIL (평소 값 새로 내기만 못 켰다. 실매매는 켜졌다)"; fi
-  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 하루 $count번)"
+  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번)"
 }
 
 main "$@"
