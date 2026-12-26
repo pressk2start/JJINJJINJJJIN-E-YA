@@ -126,15 +126,25 @@ def build_score(state_dir, now, markets=ob.MARKETS, blind_ok=False, get=ob.http_
     return cfg, notes
 
 
+def config_files(cfg_path):
+    """점수 설정과, start_live.sh 가 다시 켤 때 설정을 만드는 원본(score_all10.json, 있으면). 둘을 같이 바꿔야 다음에 켤 때 되돌아가지 않는다."""
+    all10 = os.path.join(os.path.dirname(cfg_path), "score_all10.json")
+    return [cfg_path] + ([all10] if os.path.exists(all10) else [])
+
+
 def set_blind(cfg_path, on):
-    """있는 점수 설정에서 pilot.blind_ok 만 바꾼다. 설정이 없거나 틀리면 ValueError."""
+    """있는 점수 설정에서 pilot.blind_ok 만 바꾼다. 설정이 없거나 틀리면 ValueError — 그때는 어느 파일도 바꾸지 않는다."""
     if not os.path.exists(cfg_path):
         raise ValueError("점수 설정 파일이 없다(%s)" % cfg_path)
-    with open(cfg_path, encoding="utf-8") as f:
-        cfg = json.load(f)
-    cfg.setdefault("pilot", {})["blind_ok"] = bool(on)
-    ob.check_config(cfg)
-    ob.save_json(cfg_path, cfg)
+    todo = []
+    for path in config_files(cfg_path):
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        cfg.setdefault("pilot", {})["blind_ok"] = bool(on)
+        ob.check_config(cfg)
+        todo.append((path, cfg))
+    for path, cfg in todo:
+        ob.save_json(path, cfg)
 
 
 # ---------------------------------------------------------------- 켜기 전 점검
@@ -256,9 +266,10 @@ def main(argv=None):
         except Exception as e:
             print("점수 설정을 만들지 못했다: %s\nSCORE_FAIL" % e)
             return 2
-        if os.path.exists(cfg_path):
-            os.replace(cfg_path, cfg_path + ".bak")
-        ob.save_json(cfg_path, cfg)
+        for path in config_files(cfg_path):
+            if os.path.exists(path):
+                os.replace(path, path + ".bak")
+            ob.save_json(path, cfg)
         print("\n".join(notes))
         print("점수 설정 %s · 종목 %d · 12/24 ~ 1/13 매매 %s\nSCORE_OK" % (cfg["version"], len(cfg["markets"]), "함" if a.blind_ok else "안 함"))
         return 0

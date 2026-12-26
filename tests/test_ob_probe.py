@@ -60,6 +60,13 @@ class Measure(unittest.TestCase):
         self.assertEqual((r["why"], r["shadow"], r["missed_target"]), ("target", {"pnl": 1.3, "why": "target"}, False))
         self.assertAlmostEqual(r["react_sec"], 1100.3 - 1090.0, places=2)                         # 산 값(수수료 포함) 100.35 의 +1% = 101.3535 에 처음 닿은 호가
 
+    def test_the_target_is_judged_from_the_same_price_as_the_live_program(self):
+        """ob_live 는 수수료를 뺀 체결 평균(100.3)에서 +1% 를 잰다 = 101.303. 수수료를 넣어 재면(101.3535) 101.31 에 닿은 것을 모른다."""
+        snaps = [book(1000.3, 100.1, 100.2), book(1095.0, 101.31, 101.4)]
+        r = pb.measure(self.trade(snaps, []), self.BUY, [self.SELL])
+        self.assertAlmostEqual(r["react_sec"], 1100.3 - 1095.0, places=2)
+        self.assertEqual(r["best"], pb.pct(101.31, 100.3))
+
     def test_a_resting_limit_counts_only_when_the_price_went_through(self):
         snaps = [book(1000.3, 100.1, 100.2), book(1050.0, 100.9, 101.0)]
         stop = dict(self.SELL, why="stop", funds=9930.0, avg=99.3, bb=99.3, pnl_krw=-110.0)
@@ -202,6 +209,60 @@ class WithTheRealTrader(unittest.TestCase):
         self.assertEqual(len(self.urls), 1)
         self.probe.step(now + 61)
         self.assertEqual(len(self.urls), 2)
+
+
+class PublicData(unittest.TestCase):
+    """공개 시세: 하루를 넘긴 체결, 없어진 종목."""
+
+    def probe(self, get, markets):
+        return pb.Probe("/nowhere", "/nowhere", get=get, markets=markets)
+
+    def test_a_trade_across_nine_in_the_morning_gets_all_its_ticks(self):
+        """업비트의 체결 조회는 하루(UTC) 안에서만 뒤로 간다(2026-12-26 BTC 로 확인): 그날 것이 끝나면 빈 답 → days_ago 로 하루 앞을 묻는다."""
+        day = 86400.0 * 20000
+        ticks = [{"timestamp": int((day - 3600 + i * 10) * 1000), "trade_price": 100.0, "trade_volume": 1.0, "ask_bid": "BID", "sequential_id": 1000 + i} for i in range(720)]
+        urls = []
+
+        def get(url):
+            urls.append(url)
+            ago = 1 if "days_ago=1" in url else 0
+            cur = int(url.split("cursor=")[1]) if "cursor=" in url else 10 ** 9
+            mine = [k for k in ticks if (k["timestamp"] / 1000.0 < day) == bool(ago) and k["sequential_id"] < cur]
+            return list(reversed(mine))[:200]
+        pr = self.probe(get, [M])
+        pr.start("b1", M, {"side": "bid", "t_sig": day - 1800, "t_send": day - 1800, "info": {}})
+        tr = pr.trades[0]
+        tr["t_end"] = day + 1800
+        for _ in range(20):
+            if pr.pull_ticks(tr, 0.0):
+                break
+        self.assertTrue(tr["ticks_full"])
+        got = [k[0] for k in tr["ticks"]]
+        self.assertEqual((got[0], got[-1], len(got)), (day - 1800 - pb.PRE_SEC, day + 1800 + pb.POST_SEC, (3600 + pb.PRE_SEC + pb.POST_SEC) // 10 + 1))
+        self.assertEqual(got, sorted(got))
+        ticks[:] = [k for k in ticks if k["timestamp"] / 1000.0 < day]                      # 09:00 직전에 끝났고, 오늘은 아직 체결이 없다
+        pr.start("b2", M, {"side": "bid", "t_sig": day - 600, "t_send": day - 600, "info": {}})
+        tr = pr.trades[1]
+        tr["t_end"] = day - 100
+        while not pr.pull_ticks(tr, 0.0):
+            pass
+        self.assertEqual((tr["ticks_full"], tr["ticks"][0][0], tr["ticks"][-1][0]), (True, day - 600 - pb.PRE_SEC, day - 10))
+
+    def test_a_delisted_coin_does_not_blind_the_probe_and_a_new_one_is_followed(self):
+        def get(url):
+            if "/market/all" in url:
+                return [{"market": M}, {"market": "KRW-NEW"}]
+            asked = url.split("markets=")[1].split("&")[0].split(",")
+            if "KRW-GONE" in asked:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return [{"market": m, "timestamp": 0, "orderbook_units": [{"bid_price": 1.0, "bid_size": 1.0, "ask_price": 1.1, "ask_size": 1.0}]} for m in asked]
+        pr = self.probe(get, [M, "KRW-GONE"])
+        for i in range(4):
+            pr.step(1000.0 + 3 * i)
+        self.assertEqual((pr.markets, len(pr.ring[M]) > 0, pr.errors), ([M], True, 1))
+        pr.start("b1", "KRW-NEW", {"side": "bid", "t_sig": 1012.0, "t_send": 1012.0, "info": {}})
+        pr.step(1015.0)
+        self.assertEqual((pr.markets, len(pr.trades[0]["snaps"])), ([M, "KRW-NEW"], 1))
 
 
 class CannotOrder(unittest.TestCase):

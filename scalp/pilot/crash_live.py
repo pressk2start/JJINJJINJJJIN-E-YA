@@ -105,16 +105,6 @@ def fetch_bars(market, q, get=ob.http_json):
     return out
 
 
-def top_of_book(quotes):
-    """fetch_quotes 의 결과 → {종목: (매수 1호가, 매도 1호가)}. 호가가 비면 뺀다."""
-    out = {}
-    for m, x in quotes.items():
-        u = x.get("units") or []
-        if u and float(u[0]["bid_price"]) > 0:
-            out[m] = (float(u[0]["bid_price"]), float(u[0]["ask_price"]))
-    return out
-
-
 class PaperEx(object):
     """그림자용: 거래소에 닿지 않고, 마지막에 읽은 호가(살 때 매도 1호가 · 팔 때 매수 1호가)에 전부 체결된 것으로 답한다."""
 
@@ -172,22 +162,27 @@ class Runner(object):
                 self.w = json.load(f)
         self.n_err, self.daily = 0, None
 
+    def read(self, m, q):
+        """한 종목의 봉. 못 읽으면 빈 것 — 한 종목의 실패가 나머지의 판단을 막지 않는다."""
+        try:
+            return self.bars(m, q)
+        except Exception as e:
+            self.n_err += 1
+            if self.n_err <= 3 or self.n_err % 60 == 0:
+                print("[crash_live] %s 봉을 못 읽음(%d번째): %s" % (m, self.n_err, type(e).__name__), flush=True)
+            return {}
+
     def check_bar(self):
         """새로 끝난 봉이 있으면 한 번 판단한다 → 신호 목록(없으면 빈 목록) 또는 None(판단할 때가 아님 · 아직 못 읽음)."""
         now = self.clock()
         q = int(now // BAR) - 1
         if q == self.w.get("q") or now - (q + 1) * BAR < SETTLE_SEC:
             return None
-        try:
-            bars = {m: self.bars(m, q) for m in (BTC,) + COINS}
-        except Exception as e:                      # 다음 바퀴에 다시. LATE_SEC 를 넘기면 읽히더라도 사지 않는다
-            self.n_err += 1
-            if self.n_err <= 3 or self.n_err % 60 == 0:
-                print("[crash_live] 봉을 못 읽음(%d번째): %s" % (self.n_err, type(e).__name__), flush=True)
-            return None
+        bars = {m: self.read(m, q) for m in (BTC,) + COINS}
         missing = [m for m, b in bars.items() if q not in b]
         now = self.clock()
-        if missing and now - (q + 1) * BAR <= WAIT_SEC:
+        # BTC 가 없으면 어느 종목도 판단할 수 없다 → 살 수 있는 시간이 끝날 때까지 다시 읽는다
+        if missing and now - (q + 1) * BAR <= (LATE_SEC if BTC in missing else WAIT_SEC):
             return None
         late = now - (q + 1) * BAR > LATE_SEC
         cands, vals = look(bars, q)
@@ -197,7 +192,7 @@ class Runner(object):
     def note(self, q, now, late, missing, cands, vals):
         """판단을 적고(--status 가 읽는다), UTC 하루의 마지막 봉이면 하루 한 줄을 준비한다(09:00 KST)."""
         w = self.w
-        day, n_sig, n_miss = w.get("day") or ol.utc_day(q * BAR), w.get("n_sig", 0) + len(cands), w.get("n_miss", 0) + int(late)
+        day, n_sig, n_miss = w.get("day") or ol.utc_day(q * BAR), w.get("n_sig", 0) + len(cands), w.get("n_miss", 0) + int(late or bool(missing))
         if w.get("q") is not None:
             n_miss += max(0, q - w["q"] - 1)        # 꺼져 있었거나 끝내 못 읽은 봉
         if cands:
@@ -222,7 +217,7 @@ class Runner(object):
             if not need:
                 break
             try:
-                quotes = top_of_book(self.quotes(sorted(need)))
+                quotes = ob.top_of_book(self.quotes(sorted(need)))
                 break
             except Exception as e:
                 print("[crash_live] 호가를 못 읽음: %s" % type(e).__name__, flush=True)
