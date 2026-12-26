@@ -1,16 +1,18 @@
 #!/bin/bash
-# 호가 점수 실매매를 고친 판으로 다시 켜고, 규칙을 찾을 기록을 많은 종목에서 모은다
+# 호가 점수 실매매를 고친 판으로 다시 켠다. 규칙을 찾을 기록도 같은 프로그램이 원화 전 종목에서 모은다
 # (사용자 12/22: "호가로 어떻게든 실주문 넣으면서 방법을 찾자", "많은 종목을 열어놔야 거기서 어떤 규칙을 찾지").
-# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 점수 설정의 전부, 예: KRW-DOS] [하루 횟수 — 없으면 60]
+# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 전 종목을 보다가 직전 거래로 그때그때, 예: KRW-DOS] [하루 횟수 — 없으면 60]
 #  1) STOP 으로 새 매수를 먼저 막는다. 들고 있는 것은 그대로 두고, 새 판이 이어받아 살 때의 규칙대로 판다(상태 파일에 적혀 있다).
-#  2) 그 커밋의 파일과 점수 설정(살 종목만 남긴 것)을 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
+#  2) 종목마다의 평소 값을 새로 내고(ob_ready.py baseline — 못 내면 쓰던 것), 그 커밋의 파일과 함께 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
 #  3) 파일을 바꿔 끼우고 ob-pilot-live(재부팅 뒤에도 켜짐)를 다시 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
 #     새 판이 켜지지 않으면 옛 판으로 되돌려 켠다 — 들고 있는 것을 팔 프로그램이 없는 채로 두지 않는다. 이때 STOP 은 남아 새로 사지 않는다.
-#  4) 기록만 하는 ob-watch(주문 없음)를 켠다: 살 종목 밖에서 거래대금이 큰 60종목의 호가 값을 1분마다 적는다(하루 약 19MB, 14일치만 둠).
-#     기존 10종목은 12/24 ~ 1/13 이 급락 연구의 검증 구간이라 규칙 찾기에 못 쓴다 — 그래서 다른 종목이다. 여기서 실패해도 실매매에는 영향이 없다.
+#  4) 60종목을 따로 적던 ob-watch 는 끈다: 이제 실매매 프로그램이 전 종목을 읽고 적는다(서버 메모리가 416MB 라 전 종목을 읽는 프로그램을 둘 두지 않는다).
+#     적어 둔 것은 지우지 않고 평소를 낼 때 같이 쓴다. 기존 10종목의 12/24 ~ 1/13 은 급락 연구의 검증 구간이라 규칙 찾기에 쓰지 않는다.
 #  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
+#     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
 # 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대다).
-# 점수의 정의 · 경계, 목표 · 손절 · 보유 시간, 한 번 금액 · 동시 수 · 손실 한도는 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
+# 목표 · 손절 · 보유 시간, 한 번 금액 · 동시 수 · 손실 한도는 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
+# 식으면 팔기(사용자 12/26 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")는 설정에 따로 적혀 있지 않으면 켠다(끄려면 ob_ready.py fade off).
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다. 급락 시범(crash-pilot)은 파일만 같은 판으로 맞추고 켜지 않는다.
 set -u
 
@@ -24,24 +26,12 @@ up() {                                                               # 매매와
   [ "$(systemctl is-active "$1")" = "active" ] || { sudo journalctl -u "$1" -n 5 --no-pager; return 1; }
 }
 
-watch() {
-  local w="$home/ob_watch_state" free
-  free="$(df -Pm "$home" | awk 'NR==2 {print $4}')"
-  [ "${free:-0}" -ge "${WATCH_MIN_MB:-3000}" ] || { echo "디스크 여유가 ${free:-?}MB 뿐이라 켜지 않았다"; return 1; }
-  mkdir -p "$w" || return 1
-  if [ ! -s "$w/markets.env" ]; then                                 # 종목은 처음 켤 때 한 번 정하고 바꾸지 않는다
-    python3 -c "
-import sys, os
-sys.path.insert(0, sys.argv[1])
-import ob_pilot as ob
-skip = set(ob.MARKETS) | {'KRW-' + x for x in ('USDT', 'USDC', 'USDS', 'USDE', 'USD1', 'RLUSD')}
-t = sorted(ob.http_json(ob.API + '/ticker/all?quote_currencies=KRW'), key=lambda x: -x['acc_trade_price_24h'])
-ms = [x['market'] for x in t if x['market'] not in skip][:60]
-assert len(ms) == 60
-open(sys.argv[2] + '.new', 'w').write('WATCH_MARKETS=' + ','.join(ms) + chr(10))
-os.replace(sys.argv[2] + '.new', sys.argv[2])" "$base/scalp/pilot" "$w/markets.env" || { echo "종목 목록을 받지 못했다"; return 1; }
-  fi
-  up ob-watch
+daily() {                                                            # 날마다 종목마다의 평소 값을 새로 내는 타이머. 살 종목을 정해 켰으면 끈다
+  local f
+  if [ -n "$only" ]; then sudo systemctl disable --now ob-baseline.timer 2>/dev/null; return 0; fi
+  for f in ob-baseline.service ob-baseline.timer; do sudo install -m 644 "$TMP/ob_pilot/scalp/pilot/$f" "$units/$f" || return 1; done
+  sudo systemctl daemon-reload && sudo systemctl enable ob-baseline.timer 2>/dev/null && sudo systemctl restart ob-baseline.timer
+  [ "$(systemctl is-active ob-baseline.timer)" = "active" ]
 }
 
 probe() {
@@ -77,7 +67,7 @@ main() {
   TMP="$(mktemp -d)" || fail "임시 폴더를 만들지 못했다"
   trap 'rm -rf "$TMP"' EXIT
   cp -r "$base" "$TMP/ob_pilot" && mkdir "$TMP/state" || fail "파일을 복사하지 못했다"
-  for f in $files scalp/pilot/ob_probe.py scalp/pilot/ob-pilot-live.service scalp/pilot/ob-watch.service scalp/pilot/ob-probe.service; do
+  for f in $files scalp/pilot/ob_probe.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline}.service scalp/pilot/ob-baseline.timer; do
     curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$sha/$f" -o "$TMP/ob_pilot/$f" || fail "$f 를 받지 못했다"
   done
   src="$state/score_all10.json"; [ -f "$src" ] || src="$state/score.json"
@@ -88,8 +78,16 @@ only = [m for m in sys.argv[3].split(',') if m]
 if only:
     c['markets'] = {m: c['markets'][m] for m in only}
     c['version'] = str(c.get('version', '')) + '+' + '+'.join(m.split('-')[1] for m in only)
-c['pilot'] = dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]))
-json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" || fail "점수 설정에서 $only 를 꺼내지 못했다"
+else:                                                                # 'made' 가 있으면 평소 값을 날마다 새로 내는 설정이다. 못 낼 때를 위해 마지막으로 낸 것에서 시작한다
+    last = json.load(open(sys.argv[5], encoding='utf-8'))
+    c.update({k: last[k] for k in ('markets', 'version', 'fit') if last.get('made')}, made='')
+c['pilot'] = dict({'fade_sec': 600}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4])))
+json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" "$state/score.json" || fail "점수 설정에서 $only 를 꺼내지 못했다"
+  if [ -z "$only" ]; then
+    echo "· 종목마다의 평소 값을 낸다(1 ~ 3분 걸린다)"
+    OB_PILOT_STATE_DIR="$state" OB_WATCH_STATE_DIR="$home/ob_watch_state" OB_PILOT_CONFIG="$TMP/score.json" python3 "$TMP/ob_pilot/scalp/pilot/ob_ready.py" baseline \
+      || echo "· 그래서 쓰던 값으로 켠다. 다음 날 09:20 에 다시 낸다"
+  fi
   if [ -f "$state/state_live.json" ]; then
     cp "$state/state_live.json" "$TMP/state/"
     python3 -c "
@@ -132,9 +130,10 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
     fail "새 판을 켰는데 돌고 있지 않다"
   fi
   OB_PILOT_STATE_DIR="$state" python3 "$base/scalp/pilot/ob_pilot.py" --status
+  sudo systemctl disable --now ob-watch 2>/dev/null
   if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
-  if watch; then echo "WATCH_OK (기록만 하는 60종목)"; else echo "WATCH_FAIL (기록용만 못 켰다. 실매매는 켜졌다)"; fi
-  echo "LIVE_OK (${only:-점수 설정의 전 종목} · 하루 $count번)"
+  if daily; then echo "TIMER_OK (날마다 평소 값 새로 내기)"; else echo "TIMER_FAIL (평소 값 새로 내기만 못 켰다. 실매매는 켜졌다)"; fi
+  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 하루 $count번)"
 }
 
 main "$@"

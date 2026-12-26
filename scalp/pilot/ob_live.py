@@ -15,7 +15,10 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   열린 금액 ≤ budget_krw(10만 원), 그날(UTC, 09:00 KST 에 바뀜) 실현 손익 ≤ −daily_loss_cap_krw(1천 원)이면 그날은 새로 사지 않음,
   누적 실현 손익 ≤ −loss_cap_krw(5천 원)이면 멈춤(--reset-halt 로만 푼다). 호가 차이가 max_spread_pct(0.5%)를 넘으면 사지 않음.
   손익은 실제 체결(체결 금액 · 낸 수수료)로만 센다. 나오는 법은 그림자와 같다: 매수 1호가가 체결 평균가의 +target / −stop 에 닿거나
-  hold_sec 이 지나면 시장가로 판다.
+  hold_sec 이 지나면 시장가로 판다. fade_sec 을 켜면 식었을 때도 판다(ob_pilot 맨 위 4).
+
+  식어서 판 것은, 그대로 들고 있었으면 원래 규칙(목표 · 손절 · 시간)으로 얼마에 팔렸을지를 호가로 끝까지 따라가 장부에 적는다(if_held).
+  새로 사는 것은 막지 않는다. 작은 이익에 파는 것이 나은지를 이 짝으로 안다 — 합을 아침 한 줄과 --status 에 적는다.
 
 사지 않는 때 (하나라도)
   · 멈춤 · 그날 한도 · 동시 수 · 시험 자금 · 하루 횟수 · 호가 차이
@@ -86,17 +89,20 @@ LIVE_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_los
 BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")
 BLIND_FROM, BLIND_UNTIL = 1798070400, 1799884800   # 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC: 기존 10종목의 급락 연구 검증 구간(고문 12/09 ⑨ B).
                                                    # 이 동안 이 종목들은 사지 않는다 — 고문이 허락하면 설정의 pilot.blind_ok = true
+WHY = {"target": "목표", "stop": "손절", "time": "시간", "fade": "식음"}
 GLOBAL_SKIPS = ("halted", "day_cap", "max_open", "budget", "day_entries", "unresolved", "stop_file", "bot_running", "account_error")
 
 
-def exit_reason(bb, entry, held_sec, p):
-    """ob_pilot.exit_reason 과 같다: 'target' | 'stop' | 'time' | None. 문턱은 TOL 만큼 넉넉히."""
+def exit_reason(bb, entry, held_sec, p, top=0.0, still_sec=0.0, weak=False):
+    """ob_pilot.exit_reason 과 같다(검사로 지킨다): 'target' | 'stop' | 'time' | 'fade' | None."""
     if bb >= entry * (1 + p["target"]) * (1 - TOL):
         return "target"
     if bb <= entry * (1 - p["stop"]) * (1 + TOL):
         return "stop"
     if held_sec >= p["hold_sec"]:
         return "time"
+    if weak and p.get("fade_sec") and bb >= entry * (1 + p["fade_min"]) * (1 - TOL) and (still_sec >= p["fade_sec"] or bb - entry <= (top - entry) / 2):
+        return "fade"
     return None
 
 
@@ -116,7 +122,8 @@ def confirmed_absent(rec, now):
 
 def new_state():
     return {"version": 1, "pos": {}, "orders": {}, "seq": 0, "cum_pnl": 0.0, "cum_base": 0.0, "halted": False, "day": "", "day_pnl": 0.0,
-            "day_entries": 0, "day_halted": "", "alerts": {}, "skips": {}, "n_buys": 0, "n_sells": 0}
+            "day_entries": 0, "day_halted": "", "alerts": {}, "skips": {}, "n_buys": 0, "n_sells": 0,
+            "ghosts": {}, "fade": {"n": 0, "real": 0.0, "held": 0.0}}       # 식어서 판 것: 따라가는 중인 것, 끝난 것의 합(실제 · 그대로 뒀으면)
 
 
 def load_state(state_dir):
@@ -186,8 +193,8 @@ class LiveTrader(object):
     def day_text(self):
         """끝난 하루(UTC) 한 줄. 날이 바뀐 첫 읽기(09:00 KST)에 보낸다 — 아침에 이 줄이 안 오면 프로그램이 멎은 것이다."""
         s = self.s
-        return "☀️ [시범] 지난 하루 매수 %d번 · 손익 %+.0f원 · 누적 %+.0f원 · 들고 있는 것 %s%s" % (
-            s["day_entries"], s["day_pnl"], s["cum_pnl"], " ".join(m.split("-", 1)[-1] for m in sorted(s["pos"])) or "없음",
+        return "☀️ [시범] 지난 하루 매수 %d번 · 손익 %+.0f원 · 누적 %+.0f원 · 들고 있는 것 %s%s%s" % (
+            s["day_entries"], s["day_pnl"], s["cum_pnl"], " ".join(m.split("-", 1)[-1] for m in sorted(s["pos"])) or "없음", fade_text(s),
             " · 누적 손실 한도로 멈춰 있음" if s["halted"] else " · STOP 파일이 있어 새로 사지 않음" if (self.dir / STOP_NAME).exists() else "")
 
     # ---------------------------------------------------------------- 하루 · 한도
@@ -372,6 +379,10 @@ class LiveTrader(object):
                   "avg": funds / vol, "bb": bb, "slip_pct": round(100 * (funds / vol / bb - 1), 4) if bb else None, "pnl_krw": round(pnl, 2),
                   "pnl_pct": round(100 * pnl / cost_part, 4) if cost_part > 0 else None, "hold_sec": round(now - pos["t_in"], 1), "closed": done,
                   "latency_sec": rec.get("latency_sec"), "ver": pos.get("ver", self.ver)})
+        if info.get("why") == "fade":
+            x = pos.get("x") or self.p
+            self.s["ghosts"][oid] = {"m": m, "entry": pos["entry"], "t_in": pos["t_in"], "x": {k: x[k] for k in ("target", "stop", "hold_sec")},
+                                     "qty": vol, "cost": cost_part, "pnl": pnl}
         day_over = self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"] and self.s["day_halted"] != self.s["day"]
         if day_over:
             self.s["day_halted"] = self.s["day"]
@@ -381,7 +392,7 @@ class LiveTrader(object):
             self.s["halted"] = True
             self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
         self.keep(now)                                                  # 여기까지 적은 뒤에 알린다(위와 같은 까닭)
-        self.notify("%s [시범] %s 매도(%s) %+.0f원 · 누적 %+.0f원" % ("🔵" if pnl >= 0 else "🔴", m, info.get("why"), pnl, self.s["cum_pnl"]))
+        self.notify("%s [시범] %s 매도(%s) %+.0f원 · 누적 %+.0f원" % ("🔵" if pnl >= 0 else "🔴", m, WHY.get(info.get("why"), info.get("why")), pnl, self.s["cum_pnl"]))
         if not done:
             self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
         if day_over:
@@ -430,7 +441,7 @@ class LiveTrader(object):
             self.finish(oid, order, now, late=True)
 
     # ---------------------------------------------------------------- 나오기 · 들어가기
-    def exits(self, now, quotes):
+    def exits(self, now, quotes, weak=()):
         p = self.p
         selling = {o["m"] for o in self.unresolved().values() if o["side"] == "ask"}
         for m in sorted(self.s["pos"]):
@@ -446,10 +457,13 @@ class LiveTrader(object):
                 continue
             pos["t_quote"] = now
             bb = q[0]
-            why = pos.get("exiting") or exit_reason(bb, pos["entry"], now - pos["t_in"], x)
+            if bb > pos.get("top", 0.0):
+                pos["top"], pos["t_top"] = bb, now
+            why = pos.get("exiting") or exit_reason(bb, pos["entry"], now - pos["t_in"], x, pos["top"], now - pos["t_top"], m in weak)
             if why is None:
                 continue
-            pos["exiting"] = why                                            # 한 번 정하면 다 팔릴 때까지 지킨다
+            if why != "fade":                                               # 한 번 정하면 다 팔릴 때까지 지킨다. 식음만은 이익일 때 파는 것이라, 못 팔았으면 다음 읽기의 값으로 다시 정한다
+                pos["exiting"] = why
             try:
                 cbal, _ = self.ex.account(m.split("-", 1)[1])
             except Exception as exc:
@@ -468,6 +482,20 @@ class LiveTrader(object):
             pos.pop("stuck", None)
             self.send(now, m, "ask", volume=vol, info={"why": why, "bb": bb, "ba": q[1]})
 
+    def compare(self, now, quotes):
+        """식어서 판 것을 그대로 들고 있었으면 어땠나 — 원래 규칙으로 팔렸을 때 장부에 한 줄. 끝까지 호가를 못 읽었으면 견주지 않고 잊는다."""
+        for oid, g in sorted(self.s["ghosts"].items()):
+            q, held = quotes.get(g["m"]), now - g["t_in"]
+            why = exit_reason(q[0], g["entry"], held, g["x"]) if q else None
+            if why is None and held < g["x"]["hold_sec"] + NOQUOTE_SEC:
+                continue
+            del self.s["ghosts"][oid]
+            if why is None:
+                continue
+            pnl, f = g["qty"] * q[0] * (1 - hx.FEE) - g["cost"], self.s["fade"]
+            f["n"], f["real"], f["held"] = f["n"] + 1, f["real"] + g["pnl"], f["held"] + pnl
+            self.log({"ev": "if_held", "m": g["m"], "t": now, "id": oid, "why": why, "pnl_krw": round(pnl, 2), "real_krw": round(g["pnl"], 2), "hold_sec": round(held, 1)})
+
     def entries(self, now, quotes, cands):
         if not cands:
             return
@@ -481,21 +509,23 @@ class LiveTrader(object):
             bb, ba = quotes[m][0], quotes[m][1]
             sig = {k: round(float(sc[k]), 4) for k in ("score", "r_bid", "r_ask", "r_share", "m15", "h4", "btc24") if k in sc}
             self.send(now, m, "bid", krw=self.p["order_krw"], info={
-                "sig": sig, "bb": bb, "ba": ba, "ver": self.ver, "x": {k: self.p[k] for k in ("target", "stop", "hold_sec")}})
+                "sig": sig, "bb": bb, "ba": ba, "ver": self.ver, "x": {k: self.p[k] for k in ("target", "stop", "hold_sec") + (("fade_sec", "fade_min") if self.p.get("fade_sec") else ())}})
 
-    def step(self, now, quotes, cands):
+    def step(self, now, quotes, cands, weak=()):
+        """weak = 사는 신호가 꺼져 있는 종목들(식으면 팔기에만 쓴다)."""
         self.roll_day(now)
         try:
             self.settle(now, quotes)
         except Exception as exc:                                        # 한 주문의 확인이 탈 나도 다른 것을 파는 일은 한다(그 주문이 남아 있는 동안은 사지 않는다)
             self.alert("settle", "앞 주문을 확인하는 중 오류(%s) — 그동안 새로 사지 않는다. 다른 들고 있는 것은 판다" % type(exc).__name__, now)
-        self.exits(now, quotes)
+        self.exits(now, quotes, weak)
+        self.compare(now, quotes)
         if cands is not None:
             self.entries(now, quotes, cands)
         self.keep(now)
 
-    def startup(self, now):
-        """다시 띄웠을 때: 결과 모르는 주문부터 조회하고, 열린 포지션 수량을 계좌와 대조한다(고치지 않고 알린다)."""
+    def startup(self, now, note=""):
+        """다시 띄웠을 때: 결과 모르는 주문부터 조회하고, 열린 포지션 수량을 계좌와 대조한다(고치지 않고 알린다). note = 시작 알림 끝에 붙일 글."""
         self.roll_day(now)
         self.settle(now, {})
         for m, pos in sorted(self.s["pos"].items()):
@@ -507,9 +537,15 @@ class LiveTrader(object):
             if cbal + clock < pos["qty"] * 0.999:
                 self.alert("reconcile_" + m, "%s 장부 %.8g 인데 계좌에 %.8g 뿐이다 — 밖에서 팔렸는지 확인" % (m, pos["qty"], cbal + clock), now, gap=0)
         self.keep(now)
-        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · 그날 −%d원 · 누적 −%d원 멈춤 · 누적 %+.0f원 · 열린 것 %d" % (
+        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · 그날 −%d원 · 누적 −%d원 멈춤 · 누적 %+.0f원 · 열린 것 %d%s%s" % (
             self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], self.p["daily_loss_cap_krw"], self.p["loss_cap_krw"],
-            self.s["cum_pnl"], len(self.s["pos"])))
+            self.s["cum_pnl"], len(self.s["pos"]), " · 식으면 팔기 켬" if self.p.get("fade_sec") else "", note))
+
+
+def fade_text(s):
+    """식어서 판 것과, 그대로 들고 있었으면 어땠을지의 합. 아직 없으면 빈 글."""
+    f = s["fade"]
+    return " · 지금까지 식어서 판 것 %d번 %+.0f원(안 팔고 뒀으면 %+.0f원)" % (f["n"], f["real"], f["held"]) if f["n"] else ""
 
 
 # ---------------------------------------------------------------- 만들기 · 사람이 쓰는 것
@@ -603,9 +639,9 @@ def summary(state_dir):
         out.append("  매수 미끄러짐(신호 때 매도 1호가 대비) 평균 %+.3f%% · 체결까지 평균 %.2f초" % (sum(sl) / len(sl) if sl else 0.0, sum(la) / len(la) if la else 0.0))
     if sells:
         pp = [e["pnl_pct"] for e in sells if e.get("pnl_pct") is not None]
-        out.append("  매도 %d번: 평균 %+.3f%% · 합 %+.0f원 · 목표 %d / 손절 %d / 시간 %d" % (
+        out.append("  매도 %d번: 평균 %+.3f%% · 합 %+.0f원 · %s%s" % (
             len(sells), sum(pp) / len(pp) if pp else 0.0, sum(e.get("pnl_krw") or 0 for e in sells),
-            sum(1 for e in sells if e.get("why") == "target"), sum(1 for e in sells if e.get("why") == "stop"), sum(1 for e in sells if e.get("why") == "time")))
+            " / ".join("%s %d" % (nm, sum(1 for e in sells if e.get("why") == k)) for k, nm in WHY.items()), fade_text(st)))
     if st["skips"]:
         out.append("  안 산 까닭(분 단위 신호 수): " + ", ".join("%s %d" % kv for kv in sorted(st["skips"].items(), key=lambda kv: -kv[1])))
     return "\n".join(out)

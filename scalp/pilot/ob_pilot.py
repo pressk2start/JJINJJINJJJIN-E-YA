@@ -27,8 +27,20 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
        maker  매수 1호가에 걸어 둔다. maker_wait_sec 안에 **가격이 우리 값을 뚫고 내려갔을 때만** 체결로 친다
               (매도 1호가 ≤ 우리 값, 또는 건 뒤의 체결가 < 우리 값). 우리 값에서 난 체결은 줄의 앞뒤를 몰라 치지 않는다 — 보수적이다.
               그래서 그림자의 maker 체결은 불리한 것만 남는다(가격이 내려올 때만 산다). 실제 체결 비율은 실주문으로만 안다.
-     나오는 법은 하나: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
+     설정에 fit 이 있으면 **직전까지** 이랬던 종목만 산다(사용자 12/26 "9시 기준으로 초기화되는 걸 고르는 게 아니라 직전 얼마동안 어떤 거래량 이런 걸 체크해야").
+     목록을 미리 뽑아 두지 않는다. 원화 전 종목을 읽으면서 1분마다 다시 보고, 몇 종목이 되는지는 정해 두지 않는다(점수 설정이 있는 종목만 살 수 있다):
+       value24   직전 24시간 거래대금(원)이 이 값 이상. 업비트가 주는 구르는 24시간의 합이라 09:00 에 0 으로 돌아가지 않는다.
+       range     직전 hold_sec 의 고가 ÷ 저가 − 1 (%) 이 이 값 이상 — 목표나 손절까지 갈 만큼 움직이고 있나. 어느 쪽으로 움직였는지는 보지 않는다.
+       spread30  직전 window_sec 의 호가 차이(%)의 가운데값이 이 값 이하 — 살 때마다 반드시 내는 비용이다.
+     위의 '거래 많음' 과 호가 점수도 직전 30분의 값이다.
+     나오는 법: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
      수수료는 양쪽 fee(0.05%)씩. 닿았는지는 poll_sec 간격으로만 본다.
+     fade_sec 을 켜면 하나 더 — **식으면 판다**(사용자 12/26 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게"). 셋이 다 맞을 때:
+       ① 산 까닭이 사라졌다: 마지막 분의 판단이 '거래 많음 × 위 3분의 1' 이 아니다(값을 못 낸 분은 모르는 것이라 식었다고 보지 않는다).
+       ② 오름이 멈췄다: 산 뒤의 최고 매수 1호가가 fade_sec 동안 그대로이거나, 거기까지 번 것의 절반을 돌려줬다.
+       ③ 그래도 들어간 값보다 fade_min(0.2% = 양쪽 수수료 0.1% + 0.1%) 넘게 위다.
+     판 뒤에는 쉬지 않고 다음 신호에 바로 산다(사용자 12/26 "그냥 팔면 판 시점에서 알아서 다시").
+     가짜 시세(무작위 걸음, 2026-12-26)로 미리 안 것: 이기는 비율은 43% → 68% 로 오르지만 한 번 평균은 그대로이고, 사고파는 횟수가 두 배가 넘어 비용도 그만큼 는다.
   5) 호가 차이가 max_spread_pct(0.5%)를 넘는 종목에는 들어가지 않는다(실주문과 같게 — CP · BARD 처럼 한 칸이 큰 종목이 걸린다).
   5') 한도(사용자 2026-12-18 '보수적으로 시작' — 첫 30건): 한 번 order_krw(1만 원), 한 종목에 하나, 동시에 max_open(1),
      UTC 하루 max_entries_per_day(10)번, 열린 금액의 합 ≤ budget_krw(10만 원).
@@ -41,15 +53,19 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   {"version": "…", "depth_unit": "size" | "krw", "window_sec": 1800,
    "pilot": {"order_krw": 10000, …},                     ← 아래 DEFAULTS 의 이름으로 덮어쓴다(없어도 된다)
    "markets": {"KRW-SANC": {"bid_chg_q": […], "ask_chg_q": […], "share5_q": […],   ← 오름차순, 0 ~ 100 백분위를 고르게 나눈 값
-                            "score_cuts": [아래 경계, 위 경계], "busy_cut": 거래대금 경계}, …}}
-  분위 표 · 경계는 고문이 12/09 ~ 12/13 녹화로 정해 둔 값을 그대로 받는다. 쓰기 세션은 값을 만들지 않는다.
+                            "score_cuts": [아래 경계, 위 경계], "busy_cut": 거래대금 경계,
+                            "hl": [[반시간 번호, 고가, 저가], …]}, …},             ← hl 은 없어도 된다. 막 켰을 때도 직전 hold_sec 의 움직임을 알게 한다
+   "fit": {"value24": 1e9, "range": 3, "spread30": 0.25}, "made": "2026-12-28"}   ← 없어도 된다(직전 조건을 보지 않는다)
+  종목마다의 '평소'(분위 표 · 경계)는 날마다 서버의 기록으로 새로 낸다(ob_ready.py baseline, 09:20 KST). 돌고 있는 동안 바뀌면 다시 띄우지 않고 읽어 바꾼다 —
+  "pilot" 의 값(금액 · 한도 · 파는 법)은 다시 띄워야 바뀐다. 설정에서 빠진 종목은 새로 사지 않고, 들고 있으면 끝까지 규칙대로 판다.
   **고문에게 확인받을 것(이 파일의 가정):** 잔량은 수량인가 금액인가(depth_unit), 30분 변화는 두 시각의 비인가, 순위는 종목 안 백분위인가,
   판단은 1분마다인가. 다르면 여기와 설정의 꼴을 고친다.
 
 파일 (OB_PILOT_STATE_DIR, 기본 ~/ob_pilot_state)
   state_shadow_taker.json · state_shadow_maker.json   장부마다 열린 가상 포지션, 걸어 둔 가상 주문, 누적 손익, 세는 값. 다시 띄우면 이어 간다.
   ledger_shadow_taker.jsonl · ledger_shadow_maker.jsonl  가상 매매의 사건(들어감 · 걸어 둠 · 체결 · 취소 · 나옴 · 멈춤) 한 줄씩.
-  decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보는 데 쓴다). keep_days 지난 파일은 지운다.
+  decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보고, 종목마다의 평소를 내는 데 쓴다). keep_days 지난 파일은
+                           지운다. 직전 조건에 맞지 않은 종목은 3분마다 값만 적는다. 업비트에 새로 들어온 종목도 바로 적기 시작한다.
 
 환경변수
   OB_PILOT_MODE=SHADOW (기본) | LIVE (ob_live 로 실제 주문. 점수 설정 파일과 키가 있어야 한다). 다른 값이면 아무것도 하지 않고 끝난다.
@@ -70,10 +86,12 @@ import argparse
 import bisect
 import datetime
 import fcntl
+import gzip
 import json
 import math
 import os
 import signal
+import struct
 import sys
 import time
 import urllib.error
@@ -92,6 +110,8 @@ DEFAULTS = {
     "max_entries_per_day": 10,     # UTC 하루의 들어가기 · 걸기 횟수. 사용자 12/18
     "target": 0.01, "stop": 0.01,  # 들어간 값 대비
     "hold_sec": 1800,              # 이 시간이 지나면 나온다
+    "fade_sec": 0,                 # 식으면 팔기: 새 고점이 이만큼 없으면 오름이 멈춘 것으로 본다. 0 이면 쓰지 않는다
+    "fade_min": 0.002,             # 식었을 때 파는 가장 작은 오름(들어간 값 대비, 수수료 빼기 전)
     "maker_wait_sec": 60,          # 걸어 둔 주문을 기다리는 시간
     "fee": 0.0005,                 # 한쪽 수수료
     "max_spread_pct": 0.5,         # 호가 차이(%)가 이보다 크면 들어가지 않는다
@@ -105,7 +125,13 @@ TOL = 1e-9                         # 문턱 비교의 상대 여유: 1.1 × 1.01
 HARD_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 설정 파일로도 넘을 수 없는 값.
             "budget_krw": 100000, "max_entries_per_day": 60}                                         # 사용자가 정한 둘째 단계(동시 3 · 누적 3만 원)까지만. 넘기려면 코드를 고친다
 NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 못 내면 알린다(그동안 그 종목은 사지 않는다)
+NO_FIT_SEC = 10800                 # 직전 조건에 맞는 종목이 이만큼 하나도 없으면 알린다
+HALF = 1800                        # 고가 · 저가를 모아 두는 칸의 길이(초)
+FIT = ("value24", "range", "spread30")   # 직전 조건의 이름(맨 위 4)
+ROW_EVERY = 3                      # 직전 조건에 맞지 않은 종목의 값은 이만큼의 분마다 적는다(평소를 내는 데 쓴다. 전 종목을 1분마다 적으면 하루 90MB 다)
+SAMPLE = struct.Struct("<8d?")     # 표본 하나. 실수 여덟 개를 따로 두면 전 종목에 25MB 를 더 쓴다(서버 메모리가 416MB 다)
 GONE_SEC = 60                      # 업비트에 없는 종목으로 확인되면 이만큼은 다시 묻지 않는다
+LIST_SEC = 3600                    # 원화 종목 목록을 이만큼마다 다시 받는다(새로 들어온 종목)
 GONE = {}                          # {업비트에 없는 종목: 다시 물어볼 시각}
 BOOKS = ("taker", "maker")         # 같은 신호를 두 장부에 함께 적는다: 매도 1호가에 바로 산 것 / 매수 1호가에 걸어 둔 것
 STATE_FMT, LEDGER_FMT = "state_shadow_%s.json", "ledger_shadow_%s.jsonl"
@@ -124,23 +150,37 @@ def book_sums(units, levels, top, unit):
 
 
 class Series:
-    """한 종목의 표본들: (시각, 매수 합, 매도 합, 매수 top 합, 매도 top 합, 매수 1호가, 매도 1호가, 누적 거래대금). keep_sec 만큼만 둔다."""
+    """한 종목의 표본들: (시각, 매수 합, 매도 합, 매수 top 합, 매도 top 합, 매수 1호가, 매도 1호가, 누적 거래대금). keep_sec 만큼만 둔다.
+    따로 직전 24시간 거래대금(업비트가 준 값)과 반시간마다의 고가 · 저가(하루치)를 둔다."""
 
     def __init__(self, keep_sec):
         self.keep = keep_sec
-        self.q = deque()
+        self.q, self.t_last = deque(), None                              # q 에는 SAMPLE 로 눌러 담은 것을 둔다
         self.cumv = 0.0
         self.last_acc = None
         self.last_day = None
+        self.value24, self.hl = None, {}                                 # hl = {반시간 번호: (고가, 저가)}
 
-    def add(self, ts, sums, acc_value, trade_ts=None):
+    def add(self, ts, sums, acc_value, trade_ts=None, px=None, value24=None):
         """acc_value = 현재가의 누적 거래대금(UTC 0시부터). None 이면 이번에는 못 읽은 것. trade_ts = 그 응답의 마지막 체결 시각(초).
         같은 날의 값이면 늘어난 만큼 더하고, 줄었으면 늦게 도착한 옛 응답으로 보고 버린다(제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가
         9,999,999 의 거래로 세어졌다). 다음 날의 값이면 새 값 전체를 더한다(0시에 0 부터 다시 센다). 앞날의 값이 뒤늦게 오면 버린다.
         어느 날의 값인지는 읽은 시각이 아니라 **마지막 체결 시각**으로 정한다: 업비트는 0시가 지나도 새 체결이 나올 때까지 전날 합을 그대로 준다.
         읽은 시각으로 정했더니 0시 첫 읽기의 전날 합이 '오늘 값' 이 되고 진짜 오늘 값은 모두 '옛 응답' 으로 버려져, 오늘 합이 전날 합을 넘을 때까지
         그 종목을 사지 못했다(2026-12-25 DOS: 09:00 ~ 21:58 KST). 체결 시각이 없으면 읽은 시각을 쓴다.
-        표본마다 이번 읽기에서 거래대금을 새로 받았는지(fresh)를 적는다 — 30분 거래대금은 양 끝이 모두 새로 받은 값일 때만 낸다."""
+        표본마다 이번 읽기에서 거래대금을 새로 받았는지(fresh)를 적는다 — 30분 거래대금은 양 끝이 모두 새로 받은 값일 때만 낸다.
+        px = 마지막 체결가, value24 = 직전 24시간 거래대금. 같은 시각의 표본이 이미 있으면 아무것도 하지 않는다(두 장부가 표본을 함께 쓴다)."""
+        if self.t_last == ts:
+            return
+        self.t_last = ts
+        if value24 is not None:
+            self.value24 = value24
+        if px:
+            k = int(ts // HALF)
+            if k not in self.hl:
+                for old in [i for i in self.hl if i < k - 86400 // HALF]:
+                    del self.hl[old]
+            self.seed([(k, px, px)])
         fresh = False
         if acc_value is not None:
             day = utc_day(ts if trade_ts is None else trade_ts)
@@ -154,14 +194,38 @@ class Series:
                 fresh = True
             if fresh:
                 self.last_acc, self.last_day = acc_value, day
-        self.q.append((ts,) + tuple(sums) + (self.cumv, fresh))
-        while self.q and self.q[0][0] < ts - self.keep:
+        self.q.append(SAMPLE.pack(ts, *sums, self.cumv, fresh))
+        while SAMPLE.unpack(self.q[0])[0] < ts - self.keep:
             self.q.popleft()
+
+    def rows(self):
+        """표본들, 오래된 것부터."""
+        return map(SAMPLE.unpack, self.q)
+
+    def seed(self, hl):
+        """반시간마다의 (번호, 고가, 저가)를 더한다."""
+        for k, hi, lo in hl:
+            was = self.hl.get(k, (hi, lo))
+            self.hl[k] = (max(was[0], hi), min(was[1], lo))
+
+    def swing(self, now, sec):
+        """직전 sec 의 고가 ÷ 저가 − 1 (%). 반시간 칸으로 세므로 실제 길이는 sec ~ sec + 30분이다. 모르면 0."""
+        xs = [v for k, v in self.hl.items() if k >= int(now // HALF) - int(sec // HALF)]
+        return 100.0 * (max(x[0] for x in xs) / min(x[1] for x in xs) - 1) if xs else 0.0
+
+    def fits(self, now, window_sec, hold_sec, fit):
+        """직전 조건(맨 위 4)에 맞나. fit 에 없는 조건은 보지 않고, 값을 아직 모르면 맞지 않는 것으로 본다."""
+        if (self.value24 or 0.0) < fit.get("value24", 0.0) or self.swing(now, hold_sec) < fit.get("range", 0.0):
+            return False
+        if "spread30" not in fit:
+            return True
+        xs = sorted(r[6] / r[5] for r in self.rows() if r[0] >= now - window_sec)
+        return bool(xs) and 100.0 * (xs[len(xs) // 2] - 1) <= fit["spread30"]
 
     def at_or_before(self, ts):
         """시각이 ts 이하인 표본 가운데 가장 늦은 것. 없으면 None."""
         got = None
-        for row in self.q:
+        for row in self.rows():
             if row[0] <= ts:
                 got = row
             else:
@@ -172,7 +236,7 @@ class Series:
         """→ {'bid_chg', 'ask_chg', 'share5', 'value30', 'bb', 'ba', …} 또는 None(지금 표본이 낡았거나 window 전 표본이 없다)."""
         if not self.q:
             return None
-        cur = self.q[-1]
+        cur = SAMPLE.unpack(self.q[-1])
         if now - cur[0] > gap_tol_sec:
             return None
         then = self.at_or_before(now - window_sec)
@@ -220,6 +284,11 @@ def check_config(cfg):
             raise ValueError("%s 의 score_cuts: [아래 경계, 위 경계]" % m)
         if not isinstance(mc.get("busy_cut"), (int, float)):
             raise ValueError("%s 의 busy_cut: 숫자" % m)
+        if not all(len(x) == 3 and 0 < x[2] <= x[1] for x in mc.get("hl", ())):
+            raise ValueError("%s 의 hl: [반시간 번호, 고가, 저가] 들" % m)
+    for k, v in (cfg.get("fit") or {}).items():
+        if k not in FIT or type(v) not in (int, float) or not 0 < v < math.inf:
+            raise ValueError("fit 의 %s=%r: %s 가운데 하나이고 0 보다 큰 수여야 한다" % (k, v, " · ".join(FIT)))
     p = dict(DEFAULTS)
     p.update({k: cfg[k] for k in ("depth_unit", "window_sec") if k in cfg})
     for k, v in (cfg.get("pilot") or {}).items():
@@ -238,6 +307,8 @@ def check_config(cfg):
             raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(사용자가 정한 둘째 단계까지만 — 넘기려면 코드를 고친다)" % (k, p[k], cap))
     if p["order_krw"] * (1 - p["stop"]) * (1 - 0.02) < MIN_ORDER_KRW:      # 손절 값에서 2% 더 밀려도 최소 주문 금액 위
         raise ValueError("order_krw 가 작다: 손절 뒤에 최소 주문 금액(%d원) 아래로 내려갈 수 있다" % MIN_ORDER_KRW)
+    if p["fade_sec"] < 0 or p["fade_min"] <= 2 * p["fee"]:
+        raise ValueError("fade_sec 은 0 이상, fade_min 은 양쪽 수수료(%g)보다 커야 한다" % (2 * p["fee"]))
     if p["max_spread_pct"] <= 0:
         raise ValueError("max_spread_pct 는 0 보다 커야 한다")
     if p["daily_loss_cap_krw"] <= 0 or p["loss_cap_krw"] <= 0:
@@ -249,14 +320,17 @@ def check_config(cfg):
     return p
 
 
-def exit_reason(bb, entry, held_sec, p):
-    """매수 1호가 bb · 들어간 값 entry · 들고 있은 시간 → 'target' | 'stop' | 'time' | None. 문턱은 TOL 만큼 넉넉히 본다(정확히 닿은 것을 놓치지 않게)."""
+def exit_reason(bb, entry, held_sec, p, top=0.0, still_sec=0.0, weak=False):
+    """매수 1호가 bb · 들어간 값 entry · 들고 있은 시간 → 'target' | 'stop' | 'time' | 'fade' | None. 문턱은 TOL 만큼 넉넉히 본다(정확히 닿은 것을 놓치지 않게).
+    top = 산 뒤의 최고 매수 1호가, still_sec = 그 뒤로 새 고점이 없던 시간, weak = 사는 신호가 꺼져 있다(식으면 팔기 — 맨 위 4)."""
     if bb >= entry * (1 + p["target"]) * (1 - TOL):
         return "target"
     if bb <= entry * (1 - p["stop"]) * (1 + TOL):
         return "stop"
     if held_sec >= p["hold_sec"]:
         return "time"
+    if weak and p.get("fade_sec") and bb >= entry * (1 + p["fade_min"]) * (1 - TOL) and (still_sec >= p["fade_sec"] or bb - entry <= (top - entry) / 2):
+        return "fade"
     return None
 
 
@@ -274,13 +348,15 @@ def utc_day(ts):
 class Pilot:
     """그림자 실행기의 몸통. on_poll(now, quotes) 를 poll 마다 부른다 → (가상 매매 사건들, 그 분의 판단 줄들). 파일 · 네트워크를 만지지 않는다."""
 
-    def __init__(self, params, market_cfg, markets, state=None, version="", style=None):
-        """style = 'taker' | 'maker' 면 그 장부는 그 방식으로만 들어간다. None 이면 번갈아(예전 방식 — 검사용)."""
+    def __init__(self, params, market_cfg, markets, state=None, version="", style=None, fit=None):
+        """style = 'taker' | 'maker' 면 그 장부는 그 방식으로만 들어간다. None 이면 번갈아(예전 방식 — 검사용). fit = 직전 조건."""
         self.p = params
         self.style = style
-        self.mcfg = market_cfg or {}
+        self.mcfg, self.fit = market_cfg or {}, fit or {}
         self.ver = str(version)
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
+        self.weak = set()                                                   # 마지막 분의 판단에서 사는 신호가 꺼져 있던 종목(직전 조건에 안 맞는 것도. 값을 못 낸 종목은 모르는 것이라 넣지 않는다)
+        self.near, self.t_near = [], None                                   # 마지막 분에 직전 조건에 맞은 종목(점수 · 거래 많음은 빼고), 하나라도 있던 마지막 때
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
         self.s.setdefault("day_halted", "")
@@ -289,16 +365,39 @@ class Pilot:
         for m in sorted(set(self.s["open"]) | set(self.s["pending"])):       # 종목 목록이 바뀌어도 열린 것 · 걸어 둔 것은 끝까지 본다
             if m not in self.markets:
                 self.markets.append(m)
-        keep = params["window_sec"] + 4 * params["gap_tol_sec"] + 60
-        self.series = {m: Series(keep) for m in self.markets}
+        self.keep = params["window_sec"] + 4 * params["gap_tol_sec"] + 60
+        self.series = {m: Series(self.keep) for m in self.markets}
         self.t_first, self.t_value = None, {}                               # 처음 읽은 때, 종목마다 마지막으로 값을 낸 때
+        self.seed()
+
+    def seed(self):
+        for m, mc in self.mcfg.items():
+            if m in self.series:
+                self.series[m].seed(mc.get("hl", ()))
+
+    def follow(self, markets, market_cfg, version, now, fit=None):
+        """읽는 종목과 점수 설정을 돌면서 바꾼다. 남는 종목의 표본은 그대로 이어지고, 새 종목은 window_sec 뒤부터 값이 난다."""
+        self.markets, self.mcfg, self.ver, self.fit = list(markets), market_cfg or {}, str(version), fit or {}
+        for m in set(self.series) - set(self.markets):
+            del self.series[m]
+            self.t_value.pop(m, None)
+        for m in self.markets:
+            if m not in self.series:
+                self.series[m] = Series(self.keep)
+                self.t_value[m] = now + self.p["window_sec"]                # 그때까지 값이 없는 것은 탈이 아니다(no_value)
+        self.seed()
 
     def no_value(self, now):
-        """점수 설정이 있는데 값을 NO_VALUE_SEC 넘게 못 낸 종목들. 막 켠 뒤 window_sec 은 원래 값이 없으니 그 뒤부터 센다."""
+        """점수 설정이 있는데 값을 NO_VALUE_SEC 넘게 못 낸 종목들(거래가 적어 어차피 사지 않을 것은 빼고). 막 켠 뒤 window_sec 은 원래 값이 없으니 그 뒤부터 센다."""
         if self.t_first is None:
             return []
-        t0 = self.t_first + self.p["window_sec"]
-        return [m for m in self.markets if m in self.mcfg and now - self.t_value.get(m, t0) > NO_VALUE_SEC]
+        t0, least = self.t_first + self.p["window_sec"], self.fit.get("value24", 0.0)
+        return [m for m in self.markets if m in self.mcfg and now - self.t_value.get(m, t0) > NO_VALUE_SEC
+                and (self.series[m].value24 is None or self.series[m].value24 >= least)]
+
+    def none_near(self, now):
+        """직전 조건에 맞는 종목이 하나도 없은 지 몇 초인가(막 켠 뒤 window_sec 은 빼고)."""
+        return 0.0 if self.t_first is None else now - max(self.t_near or 0.0, self.t_first + self.p["window_sec"])
 
     # 한 번의 읽기
     def on_poll(self, now, quotes):
@@ -315,7 +414,7 @@ class Pilot:
             sums = book_sums(qt.get("units"), p["depth_levels"], p["top_levels"], p["depth_unit"])
             if sums is None or not (0 < sums[4] < sums[5]):
                 continue
-            self.series[m].add(now, sums[:6], qt.get("acc"), qt.get("trade_ts"))
+            self.series[m].add(now, sums[:6], qt.get("acc"), qt.get("trade_ts"), qt.get("trade_price"), qt.get("value24"))
             live[m] = (sums[4], sums[5], qt.get("trade_price"), qt.get("trade_ts"))
         self.last_quotes, self.decided = live, False
         if s["pending"] and not self.can_hold_orders():                  # 멈췄거나 그날 한도에 닿았다 → 걸어 둔 것을 거둔다(실주문이라면 취소)
@@ -343,7 +442,9 @@ class Pilot:
             if not q:
                 continue
             pos, bb = s["open"][m], q[0]
-            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p)
+            if bb > pos.get("top", 0.0):
+                pos["top"], pos["t_top"] = bb, now
+            why = exit_reason(bb, pos["entry"], now - pos["t_in"], p, pos["top"], now - pos["t_top"], m in self.weak)
             if why is None:
                 continue
             cost = pos["qty"] * pos["entry"] * (1 + p["fee"])
@@ -398,21 +499,27 @@ class Pilot:
     def decide(self, now, live, ev):
         p, s = self.p, self.s
         self.roll_day(now)
-        rows, cands = [], []
+        rows, cands, self.near, self.weak, known, every = [], [], [], set(), False, int(now // 60) % ROW_EVERY == 0
         for m in self.markets:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
             if f is None:
                 continue
-            self.t_value[m] = now
-            row = {"t": int(now), "m": m}
-            row.update({k: f[k] for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum", "bb", "ba")})
+            self.t_value[m], known = now, True
             mc = self.mcfg.get(m)
-            if mc:
-                sc = score_of(f, mc)
-                row.update(sc)
-                if sc["busy"] and sc["tier"] == 2 and m in live:
-                    cands.append((sc["score"], m, sc))
-            rows.append(row)
+            sc = score_of(f, mc) if mc else {}
+            ok = bool(sc) and self.series[m].fits(now, p["window_sec"], p["hold_sec"], self.fit)
+            if ok:
+                self.near.append(m)
+                self.t_near = now
+            if not (ok and sc["busy"] and sc["tier"] == 2):
+                self.weak.add(m)
+            elif m in live:
+                cands.append((sc["score"], m, sc))
+            if ok or every:
+                row = {"t": int(now), "m": m}
+                row.update({k: float("%.7g" % f[k]) for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum")}, bb=f["bb"], ba=f["ba"])
+                rows.append(dict(row, **sc) if ok else row)
+        s["near"] = self.near if known else None                            # 탐지기(ob_probe)가 미리 읽어 둘 종목 · --status. None = 아직 값을 못 낸다(켠 뒤 30분)
         cands.sort(key=lambda c: (-c[0], c[1]))                             # 점수 높은 순, 같으면 이름 순
         self.last_cands = [(m, sc) for _score, m, sc in cands]              # 실주문은 그림자의 열린 것과 상관없이 같은 신호를 받는다
         for _score, m, sc in cands:
@@ -441,19 +548,20 @@ class Pilot:
 
 # ---------------------------------------------------------------- 파일 · 네트워크
 def http_json(url, timeout=6):
-    req = urllib.request.Request(url, headers={"accept": "application/json", "user-agent": "ob-pilot-shadow"})
+    """눌러 담은 답(gzip)으로 받는다: 전 종목의 호가 · 현재가가 한 번에 1.1MB → 0.26MB."""
+    req = urllib.request.Request(url, headers={"accept": "application/json", "accept-encoding": "gzip", "user-agent": "ob-pilot-shadow"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+        body = r.read()
+        return json.loads(gzip.decompress(body) if r.headers.get("content-encoding") == "gzip" else body)
 
 
-def listed(markets, get=http_json):
-    """지금 업비트에 있는 종목만."""
-    there = {x["market"] for x in get("%s/market/all" % API)}
-    return [m for m in markets if m in there]
+def krw_markets(get=http_json):
+    """지금 업비트에서 원화로 사고파는 종목."""
+    return sorted(x["market"] for x in get("%s/market/all" % API) if x["market"].startswith("KRW-"))
 
 
 def fetch_quotes(markets, get=http_json):
-    """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'trade_price', 'trade_ts', 'acc'}}. 현재가를 못 읽으면 호가만 준다.
+    """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'trade_price', 'trade_ts', 'acc', 'value24'}}. 현재가를 못 읽으면 호가만 준다.
     업비트는 없는 종목이 하나라도 끼면 요청 전체를 404 로 답한다(2026-12-26 확인). 거래가 끝난 종목 하나 때문에 나머지를 못 사고 못 팔지 않게,
     404 면 지금 있는 종목만 추려 다시 묻는다."""
     ask = [m for m in markets if GONE.get(m, 0) <= time.time()]
@@ -462,7 +570,8 @@ def fetch_quotes(markets, get=http_json):
     try:
         books = get("%s/orderbook?markets=%s" % (API, urllib.parse.quote(",".join(ask), safe=",-")))
     except urllib.error.HTTPError as e:
-        left = listed(ask, get) if e.code == 404 else []
+        there = set(krw_markets(get)) if e.code == 404 else ()
+        left = [m for m in ask if m in there]
         if not left or len(left) == len(ask):                            # 다른 탈이거나, 없는 종목 때문이 아니다
             raise
         for m in set(ask) - set(left):
@@ -474,12 +583,13 @@ def fetch_quotes(markets, get=http_json):
     qs = urllib.parse.quote(",".join(ask), safe=",-")
     out = {}
     for ob in books:
-        out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "trade_price": None, "trade_ts": None, "acc": None}
+        out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "trade_price": None, "trade_ts": None, "acc": None, "value24": None}
     try:
         for tk in get("%s/ticker?markets=%s" % (API, qs)):
             if tk["market"] in out:
                 ts = tk.get("trade_timestamp")
-                out[tk["market"]].update({"trade_price": tk.get("trade_price"), "trade_ts": ts / 1000.0 if ts else None, "acc": tk.get("acc_trade_price")})
+                out[tk["market"]].update({"trade_price": tk.get("trade_price"), "trade_ts": ts / 1000.0 if ts else None,
+                                          "acc": tk.get("acc_trade_price"), "value24": tk.get("acc_trade_price_24h")})
     except Exception:                                                    # 호가만으로도 표본은 쌓는다(거래대금은 다음 읽기가 따라잡는다)
         pass
     return out
@@ -493,6 +603,11 @@ def top_of_book(quotes):
         if u and float(u[0]["bid_price"]) > 0:
             out[m] = (float(u[0]["bid_price"]), float(u[0]["ask_price"]))
     return out
+
+
+def near_text(near):
+    """직전 조건에 맞는 종목 → 글. 많으면 앞의 15개만 이름을 적는다."""
+    return "지금 살 만한 종목 %d개%s" % (len(near), "(%s%s)" % (" ".join(m.split("-", 1)[-1] for m in near[:15]), " …" if len(near) > 15 else "") if near else "")
 
 
 def save_json(path, obj):
@@ -540,9 +655,9 @@ def summarize(ledger_path, state, book=""):
         xs = by[k]
         if xs:
             n = len(xs)
-            why = {w: sum(1 for e in xs if e["why"] == w) for w in ("target", "stop", "time")}
-            out.append("  %s 나옴 %d: 평균 %+.3f%% · 합 %+.0f원 · 목표 %d / 손절 %d / 시간 %d" % (
-                k, n, sum(e["pnl_pct"] for e in xs) / n, sum(e["pnl_krw"] for e in xs), why["target"], why["stop"], why["time"]))
+            why = {w: sum(1 for e in xs if e["why"] == w) for w in ("target", "stop", "time", "fade")}
+            out.append("  %s 나옴 %d: 평균 %+.3f%% · 합 %+.0f원 · 목표 %d / 손절 %d / 시간 %d / 식음 %d" % (
+                k, n, sum(e["pnl_pct"] for e in xs) / n, sum(e["pnl_krw"] for e in xs), why["target"], why["stop"], why["time"], why["fade"]))
     return "\n".join(out)
 
 
@@ -577,6 +692,8 @@ def main(argv=None):
         if live_exists:
             import ob_live
             print(ob_live.summary(state_dir))
+        if states[BOOKS[0]].get("near") is not None:
+            print("  마지막 판단 때 " + near_text(states[BOOKS[0]]["near"]))
         return 0
     cfg = {}
     if os.path.exists(cfg_path):
@@ -619,28 +736,42 @@ def main(argv=None):
             print("[ob_pilot] %s 실주문 장부에서 뺐다(주문은 내지 않았다). 손익 %+.0f원을 누적에 더했다. 같은 정리를 다시 치지 않는다." % (a.forget_live, row["pnl_krw"]), flush=True)
             return 0
         trader = None
+
+        def label():
+            """장부에 남는 설정 이름. 파는 법이 다른 매매를 가를 수 있게 식으면 팔기를 켰으면 붙인다."""
+            return str(cfg.get("version", "")) + ("+fade" if params["fade_sec"] else "")
         if mode == "LIVE":
             import ob_live
-            trader, why = ob_live.make_trader(params, state_dir, version=cfg.get("version", ""))
+            trader, why = ob_live.make_trader(params, state_dir, version=label())
             if trader is None:
                 print("[ob_pilot] 실주문을 시작하지 못한다: %s — 끝낸다." % why, flush=True)
                 return 2
-        markets = [m.strip() for m in a.markets.split(",") if m.strip()] or list(MARKETS)
-        more = set(cfg.get("markets") or {}).union(*[set(s["open"]) | set(s["pending"]) for s in states.values()])
-        if trader:                                                       # 목록에서 빠진 종목이라도 들고 있으면 끝까지 읽어 판다
-            more |= set(trader.s["pos"]) | {o["m"] for o in trader.unresolved().values()}
-        markets += sorted(more - set(markets))
+        base = [m.strip() for m in a.markets.split(",") if m.strip()] or list(MARKETS)
+        listed = []                                                      # 업비트의 원화 종목 전부. 직전 조건을 쓸 때만 받는다(refresh)
+
+        def reading():
+            """읽을 종목: 정해 둔 것 + 점수 설정의 것(직전 조건을 쓰면 원화 전 종목 — 거래가 끝난 종목은 여기서 빠진다)
+            + 끝까지 볼 것(들고 있는 것 · 걸어 둔 것 · 결과 모르는 주문 · 식어서 판 뒤 견주는 것)."""
+            first, more = listed or base, set() if listed else set(cfg.get("markets") or {})
+            more = more.union(*[set(s["open"]) | set(s["pending"]) for s in states.values()])
+            if trader:
+                more |= set(trader.s["pos"]) | {o["m"] for o in trader.unresolved().values()} | {g["m"] for g in trader.s.get("ghosts", {}).values()}
+            return first + sorted(more - set(first))
+        markets = reading()
         scored = [m for m in markets if m in (cfg.get("markets") or {})]
-        pilots = {b: Pilot(params, cfg.get("markets"), markets, states[b], version=cfg.get("version", ""), style=b) for b in BOOKS}
+        pilots = {b: Pilot(params, cfg.get("markets"), markets, states[b], version=label(), style=b, fit=cfg.get("fit")) for b in BOOKS}
         lead = pilots[BOOKS[0]]                                          # 판단 줄 · 실주문에 넘길 신호는 이 장부에서(값은 두 장부가 같다)
-        print("[ob_pilot] %s · 종목 %d (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
+        for p in pilots.values():
+            p.series = lead.series                                       # 같은 읽기의 표본이라 한 벌만 둔다(전 종목이면 메모리가 40MB 준다)
+        print("[ob_pilot] %s · 종목 %s (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
               "하루 손실 한도 %d원 · 누적 손실 한도 %d원 · 시험 자금 %d원 · 설정 %s" % (
-                  "실주문(LIVE) + 그림자" if trader else "그림자(주문 없음)", len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
-                  params["daily_loss_cap_krw"], params["loss_cap_krw"], params["budget_krw"], cfg.get("version", "없음")), flush=True)
+                  "실주문(LIVE) + 그림자" if trader else "그림자(주문 없음)", "원화 전부" if cfg.get("fit") else len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
+                  params["daily_loss_cap_krw"], params["loss_cap_krw"], params["budget_krw"], label() or "없음"), flush=True)
         stop = {"now": False}
         old_handlers = {sg: signal.signal(sg, lambda *_: stop.update(now=True)) for sg in (signal.SIGTERM, signal.SIGINT)}
         n_poll = n_err = n_bad = 0
-        last_beat = time.time()
+        last_beat, t_list = time.time(), 0.0
+        stamp = os.stat(cfg_path).st_mtime_ns if cfg.get("markets") else 0
 
         def trouble(what, e, now):
             """그림자 계산 · 기록이 탈 나도 돌기를 멈추지 않는다(멈추면 들고 있는 것을 팔 프로그램이 없다). 알림은 같은 탈에 여섯 시간에 한 번."""
@@ -653,10 +784,50 @@ def main(argv=None):
                 else:
                     print("[ob_pilot] " + text, flush=True)
 
+        def follow(now):
+            nonlocal markets
+            markets = reading()
+            for p in pilots.values():
+                p.follow(markets, cfg.get("markets"), label(), now, cfg.get("fit"))
+
+        def refresh(now):
+            """읽는 종목을 돌면서 맞춘다. 점수 설정이 새로 놓였으면(날마다 09:20 KST, ob_ready.py baseline) 종목마다의 평소와 직전 조건을 바꾼다 —
+            다시 띄우면 모든 종목이 30분 동안 값을 못 내기 때문이다. 금액 · 한도 · 파는 법은 다시 띄워야 바뀐다."""
+            nonlocal listed, t_list, stamp
+            at = os.stat(cfg_path).st_mtime_ns if cfg.get("markets") else stamp
+            if at != stamp:
+                stamp = at
+                with open(cfg_path, encoding="utf-8") as f:
+                    new = json.load(f)
+                check_config(new)
+                if not new.get("markets"):
+                    raise ValueError("종목이 없다")
+                was = set(cfg["markets"])
+                for k in ("markets", "version", "fit", "made"):
+                    cfg.pop(k, None)
+                    if k in new:
+                        cfg[k] = new[k]
+                print("[ob_pilot] 종목마다의 평소 값을 새로 읽었다: %d종목(새로 %d · 빠짐 %d) · 설정 %s" % (
+                    len(new["markets"]), len(set(new["markets"]) - was), len(was - set(new["markets"])), label()), flush=True)
+                if trader:
+                    trader.ver = label()
+                follow(now)
+            if cfg.get("fit") and now >= t_list:                             # 새로 들어온 종목 · 거래가 끝난 종목
+                t_list = now + 60                                            # 못 받으면 1분 뒤에 다시
+                got = krw_markets()
+                if not got:
+                    raise ValueError("빈 목록")
+                listed, t_list = got, now + LIST_SEC
+                follow(now)
+
         if trader:
-            trader.startup(time.time())
+            trader.startup(time.time(), " · 살 종목은 직전 거래로 그때그때(%d종목 가운데)" % len(cfg["markets"]) if cfg.get("fit") else "")
         while not stop["now"]:
             t0 = time.time()
+            try:
+                refresh(t0)
+            except Exception as e:
+                trouble("종목 목록을 새로 읽지 못했다 — 쓰던 목록으로 이어 간다", e, t0)
             try:
                 quotes = fetch_quotes(markets)
             except Exception as e:                                           # 못 읽은 읽기는 건너뛴다(값은 끊김으로 처리된다)
@@ -671,26 +842,31 @@ def main(argv=None):
                 except Exception as e:
                     trouble("신호 계산 오류 — 그동안 새로 사지 않는다. 들고 있는 것은 판다" if b == BOOKS[0] else "가상 매매(%s) 계산 오류 — 실주문은 그대로다" % b, e, t0)
             if BOOKS[0] in got:
-                live, cands = lead.last_quotes, lead.last_cands if lead.decided else None
+                live, cands, weak = lead.last_quotes, lead.last_cands if lead.decided else None, lead.weak
             else:                                                            # 신호는 못 내도, 읽은 호가로 들고 있는 것은 판다
-                live, cands = top_of_book(quotes), None
+                live, cands, weak = top_of_book(quotes), None, ()
             if trader:
                 try:
                     line = trader.day_text() if trader.s["day"] not in ("", utc_day(t0)) else ""        # 날이 바뀌면(09:00 KST) 어제 하루 한 줄
-                    trader.step(t0, live, cands)
+                    trader.step(t0, live, cands, weak)
                     if line:
-                        trader.notify(line)
-                    gone = lead.no_value(t0) if cands is not None and int(t0 // 60) % 30 == 0 else []   # 30분마다 한 번 본다
+                        trader.notify(line + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else ""))
+                    look = cands is not None and int(t0 // 60) % 30 == 0                                # 30분마다 한 번 본다
+                    gone = lead.no_value(t0) if look else []
+                    if look and "made" in cfg and cfg["made"] < utc_day(t0 - 7200):                     # 날마다 새로 내는데 오늘 것이 두 시간이 지나도 없다
+                        trader.alert("old_list", "종목마다의 평소 값을 오늘 새로 내지 못했다 — 전에 낸 것으로 이어 간다", t0, gap=12 * 3600)
                     if gone:                                                                            # 조용히 눈이 멀지 않게(12/25: 알림 없이 11시간)
-                        trader.alert(["no_value_" + m for m in gone], "호가 값을 %d분 넘게 못 내는 종목 %d개(%s) — 그동안 그 종목은 새로 사지 않는다" % (
-                            NO_VALUE_SEC // 60, len(gone), " ".join(m.split("-", 1)[-1] for m in gone)), t0, gap=6 * 3600)
+                        trader.alert(["no_value_" + m for m in gone], "호가 값을 %d분 넘게 못 내는 종목 %d개(%s%s) — 그동안 그 종목은 새로 사지 않는다" % (
+                            NO_VALUE_SEC // 60, len(gone), " ".join(m.split("-", 1)[-1] for m in gone[:10]), " …" if len(gone) > 10 else ""), t0, gap=6 * 3600)
+                    elif look and lead.none_near(t0) > NO_FIT_SEC:
+                        trader.alert("no_fit", "직전 조건(거래대금 · 움직임 · 호가 차이)에 맞는 종목이 %d시간 넘게 하나도 없다 — 그동안 새로 사지 않는다" % (NO_FIT_SEC // 3600), t0, gap=12 * 3600)
                 except Exception as e:                                       # 한 번의 실패가 돌기를 멈추지 않는다(상태는 주문마다 저장됐다)
                     trader.alert("step", "실주문 처리 중 오류(%s) — 다음 읽기에 이어 간다" % type(e).__name__, t0)
             n_poll += 1
             try:                                                             # 기록은 주문 뒤에: 디스크가 차도 파는 것이 먼저다
                 for b, (ev_b, rows_b) in got.items():
                     append_lines(ledger_paths[b], ev_b)
-                    if ev_b or rows_b:
+                    if ev_b or pilots[b].decided:
                         save_json(state_paths[b], pilots[b].s)
                     if b == BOOKS[0]:
                         append_lines(os.path.join(state_dir, "decisions_%s.jsonl" % utc_day(t0).replace("-", "")), rows_b)
@@ -704,7 +880,8 @@ def main(argv=None):
             if t0 - last_beat >= 600:
                 last_beat = t0
                 print("[ob_pilot] 읽기 %d · 못 읽음 %d · " % (n_poll, n_err) + " · ".join("%s 열린 것 %d · 걸어 둔 것 %d · 누적 %+.0f원%s" % (
-                    b, len(pilots[b].s["open"]), len(pilots[b].s["pending"]), pilots[b].s["cum_pnl"], " · 멈춤" if pilots[b].s["halted"] else "") for b in BOOKS), flush=True)
+                    b, len(pilots[b].s["open"]), len(pilots[b].s["pending"]), pilots[b].s["cum_pnl"], " · 멈춤" if pilots[b].s["halted"] else "") for b in BOOKS)
+                      + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else ""), flush=True)
             if a.max_polls and n_poll >= a.max_polls:
                 break
             left = params["poll_sec"] - (time.time() - t0)

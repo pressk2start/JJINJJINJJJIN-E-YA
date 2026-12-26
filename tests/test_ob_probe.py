@@ -264,6 +264,30 @@ class PublicData(unittest.TestCase):
         pr.step(1015.0)
         self.assertEqual((pr.markets, len(pr.trades[0]["snaps"])), ([M, "KRW-NEW"], 1))
 
+    def test_it_follows_the_coins_that_fit_right_now(self):
+        """전 종목을 1초마다 읽을 수는 없다 → 지금 살 수 있는 종목(ob_pilot 이 1분마다 적는 near)과 산 종목만."""
+        with tempfile.TemporaryDirectory() as td:
+            def near(names):
+                with open(os.path.join(td, ob.STATE_FMT % "taker"), "w", encoding="utf-8") as f:
+                    json.dump({"near": names}, f)
+            pr = pb.Probe(td, td, get=lambda u: [], markets=[M, "KRW-OLD"])
+            pr.follow(1000.0)                                                                # 아직 상태가 없으면 보던 것을 그대로
+            near(None)
+            pr.follow(1060.0)                                                                # 막 켜서 아직 모를 때도
+            near([])
+            pr.follow(1120.0)
+            self.assertEqual(pr.markets, [M, "KRW-OLD"])
+            pr.ring[M].append("앞의 호가")
+            pr.trades = [{"m": "KRW-HELD"}]
+            near([M, "KRW-NEW"])
+            pr.follow(1180.0)
+            self.assertEqual((pr.markets, sorted(pr.ring), list(pr.ring[M])), (sorted([M, "KRW-HELD", "KRW-NEW"]), sorted([M, "KRW-HELD", "KRW-NEW"]), ["앞의 호가"]))
+            near(["KRW-NEW"])
+            pr.follow(1780.0)
+            self.assertIn(M, pr.markets)                                                     # 들락날락하는 종목은 10분 더 읽는다
+            pr.follow(1781.0)
+            self.assertEqual(pr.markets, ["KRW-HELD", "KRW-NEW"])
+
 
 class CannotOrder(unittest.TestCase):
     def test_no_keys_and_no_order_calls(self):

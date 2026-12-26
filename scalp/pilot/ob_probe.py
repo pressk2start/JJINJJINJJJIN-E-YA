@@ -40,6 +40,7 @@ DEPTH, THIN_DEPTH = 15, 5                       # 주문 앞뒤 20초는 15단, 
 MAX_PAGES = 40                                  # 체결 500개씩
 DAYS_BACK = 2                                   # 체결을 이만큼 앞날까지 받는다(보유는 길어야 몇 시간이라 넉넉하다)
 KEEP_DAYS, MIN_FREE_MB = 30, 1000
+NEAR_KEEP = 600                                 # 직전 조건에서 벗어난 종목도 이만큼은 더 읽는다
 TOL = 1e-9
 DONE = ("done", "rejected", "absent")
 
@@ -284,6 +285,20 @@ class Probe(object):
         self.next_book = self.quiet_until = self.fast_until = 0.0
         self.lag = deque(maxlen=300)                                 # 받은 시각 − 거래소 시각(ms): 시계 차이 + 오는 시간
         self.errors, self.gone = 0, False                            # gone = 없는 종목이 끼어 답을 못 받았다
+        self.near = {}                                               # {종목: 직전 조건에 마지막으로 맞은 때}
+
+    def follow(self, now):
+        """지금 직전 조건에 맞아 곧 살 수 있는 종목(ob_pilot 이 1분마다 적는다)을 미리 읽어 둔다 — 사기 전 1분의 호가도 남기려고.
+        들락날락하는 종목은 NEAR_KEEP 동안 더 읽는다. 맞는 것이 없거나 못 읽으면 보던 것을 그대로 본다."""
+        try:
+            with open(self.live / (ob.STATE_FMT % ob.BOOKS[0]), encoding="utf-8") as f:
+                self.near.update((m, now) for m in json.load(f).get("near") or ())
+        except (OSError, ValueError):
+            return
+        self.near = {m: t for m, t in self.near.items() if now - t <= NEAR_KEEP}
+        if self.near:
+            self.markets = sorted(set(self.near) | {tr["m"] for tr in self.trades})
+            self.ring = {m: self.ring.get(m) or deque() for m in self.markets}
 
     # ---------------------------------------------------------------- 주문 따라가기
     def on_state(self, t, st):
@@ -404,7 +419,8 @@ class Probe(object):
         if self.gone:                                                # 하나라도 없는 종목이 끼면 전부 못 읽는다 → 지금 있는 것만 남긴다
             self.gone = False
             try:
-                self.markets = ob.listed(self.markets, self.get) or self.markets
+                there = set(ob.krw_markets(self.get))
+                self.markets = [m for m in self.markets if m in there] or self.markets
             except Exception:                                        # 다음에 또 404 면 다시 본다
                 pass
         if now >= self.next_book:
@@ -434,17 +450,21 @@ def main(argv=None):
     for sg in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sg, lambda *_: stop.update(now=True))
     Watcher(os.path.join(live, "state_live.json"), changes).start()
-    probe, beat = Probe(live, out), 0.0
+    probe, beat, look = Probe(live, out), 0.0, 0.0
+    probe.follow(time.time())
     print("[ob_probe] 탐지 시작(주문 없음) · 종목 %d · 호가 %.0f초마다" % (len(probe.markets), BOOK_SEC), flush=True)
     while not stop["now"]:
         while not changes.empty():
             probe.on_state(*changes.get())
         now = time.time()
         probe.step(now)
+        if now - look >= 60:
+            look = now
+            probe.follow(now)
         if now - beat >= 3600:
             beat = now
             probe.prune(now)
-            print("[ob_probe] 따라가는 매매 %d · 못 읽음 %d" % (len(probe.trades), probe.errors), flush=True)
+            print("[ob_probe] 종목 %d · 따라가는 매매 %d · 못 읽음 %d" % (len(probe.markets), len(probe.trades), probe.errors), flush=True)
         time.sleep(0.05)
     print("[ob_probe] 끝", flush=True)
     return 0

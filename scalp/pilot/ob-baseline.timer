@@ -1,0 +1,9 @@
+# 매일 00:20 UTC (09:20 KST). 두 번째는 실패했을 때만 일한다(그날 것이 있으면 아무것도 하지 않는다).
+[Unit]
+Description=refresh each coin's usual levels every day
+[Timer]
+OnCalendar=*-*-* 00:20:00 UTC
+OnCalendar=*-*-* 00:50:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target
