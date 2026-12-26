@@ -1,0 +1,49 @@
+name: 실매매 새 판 올리기
+
+# 호가 실매매(ob-pilot-live)를 지금 main 의 코드로 바꿔 켜는 버튼 (사용자 12/26 "다 되면 병합도 해줘", "배포도").
+# 서버 열쇠가 없는 PC · 폰에서도 되게, 금액 버튼(pilot-size.yml)과 같은 저장된 열쇠를 쓴다. "서버 열쇠는 배포 버튼만 쓴다"(고문 11/12)의
+# 두 번째 예외다(사용자 12/26 "배포버튼허락"). 회사 PC 에서 치던 한 줄과 하는 일이 같다:
+# 이 커밋의 scalp/pilot/start_live.sh 를 서버에서 돌린다 — 점검을 통과해야만 바꿔 끼우고, 새 판이 켜지지 않으면 옛 판으로 되돌린다.
+#   · 사람이 누를 때만 돈다. merge · 푸시 · 예약으로는 서버에 접속하지 않는다.
+#   · 금액 · 손실 한도 · 장부는 그대로 이어지고, 들고 있는 것은 새 판이 이어서 판다. bot.py · 녹화 · 키는 건드리지 않는다.
+#   · 켠 뒤 30분은 호가를 새로 모으느라 사지 않는다. 도중에 연결이 끊겨도 서버에서는 끝까지 돈다(setsid).
+# 이 기록은 공개된다 — 계좌 · 손익 · 들고 있는 것이 든 줄은 찍지 않는다. 전체는 서버의 ob_pilot_state/start_live.log 에 남는다.
+# 고치면 tests/test_pilot_update.py 도 같이 본다.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pilot-size
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: main 에서만 실행
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::이 워크플로는 main 에서만 실행한다 (지금: $GITHUB_REF)"
+          exit 1
+      - name: 새 판 올리기 (${{ github.sha }})
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262   # v1.0.3 — 서버 열쇠를 건네는 곳이라 이름표가 아니라 번호로 고정한다
+        env:
+          SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ubuntu
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          envs: SHA
+          command_timeout: 18m
+          script: |
+            LOG=/home/ubuntu/ob_pilot_state/start_live.log
+            RUN=$(mktemp /tmp/start_live.XXXXXX)
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$SHA/scalp/pilot/start_live.sh" -o "$RUN" || { echo "START_FAIL 스크립트를 받지 못했다 (서버는 그대로다)"; exit 1; }
+            CODE=0
+            setsid --wait bash "$RUN" "$SHA" > "$LOG" 2>&1 < /dev/null || CODE=$?
+            rm -f "$RUN"
+            grep -E '^(평소를 낸 종목|지금 살 만한 종목|종목마다의 평소|· 그래서|· 옛 판으로|✗ |  ✗ |[A-Z]+_(OK|FAIL)|[0-9a-f]{8} )' "$LOG" | sed -E 's/^( *✗ ).*원화.*/\1원화를 확인한다/'
+            exit $CODE

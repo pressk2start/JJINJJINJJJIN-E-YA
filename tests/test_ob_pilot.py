@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """ob_pilot(호가 점수 소액 시범의 그림자 실행기) 검사 — 값, 순위 · 점수, 가상 매매(taker · maker · 나옴), 한도, 설정, 주문 코드가 없음."""
+import gzip
 import io
 import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
@@ -22,9 +24,9 @@ def units(bb, ba, bid_sizes, ask_sizes, tick=1.0):
              "bid_size": bid_sizes[i] if i < len(bid_sizes) else 0.0, "ask_size": ask_sizes[i] if i < len(ask_sizes) else 0.0} for i in range(n)]
 
 
-def quote(bb, ba, bid=10.0, ask=10.0, trade_price=None, trade_ts=None, acc=None):
+def quote(bb, ba, bid=10.0, ask=10.0, trade_price=None, trade_ts=None, acc=None, value24=None):
     """매수 · 매도 15단에 고르게 bid · ask 수량."""
-    return {"units": units(bb, ba, [bid] * 15, [ask] * 15), "trade_price": trade_price, "trade_ts": trade_ts, "acc": acc}
+    return {"units": units(bb, ba, [bid] * 15, [ask] * 15), "trade_price": trade_price, "trade_ts": trade_ts, "acc": acc, "value24": value24}
 
 
 # 순위가 손으로 셈하기 쉬운 설정: 순위(bid_chg) = (v + 1) / 2, 순위(share5) = v
@@ -76,19 +78,17 @@ class Values(unittest.TestCase):
         s.add(t0 + 3, (1, 1, 1, 1, 1, 2), None)                                                           # 현재가를 못 읽은 읽기
         s.add(t0 + 6, (1, 1, 1, 1, 1, 2), 1000.0)
         s.add(t0 + 15, (1, 1, 1, 1, 1, 2), 40.0)                                                          # 0시를 넘어 누적이 0 부터 다시 — 새 값 전체를 더한다
-        self.assertAlmostEqual(s.q[-1][7], 100.0 + 40.0)
-        self.assertAlmostEqual(s.q[1][7], 0.0)
-        self.assertEqual([r[8] for r in s.q], [True, False, True, True])                                  # 읽기마다 새로 받았나
+        self.assertEqual([r[7] for r in s.rows()], [0.0, 0.0, 100.0, 140.0])
+        self.assertEqual([r[8] for r in s.rows()], [True, False, True, True])                                  # 읽기마다 새로 받았나
 
     def test_a_late_stale_response_on_the_same_day_is_not_counted(self):
         """제3세션 12/18: 같은 날 10,000,000 → 9,999,999 가 9,999,999 의 거래로 세어졌다."""
         s = ob.Series(1000)
         s.add(100.0, (1, 1, 1, 1, 1, 2), 10000000.0)
         s.add(105.0, (1, 1, 1, 1, 1, 2), 9999999.0)
-        self.assertAlmostEqual(s.q[-1][7], 0.0)
-        self.assertFalse(s.q[-1][8])
+        self.assertEqual(list(s.rows())[-1][7:], (0.0, False))
         s.add(110.0, (1, 1, 1, 1, 1, 2), 10000500.0)                                                     # 다음 응답은 버린 값이 아니라 마지막으로 받은 값과 견준다
-        self.assertAlmostEqual(s.q[-1][7], 500.0)
+        self.assertEqual(list(s.rows())[-1][7:], (500.0, True))
 
     def test_yesterdays_total_served_after_midnight_does_not_blind_the_coin(self):
         """2026-12-25 실매매: 업비트는 0시 뒤 첫 체결까지 전날 합을 그대로 준다 → 진짜 오늘 값이 '옛 응답' 으로 하루 내내 버려졌다."""
@@ -97,12 +97,11 @@ class Values(unittest.TestCase):
         s.add(mid + 2, row, 1000.0, mid - 4)                                                              # 0시 2초 뒤: 아직 전날 합
         s.add(mid + 7, row, 40.0, mid + 5)                                                                # 첫 체결 뒤: 오늘 합
         s.add(mid + 12, row, 90.0, mid + 11)
-        self.assertEqual([r[8] for r in s.q], [True] * 4)
-        self.assertEqual([r[7] for r in s.q], [0.0, 0.0, 40.0, 90.0])
+        self.assertEqual([r[7:] for r in s.rows()], [(0.0, True), (0.0, True), (40.0, True), (90.0, True)])
         s.add(mid + 17, row, 1000.0, mid - 4)                                                             # 늦게 온 전날 응답을 큰 거래로 세지 않는다
-        self.assertEqual((s.q[-1][7], s.q[-1][8]), (90.0, False))
+        self.assertEqual(list(s.rows())[-1][7:], (90.0, False))
         s.add(mid + 22, row, 95.0, mid + 20)
-        self.assertEqual((s.q[-1][7], s.q[-1][8]), (95.0, True))
+        self.assertEqual(list(s.rows())[-1][7:], (95.0, True))
 
     def test_values_keep_coming_through_the_daily_reset(self):
         """0시 앞뒤 10분: 첫 체결이 0시보다 8초 늦어도 종목의 값이 분마다 나온다."""
@@ -188,7 +187,16 @@ class Config(unittest.TestCase):
                     {"pilot": {"budget_krw": 200000}},
                     {"pilot": {"max_entries_per_day": 61}},
                     {"pilot": {"daily_loss_cap_krw": 0}},
-                    {"pilot": {"budget_krw": 5000}}):
+                    {"pilot": {"budget_krw": 5000}},
+                    {"pilot": {"fade_sec": -1}},
+                    {"pilot": {"fade_sec": True}},
+                    {"pilot": {"fade_min": 0.001}},                                                        # 수수료만큼만 올라서는 남는 것이 없다
+                    {"fit": {"value": 1e9}},                                                               # 모르는 조건을 조용히 지나치지 않는다
+                    {"fit": {"range": 0}},
+                    {"fit": {"value24": float("nan")}},
+                    {"fit": {"spread30": "0.25"}},
+                    {"markets": {"KRW-AAA": dict(MC, hl=[[1, 99.0, 100.0]])}},                             # 고가 < 저가
+                    {"markets": {"KRW-AAA": dict(MC, hl=[[1, 100.0]])}}):
             with self.assertRaises(ValueError):
                 ob.check_config(bad)
 
@@ -294,12 +302,11 @@ class Trading(unittest.TestCase):
 
     def test_decides_once_a_minute_and_only_scored_markets_trade(self):
         ms = ["KRW-AAA", "KRW-ZZZ"]
-        p = ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ms)                                                    # ZZZ 는 설정이 없다 — 값만 적는다
-        t = warm(p, ms)
+        p = ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ms)                                                    # ZZZ 는 설정이 없다 — 값만, 3분마다 적는다
+        t = warm(p, ms, t0=120.0)
         ev, rows = p.on_poll(t, signal_quotes(ms, t))
         self.assertEqual([e["m"] for e in ev], ["KRW-AAA"])
-        self.assertEqual(sorted(r["m"] for r in rows), ms)
-        self.assertNotIn("score", [r for r in rows if r["m"] == "KRW-ZZZ"][0])
+        self.assertEqual([(r["m"], "score" in r) for r in rows], [("KRW-AAA", True), ("KRW-ZZZ", False)])
         self.assertEqual(p.on_poll(t + 5, signal_quotes(ms, t + 5))[1], [])                                # 같은 분에는 다시 판단하지 않는다
 
     def test_loss_cap_stops_new_entries_but_lets_open_ones_exit(self):
@@ -431,6 +438,215 @@ class Trading(unittest.TestCase):
         self.assertEqual((ev[0]["m"], ev[0]["why"]), ("KRW-OLD", "time"))
 
 
+class Fade(unittest.TestCase):
+    """식으면 작은 이익에 판다(사용자 12/26 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")."""
+    P = dict(PARAMS, target=0.02, stop=0.02, hold_sec=14400, fade_sec=600)
+
+    def why(self, bb, top=None, still=0, weak=True, held=1000, **over):
+        return ob.exit_reason(bb, 100.0, held, dict(self.P, **over), top or bb, still, weak)
+
+    def test_all_three_must_hold(self):
+        self.assertEqual(self.why(100.5, still=600), "fade")                                               # 10분째 새 고점이 없다
+        self.assertIsNone(self.why(100.5, still=599))
+        self.assertIsNone(self.why(100.5, still=9999, weak=False))                                         # 사는 신호가 아직 켜져 있으면 들고 간다
+        self.assertEqual(self.why(100.2, still=9999), "fade")
+        self.assertIsNone(self.why(100.19, still=9999))                                                    # 0.2% 아래는 팔지 않는다
+        self.assertEqual(self.why(100.5, top=101.0), "fade")                                               # 번 것의 절반을 돌려줬으면 10분을 기다리지 않는다
+        self.assertIsNone(self.why(100.51, top=101.0))
+        self.assertIsNone(self.why(99.0, top=101.0, still=9999))                                           # 손해일 때는 예전대로 손절 · 시간으로만
+
+    def test_the_old_exits_come_first_and_it_is_off_unless_asked(self):
+        self.assertEqual(self.why(102.0, still=9999), "target")
+        self.assertEqual(self.why(98.0, still=9999), "stop")
+        self.assertEqual(self.why(100.5, still=9999, held=14400), "time")
+        self.assertIsNone(self.why(100.5, still=9999, fade_sec=0))
+        self.assertEqual(ob.check_config({})["fade_sec"], 0)                                               # 급락 시범도 이 기본값을 쓴다
+
+    def test_weak_means_there_is_no_buy_signal_now(self):
+        ms = ["KRW-AAA", "KRW-BBB", "KRW-OLD", "KRW-NEW"]
+        p = ob.Pilot(dict(PARAMS), {m: MC for m in ms if m != "KRW-OLD"}, ms)                              # OLD 는 오늘 목록에서 빠졌다
+        t = warm(p, ms[:3])                                                                                # NEW 는 막 들어와 아직 값이 없다 — 모르는 것은 식은 것이 아니다
+        p.on_poll(t, {**signal_quotes(ms, t), "KRW-BBB": quote(100.0, 101.0, acc=5000.0)})
+        self.assertEqual(p.weak, {"KRW-BBB", "KRW-OLD"})
+        self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA"])
+
+    def test_a_book_sells_when_it_cools_and_buys_the_next_signal_at_once(self):
+        p, m = ob.Pilot(dict(self.P, fade_sec=120), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker"), ["KRW-AAA"]
+        t = t0 = warm(p, m)
+        self.assertEqual(p.on_poll(t, signal_quotes(m, t, ba=100.1))[0][0]["px"], 100.1)
+        got = []
+        while not got:
+            t += 5
+            got = p.on_poll(t, {"KRW-AAA": quote(100.6, 100.7, acc=5000.0)})[0]
+        self.assertEqual((got[0]["why"], got[0]["px_out"], t - t0), ("fade", 100.6, 125))                  # 5초에 고점, 60초에 신호가 꺼지고, 고점에서 120초
+        self.assertGreater(got[0]["pnl_krw"], 0)
+        while not (t - t0) % 60 == 55:
+            t += 5
+            p.on_poll(t, {"KRW-AAA": quote(100.6, 100.7, acc=5000.0)})
+        ev, _ = p.on_poll(t + 5, signal_quotes(m, t, acc=99999.0, bb=100.6, ba=100.7))
+        self.assertEqual([e["ev"] for e in ev], ["entry"])
+
+
+class Follow(unittest.TestCase):
+    """읽는 종목이 돌면서 바뀐다(사용자 12/26 "고정하지 말고 변동되도록")."""
+
+    def test_the_samples_stay_and_a_new_coin_is_no_false_alarm(self):
+        both = {"KRW-AAA": MC, "KRW-BBB": MC}
+        p = ob.Pilot(dict(PARAMS), both, list(both), version="v1")
+        t = warm(p, list(both))
+        p.follow(["KRW-AAA", "KRW-NEW"], {"KRW-AAA": MC, "KRW-NEW": MC}, "v2", t)
+        ev, rows = p.on_poll(t, signal_quotes(["KRW-AAA", "KRW-BBB", "KRW-NEW"], t))
+        self.assertEqual([(e["m"], e["ver"]) for e in ev], [("KRW-AAA", "v2")])                            # 남은 종목은 바로 산다
+        self.assertEqual([(r["m"], r["bb"]) for r in rows], [("KRW-AAA", 100.0)])                         # 새 종목은 window 만큼 모은 뒤부터
+        self.assertEqual(sorted(p.series), ["KRW-AAA", "KRW-NEW"])
+        self.assertEqual(p.no_value(t + 60 + ob.NO_VALUE_SEC), ["KRW-AAA"])
+        self.assertEqual(p.no_value(t + 61 + ob.NO_VALUE_SEC), ["KRW-AAA", "KRW-NEW"])
+
+    def test_with_the_conditions_on_every_won_coin_is_read_and_new_listings_join(self):
+        class Clock(object):
+            t = 1798160400.0
+            time = lambda self: self.t
+
+            def __getattr__(self, k):
+                return getattr(time, k)
+
+            def sleep(self, sec):
+                self.t += sec
+        clock, asked, there = Clock(), [], ["BTC-AAA", "KRW-AAA", "KRW-BBB", "USDT-AAA"]
+
+        def get(url):
+            if not asked:
+                raise OSError("끊김")                                                                      # 처음에 목록을 못 받아도 1분 뒤에 다시
+            if clock.t < 1798160400.0 + 90:
+                return []                                                                                  # 빈 답도 마찬가지
+            return [{"market": m} for m in there + (["KRW-NEW"] if clock.t > 1798160400.0 + 1800 else [])]
+
+        def fetch(markets):
+            asked.append((clock.t - 1798160400.0, sorted(markets)))
+            return {m: quote(100.0, 101.0, acc=clock.t - 1798160000.0) for m in markets}
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "score.json"), "w", encoding="utf-8") as f:
+                json.dump({"pilot": {"poll_sec": 10}, "fit": {"range": 3.0}, "markets": {"KRW-AAA": MC}}, f)
+            real = ob.krw_markets
+            with mock.patch.object(ob, "time", clock), mock.patch.object(ob, "fetch_quotes", fetch), mock.patch.object(ob, "krw_markets", lambda: real(get)), \
+                    mock.patch.dict(os.environ, {"OB_PILOT_MODE": "SHADOW", "OB_PILOT_STATE_DIR": td}), redirect_stdout(io.StringIO()) as buf:
+                self.assertEqual(ob.main(["--markets", "KRW-AAA", "--max-polls", "580"]), 0)
+            rows = []
+            for fn in sorted(os.listdir(td)):
+                if fn.startswith("decisions_"):
+                    with open(os.path.join(td, fn), encoding="utf-8") as f:
+                        rows += [json.loads(x) for x in f]
+        change = [(t, ms) for i, (t, ms) in enumerate(asked) if i == 0 or ms != asked[i - 1][1]]
+        self.assertEqual(change, [(0.0, ["KRW-AAA"]), (120.0, ["KRW-AAA", "KRW-BBB"]), (3720.0, ["KRW-AAA", "KRW-BBB", "KRW-NEW"])])
+        first = {m: min(r["t"] for r in rows if r["m"] == m) - 1798160400 for m in ("KRW-AAA", "KRW-BBB", "KRW-NEW")}
+        self.assertEqual(first, {"KRW-AAA": 1800, "KRW-BBB": 1980, "KRW-NEW": 5580})                      # 30분을 모은 뒤 첫 3분째부터 적는다
+        self.assertEqual({(r["t"] // 60 % 3, "score" in r) for r in rows}, {(0, False)})                   # 움직임이 없어 어느 종목도 직전 조건에 맞지 않았다
+        self.assertIn("종목 원화 전부", buf.getvalue())
+        self.assertIn("종목 목록을 새로 읽지 못했다", buf.getvalue())
+
+
+class Recent(unittest.TestCase):
+    """직전 조건(사용자 12/26 "9시 기준으로 초기화되는 걸 고르는 게 아니라 직전 얼마동안 어떤 거래량 이런 걸 체크해야")."""
+    FIT = {"value24": 1e9, "range": 3.0, "spread30": 0.25}
+    MID = 86400.0 * 20000
+
+    def series(self, wide=0, value24=1e9, hi=103.0):
+        """30분 동안 5초마다: 호가 차이 0.2%(앞의 wide 번은 1%), 값은 100 에서 시작해 한 번 hi 까지."""
+        s = ob.Series(2000)
+        for i in range(361):
+            s.add(self.MID + 5 * i, (1, 1, 1, 1, 100.0, 101.0 if i < wide else 100.2), 1.0, None, hi if i == 200 else 100.0, value24)
+        return s, self.MID + 1800
+
+    def fits(self, s, now, fit=None):
+        return s.fits(now, 1800, 14400, self.FIT if fit is None else fit)
+
+    def test_each_condition(self):
+        self.assertTrue(self.fits(*self.series()))
+        self.assertFalse(self.fits(*self.series(value24=9.99e8)))                                          # 직전 24시간 거래대금
+        self.assertFalse(self.fits(*self.series(value24=None)))                                            # 모르면 사지 않는다
+        self.assertFalse(self.fits(*self.series(hi=102.9)))                                                # 직전 4시간의 움직임
+        self.assertTrue(self.fits(*self.series(wide=180)))                                                 # 호가 차이는 30분의 가운데값: 잠깐 벌어진 것은 넘어간다
+        self.assertFalse(self.fits(*self.series(wide=181)))
+        self.assertTrue(self.fits(*self.series(value24=None, hi=100.0, wide=361), fit={}))                 # 조건을 쓰지 않는 설정이면 예전 그대로
+
+    def test_old_moves_do_not_count(self):
+        s, now = self.series(hi=100.0)
+        k = int(now // ob.HALF)
+        s.seed([(k - 9, 110.0, 100.0)])                                                                    # 4시간 30분보다 앞의 급등
+        self.assertFalse(self.fits(s, now))
+        s.seed([(k - 8, 101.0, 97.0)])
+        self.assertAlmostEqual(s.swing(now, 14400), 100 * (101 / 97.0 - 1))
+        self.assertTrue(self.fits(s, now))
+        s.add(now + 86400 + ob.HALF, (1, 1, 1, 1, 100.0, 100.2), 1.0, None, 100.0, 1e9)
+        self.assertEqual(sorted(s.hl), [k + 49])                                                           # 하루 지난 칸은 버린다
+
+    def pilot(self, **over):
+        ms = ["KRW-AAA", "KRW-BBB"]
+        mc = {m: dict(MC, hl=[[int(self.MID // ob.HALF) - 2, 104.0, 100.0]]) for m in ms}
+        return ob.Pilot(dict(PARAMS, hold_sec=14400, **over), mc, ms, style="taker", fit=self.FIT), ms
+
+    def poll(self, p, t, value, spread=0.1, signal=False):
+        acc = t % 86400.0 * 100 + 5000.0 * signal
+        return p.on_poll(t, {m: quote(100.0, 100.0 + spread, *((20.0, 5.0) if signal else (10.0, 10.0)), trade_price=100.0, trade_ts=t, acc=acc, value24=v) for m, v in value.items()})
+
+    def test_the_coin_is_chosen_anew_every_minute(self):
+        p, ms = self.pilot()
+        t = self.MID - 60
+        self.poll(p, t, dict.fromkeys(ms, 2e9))
+        self.assertIsNone(p.s["near"])                                                                     # 막 켰다: 아직 모른다
+        while t < self.MID - 5:
+            t += 5
+            self.poll(p, t, dict.fromkeys(ms, 2e9))
+        ev, rows = self.poll(p, self.MID, {"KRW-AAA": 2e9, "KRW-BBB": 9e8}, signal=True)
+        self.assertEqual(([e["m"] for e in ev], p.near, p.s["near"], p.weak), (["KRW-AAA"], ["KRW-AAA"], ["KRW-AAA"], {"KRW-BBB"}))      # BBB 도 신호는 켜졌지만 거래가 적다
+        self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA"])                                        # 실주문에 넘기는 것도 같다
+        for i in range(1, 24):
+            self.poll(p, self.MID + 5 * i, {"KRW-AAA": 2e9, "KRW-BBB": 9e8})
+        ev, rows = self.poll(p, self.MID + 120, {"KRW-AAA": 9e8, "KRW-BBB": 2e9}, signal=True)             # 2분 뒤 둘이 바뀌었다
+        self.assertEqual(([e["m"] for e in ev], p.near, p.weak), (["KRW-BBB"], ["KRW-BBB"], {"KRW-AAA"}))
+        self.assertEqual([(r["m"], "score" in r) for r in rows], [("KRW-BBB", True)])
+
+    def test_nothing_is_reset_at_nine(self):
+        """09:00 KST(0시 UTC) 앞뒤 10분: 오늘 거래대금은 0 부터 다시 세지만 맞는 종목은 그대로다."""
+        p, ms = self.pilot()
+        got = []
+        for i in range(-120, 121):
+            ev, rows = self.poll(p, self.MID + 5 * i, dict.fromkeys(ms, 2e9))
+            if p.decided:
+                got.append(p.s["near"])
+        self.assertEqual(got, [None] + [ms] * 20)
+
+    def test_a_coin_that_does_not_fit_is_written_every_third_minute_without_a_score(self):
+        p, ms = self.pilot()
+        got = []
+        for i in range(0, 12 * 8 + 1):
+            got += [((r["t"] - int(self.MID)) // 60, r["m"][4:], "score" in r) for r in self.poll(p, self.MID + 5 * i, {"KRW-AAA": 2e9, "KRW-BBB": 9e8})[1]]
+        self.assertEqual(got, [(k, "AAA", True) for k in (1, 2)] + [(3, "AAA", True), (3, "BBB", False)] + [(k, "AAA", True) for k in (4, 5)]
+                         + [(6, "AAA", True), (6, "BBB", False)] + [(k, "AAA", True) for k in (7, 8)])
+
+    def test_quiet_coins_raise_no_alarm_and_no_fitting_coin_is_counted(self):
+        p, ms = self.pilot()
+        self.assertEqual((p.none_near(self.MID), p.no_value(self.MID)), (0.0, []))
+        t = self.MID
+        while t <= self.MID + 60 + ob.NO_VALUE_SEC + 5:
+            p.on_poll(t, {"KRW-AAA": quote(100.0, 100.1, value24=9e8), "KRW-BBB": quote(100.0, 100.1, value24=2e9)})     # 둘 다 거래대금을 못 읽는다
+            t += 5
+        self.assertEqual(p.no_value(t), ["KRW-BBB"])                                                       # AAA 는 거래가 적어 어차피 사지 않는다
+        self.assertEqual(p.none_near(t), t - self.MID - 60)                                                # 값을 모으던 처음은 빼고
+        for i in range(25):
+            self.poll(p, t + 5 * i, dict.fromkeys(ms, 2e9))
+        self.assertLess(p.none_near(t + 120), 60)
+
+    def test_two_books_can_share_the_samples(self):
+        p, ms = self.pilot()
+        q = ob.Pilot(p.p, p.mcfg, ms, style="maker", fit=self.FIT)
+        q.series = p.series
+        for i in range(13):
+            for x in (p, q):
+                ev, rows = self.poll(x, self.MID + 5 * i, dict.fromkeys(ms, 2e9), signal=i == 12)
+        self.assertEqual((len(p.series["KRW-AAA"].q), len(q.last_cands), q.last_cands == p.last_cands), (13, 2, True))
+
+
 class Program(unittest.TestCase):
     def run_main(self, argv, env, fetch=None):
         old_env = {k: os.environ.get(k) for k in ("OB_PILOT_MODE", "OB_PILOT_STATE_DIR", "OB_PILOT_CONFIG", "OB_PILOT_ENV_FILE")}
@@ -532,9 +748,9 @@ class Program(unittest.TestCase):
         def get(url):
             if "/orderbook" in url:
                 return [{"market": "KRW-AAA", "orderbook_units": units(100.0, 101.0, [1], [1])}]
-            return [{"market": "KRW-AAA", "trade_price": 100.5, "trade_timestamp": 2000, "acc_trade_price": 77.0}]
+            return [{"market": "KRW-AAA", "trade_price": 100.5, "trade_timestamp": 2000, "acc_trade_price": 77.0, "acc_trade_price_24h": 99.0}]
         q = ob.fetch_quotes(["KRW-AAA"], get=get)["KRW-AAA"]
-        self.assertEqual((q["trade_price"], q["trade_ts"], q["acc"], len(q["units"])), (100.5, 2.0, 77.0, 1))
+        self.assertEqual((q["trade_price"], q["trade_ts"], q["acc"], q["value24"], len(q["units"])), (100.5, 2.0, 77.0, 99.0, 1))
 
         def get2(url):
             if "/ticker" in url:
@@ -542,6 +758,15 @@ class Program(unittest.TestCase):
             return [{"market": "KRW-AAA", "orderbook_units": units(100.0, 101.0, [1], [1])}]
         q = ob.fetch_quotes(["KRW-AAA"], get=get2)["KRW-AAA"]
         self.assertEqual((q["trade_price"], q["acc"]), (None, None))
+
+    def test_answers_are_read_packed_or_plain(self):
+        for headers, body in (({"content-encoding": "gzip"}, gzip.compress('{"a": "가"}'.encode("utf-8"))), ({}, '{"a": "가"}'.encode("utf-8"))):
+            r = mock.MagicMock(headers=headers)
+            r.__enter__.return_value = r
+            r.read.return_value = body
+            with mock.patch.object(ob.urllib.request, "urlopen", return_value=r) as opened:
+                self.assertEqual(ob.http_json("https://x/y"), {"a": "가"})
+            self.assertEqual(opened.call_args[0][0].get_header("Accept-encoding"), "gzip")
 
     def test_a_delisted_coin_does_not_hide_the_others(self):
         """업비트는 없는 종목이 하나라도 끼면 요청 전체에 404 로 답한다(2026-12-26 실제로 확인) → 있는 것만 다시 묻고, 60초 동안은 없는 것을 묻지 않는다."""
@@ -588,7 +813,7 @@ class Program(unittest.TestCase):
             st["cum_pnl"] = -30.0
             out = ob.summarize(led, st)
             self.assertIn("taker 나옴 2: 평균 -0.200%", out)
-            self.assertIn("목표 1 / 손절 1 / 시간 0", out)
+            self.assertIn("목표 1 / 손절 1 / 시간 0 / 식음 0", out)
             self.assertIn("maker 나옴 1", out)
             self.assertIn("누적 손익 -30원", out)
 

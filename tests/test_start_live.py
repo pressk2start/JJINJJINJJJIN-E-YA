@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 살 종목만 남는가, 들고 있는 것을 이어받는가, 실패하면 STOP 이 남고
-옛 판으로 되돌아가는가, 기록용(ob-watch)과 탐지기(ob-probe)가 실매매에 영향을 주지 않는가."""
+"""start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 종목마다의 평소를 내고 켜는가, 들고 있는 것을 이어받는가, 실패하면 STOP 이 남고
+옛 판으로 되돌아가는가, 탐지기(ob-probe) · 날마다 평소 내기(ob-baseline)가 실매매에 영향을 주지 않는가."""
 import json
 import shutil
 import subprocess
@@ -15,6 +15,9 @@ import ob_pilot as ob  # noqa: E402
 
 MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1], "score_cuts": [0.1, 0.8], "busy_cut": 5.0}
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
+NOW_ON = {"blind_ok": True, "max_entries_per_day": 60, "fade_sec": 600}                                     # 다시 켜면 더해지는 것: 하루 60번 · 식으면 팔기
+FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_probe.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
+MADE = {"version": "auto-20261228", "made": "2026-12-28", "fit": {"value24": 1e9, "range": 3.0, "spread30": 0.25}, "markets": {"KRW-NEW": MC}, "pilot": NOW_ON}
 
 
 class StartLive(unittest.TestCase):
@@ -35,12 +38,13 @@ class StartLive(unittest.TestCase):
         (self.units / "ob-pilot-live.service").write_text("old\n", encoding="utf-8")
         self.fake("sudo", 'echo "$@" >> "%s"; [ "$1" != install ] || cp "${@: -2:1}" "${@: -1}"' % self.calls)
         # ACTIVE = ob-pilot-live 의 상태를 다시 켤 때마다 하나씩(마지막 것은 계속): "active activating active" = 돌고 있었다 → 새 판이 안 켜졌다 → 되돌리니 켜졌다
-        self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; crash-pilot) echo "${CRASH:-inactive}";; ob-watch) echo "${WATCH:-active}";; ob-probe) echo "${PROBE:-active}";; '
+        self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; crash-pilot) echo "${CRASH:-inactive}";; ob-probe) echo "${PROBE:-active}";; ob-baseline.timer) echo "${TIMER:-active}";; '
                                '*) n=$(grep -c "restart ob-pilot-live" "%s"); set -- ${ACTIVE:-active}; shift $((n < $# ? n : $# - 1)); echo "$1";; esac' % self.calls)
-        (self.home / "ob_watch_state").mkdir()
-        (self.home / "ob_watch_state" / "markets.env").write_text("WATCH_MARKETS=KRW-BTC\n", encoding="utf-8")
         self.fake("python3", 'case "$*" in *"ob_ready.py check") cp "$OB_PILOT_CONFIG" "%s/checked.json"; ls "$OB_PILOT_STATE_DIR" > "%s/checked.ls"; echo "${CHECK:-READY_OK}";; '
-                             '*--status) echo status;; *) exec "%s" "$@";; esac' % (self.td.name, self.td.name, sys.executable))
+                             '*"ob_ready.py baseline") cp "$OB_PILOT_CONFIG" "%s/asked.json"; echo "$OB_PILOT_STATE_DIR $OB_WATCH_STATE_DIR" > "%s/asked.dirs"; '
+                             '[ -z "${BASE:-}" ] || { echo BASELINE_FAIL; exit 2; }; cp "%s/made.json" "$OB_PILOT_CONFIG"; echo BASELINE_OK;; '
+                             '*--status) echo status;; *) exec "%s" "$@";; esac' % ((self.td.name,) * 5 + (sys.executable,)))
+        Path(self.td.name, "made.json").write_text(json.dumps(MADE), encoding="utf-8")
 
     def tearDown(self):
         self.td.cleanup()
@@ -59,7 +63,7 @@ class StartLive(unittest.TestCase):
     def go(self, sha="a" * 40, only="KRW-DOS", count="", **env):
         with open(ROOT / "scalp" / "pilot" / "start_live.sh", "rb") as f:                       # 실제로 쓰는 꼴 그대로: curl … | bash -s <번호>
             r = subprocess.run([shutil.which("bash"), "-s", sha] + ([only or "all", count] if count else [only] if only else []), stdin=f, capture_output=True, text=True, timeout=60,
-                               env={"PATH": "%s:/usr/bin:/bin" % self.bin, "PILOT_HOME": str(self.home), "PILOT_UNITS": str(self.units), "PILOT_WAIT": "0", "WATCH_MIN_MB": "1", "LANG": "C.UTF-8", **env})
+                               env={"PATH": "%s:/usr/bin:/bin" % self.bin, "PILOT_HOME": str(self.home), "PILOT_UNITS": str(self.units), "PILOT_WAIT": "0", "LANG": "C.UTF-8", **env})
         return r.stdout + r.stderr, self.calls.read_text(encoding="utf-8")
 
     def stopped(self):
@@ -67,54 +71,73 @@ class StartLive(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nWATCH_OK (기록만 하는 60종목)\nLIVE_OK (KRW-DOS · 하루 60번)\n"), out)
+        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (KRW-DOS · 하루 60번)\n"), out)
         cfg = self.read("score.json")
-        self.assertEqual((cfg["markets"], cfg["pilot"], cfg["version"]), ({"KRW-DOS": MC}, {"blind_ok": True, "max_entries_per_day": 60}, "server-20261222+DOS"))
+        self.assertEqual(cfg, {"markets": {"KRW-DOS": MC}, "pilot": NOW_ON, "version": "server-20261222+DOS"})
+        self.assertFalse(Path(self.td.name, "asked.json").exists())                             # 정해 준 종목만 산다: 평소를 새로 내지 않고, 날마다 내기도 끈다
+        self.assertIn("disable --now ob-baseline.timer", calls)
+        self.assertNotIn("enable ob-baseline.timer", calls)
         ob.check_config(cfg)
         self.assertEqual(self.read("score_all10.json"), CFG)
         self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), cfg)      # 점검한 설정 = 놓은 설정
         self.assertEqual(Path(self.td.name, "checked.ls").read_text(encoding="utf-8").split(), ["state_live.json"])
         self.assertFalse(self.stopped())
-        for f in ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_probe.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py"):
+        for f in FILES:
             self.assertEqual((self.home / "ob_pilot" / f).read_bytes(), (ROOT / f).read_bytes(), f)          # 주문 코드(h3_executor)까지 한 커밋의 것
-        order = [calls.index(x) for x in ("stop ob-pilot\n", "enable ob-pilot-live", "restart ob-pilot-live")]
-        self.assertEqual(order, sorted(order))
+        order = [calls.index(x) for x in ("stop ob-pilot\n", "enable ob-pilot-live", "restart ob-pilot-live", "disable --now ob-watch\n")]
+        self.assertEqual(order, sorted(order))                                                  # 60종목을 따로 적던 것은 새 판이 켜진 뒤에 끈다
         self.assertNotIn("crash-pilot", calls)                                                  # 급락 시범은 켜지 않는다
         self.go()                                                                               # 두 번 쳐도 같다
         self.assertEqual((self.read("score.json"), self.read("score_all10.json")), (cfg, CFG))
 
-    def test_all_coins_by_default_even_after_a_dos_only_start(self):
-        self.go()
-        out, _ = self.go(only="")
-        self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 60번)\n"), out)
-        self.assertEqual(self.read("score.json"), {**CFG, "pilot": {"blind_ok": True, "max_entries_per_day": 60}})
-        self.assertFalse(self.stopped())
+    def test_the_usual_levels_are_made_before_the_start_and_every_day_after(self):
+        self.go()                                                                               # DOS 만 켰다가
+        out, calls = self.go(only="")
+        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
+        self.assertEqual((self.read("score.json"), self.read("score_all10.json"), self.stopped()), (MADE, CFG, False))
+        self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), MADE)     # 낸 뒤에 점검한다
+        self.assertEqual(json.loads(Path(self.td.name, "asked.json").read_text(encoding="utf-8")), {**CFG, "made": "", "pilot": NOW_ON})
+        self.assertEqual(Path(self.td.name, "asked.dirs").read_text(encoding="utf-8").split(), [str(self.state), str(self.home / "ob_watch_state")])
+        self.assertIn("enable ob-baseline.timer\nsystemctl restart ob-baseline.timer", calls)
+        for f in ("ob-baseline.service", "ob-baseline.timer", "ob-probe.service", "ob-pilot-live.service"):
+            self.assertEqual((self.units / f).read_bytes(), (ROOT / "scalp" / "pilot" / f).read_bytes(), f)
 
-    def test_only_the_daily_count_changes_and_it_can_be_set(self):
-        out, _ = self.go(only="", count="20")
-        self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 20번)\n"), out)
-        p, old = ob.check_config(self.read("score.json")), ob.check_config(CFG)
-        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 20)})
+    def test_when_the_levels_cannot_be_made_the_ones_in_use_stay(self):
+        out, _ = self.go(only="", BASE="fail")
+        self.assertIn("그래서 쓰던 값으로 켠다", out)
+        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
+        self.assertEqual(self.read("score.json"), {**CFG, "made": "", "pilot": NOW_ON})        # 아직 낸 적이 없으면 원래 10종목
         self.go(only="")
+        self.go(only="", BASE="fail")
+        self.assertEqual(self.read("score.json"), {**MADE, "made": ""})                         # 낸 적이 있으면 그것(직전 조건까지). 오늘 것이 아니라고 적힌다
+        self.go()
+        self.go(only="", BASE="fail")
+        self.assertEqual(self.read("score.json"), {**CFG, "made": "", "pilot": NOW_ON})        # 정해 준 종목으로 켰던 것은 이어받지 않는다
+
+    def test_the_fade_setting_written_by_hand_is_respected(self):
+        self.put("score.json", {**CFG, "pilot": {"blind_ok": True, "fade_sec": 0}})
+        self.go()
+        self.assertEqual(self.read("score.json")["pilot"], {**NOW_ON, "fade_sec": 0})
+
+    def test_only_the_daily_count_and_the_fade_exit_change_and_the_count_can_be_set(self):
+        out, _ = self.go(only="", count="20", BASE="fail")
+        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 20번)\n"), out)
+        p, old = ob.check_config(self.read("score.json")), ob.check_config(CFG)
+        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 20), "fade_sec": (0, 600)})
+        self.go(only="", BASE="fail")
         p = ob.check_config(self.read("score.json"))
-        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 60)})
+        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 60), "fade_sec": (0, 600)})
         for bad in ("0", "-5", "abc", "100"):
             (self.state / "STOP").unlink(missing_ok=True)
             self.assertIn("START_FAIL", self.go(count=bad)[0])
             self.assertTrue(self.stopped())                                                     # "새로 사지 않는다" 는 글이 참이어야 한다
 
-    def test_the_recorder_failing_does_not_touch_live_trading(self):
-        for env, want in (({"WATCH": "failed"}, "WATCH_FAIL"), ({"WATCH_MIN_MB": "999999999"}, "WATCH_FAIL"), ({"PROBE": "failed"}, "PROBE_FAIL")):
+    def test_the_other_programs_failing_does_not_touch_live_trading(self):
+        for env, want in (({"PROBE": "failed"}, "PROBE_FAIL"), ({"TIMER": "failed"}, "TIMER_FAIL")):
             out, _ = self.go(only="", **env)
             self.assertIn(want, out)
-            self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 60번)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
             self.assertFalse(self.stopped())
-
-    def test_the_recorder_never_orders_and_has_its_own_folder(self):
-        lines = (ROOT / "scalp" / "pilot" / "ob-watch.service").read_text(encoding="utf-8").splitlines()
-        for want in ("Environment=OB_PILOT_MODE=SHADOW", "Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_watch_state", "User=ubuntu"):
-            self.assertIn(want, lines)
-        self.assertFalse([x for x in lines if "LIVE" in x or "ob_pilot_state" in x])
 
     def test_what_is_held_is_handed_over(self):
         """들고 있어도 바꾼다(4시간씩 들고 있으면 빌 때를 기다릴 수 없다): 상태 파일은 그대로 두고, 켜지면 이어서 판다."""
@@ -122,7 +145,7 @@ class StartLive(unittest.TestCase):
             self.put("state_live.json", st)
             out, _ = self.go(only="")
             self.assertIn(want, out)
-            self.assertTrue(out.endswith("LIVE_OK (점수 설정의 전 종목 · 하루 60번)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
             self.assertEqual((self.read("state_live.json"), self.stopped()), (st, False))
 
     def test_nothing_changes_when_a_step_fails(self):

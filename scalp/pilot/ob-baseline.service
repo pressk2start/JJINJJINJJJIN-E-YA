@@ -1,0 +1,15 @@
+[Unit]
+Description=refresh each coin's usual levels for the live pilot (no orders, no keys)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ob_pilot
+Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_pilot_state
+Environment=OB_WATCH_STATE_DIR=/home/ubuntu/ob_watch_state
+ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/ob_ready.py baseline
+InaccessiblePaths=-/home/ubuntu/bot/.env
+Nice=10
+MemoryMax=300M
+TimeoutStartSec=900

@@ -182,15 +182,16 @@ class DeployScript(unittest.TestCase):
 
 class NothingElseReachesTheServer(unittest.TestCase):
     def test_no_other_workflow_uses_the_server_key(self):
-        """예외 하나: 실매매 한 번 금액 버튼(pilot-size.yml, 사용자 12/23). 사람이 누를 때만 돌고 금액만 바꾼다(tests/test_pilot_size.py 가 고정한다).
-        그 버튼도 코드를 배포하지는 못한다."""
+        """예외 둘. 둘 다 사람이 누를 때만 돌고, 봇(bot.py)의 코드는 배포하지 못한다.
+        pilot-size.yml(사용자 12/23 "예외 두고 병합해"): 실매매 한 번 금액만 바꾼다(tests/test_pilot_size.py 가 고정한다).
+        pilot-update.yml(사용자 12/26 "배포버튼허락"): 호가 실매매만 main 의 판으로 바꿔 켠다(tests/test_pilot_update.py 가 고정한다)."""
         for path in sorted(WF.glob("*.yml")):
             if path.name == "deploy.yml":
                 continue
             body = "\n".join(code_lines(path.read_text(encoding="utf-8")))
             banned = ["bash ./deploy_restart", "auto_deploy"]                    # 경로 필터에 파일 이름이 나오는 것은 괜찮다
-            if path.name == "pilot-size.yml":
-                banned += ["deploy_restart", "git ", "curl", "/home/ubuntu/bot"]
+            if path.name in ("pilot-size.yml", "pilot-update.yml"):
+                banned += ["deploy_restart", "git ", "/home/ubuntu/bot"] + (["curl"] if path.name == "pilot-size.yml" else [])
             else:
                 banned += ["LIGHTSAIL", "ssh-action"]
             for word in banned:
@@ -199,7 +200,7 @@ class NothingElseReachesTheServer(unittest.TestCase):
     def test_the_step_that_gets_the_server_key_is_pinned_to_one_commit(self):
         """이름표(v1.0.3)는 남이 옮길 수 있다 — 그러면 서버 열쇠를 다른 코드가 받는다."""
         uses = [ln.split("uses:")[1].split("#")[0].strip() for path in sorted(WF.glob("*.yml")) for ln in path.read_text(encoding="utf-8").splitlines() if "ssh-action@" in ln]
-        self.assertEqual(uses, ["appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262"] * 2)
+        self.assertEqual(uses, ["appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262"] * 3)
 
     def test_scheduled_workflows_commit_only_the_forward_folder(self):
         """Forward watch(매주)와 discover(매월)가 main 에 올리는 것은 scalp/research/forward 아래뿐이다."""
