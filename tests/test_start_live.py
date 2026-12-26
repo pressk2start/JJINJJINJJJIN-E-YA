@@ -15,7 +15,7 @@ import ob_pilot as ob  # noqa: E402
 
 MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1], "score_cuts": [0.1, 0.8], "busy_cut": 5.0}
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
-NOW_ON = {"blind_ok": True, "max_entries_per_day": 60, "fade_sec": 600}                                     # 다시 켜면 더해지는 것: 하루 60번 · 식으면 팔기
+NOW_ON = {"blind_ok": True, "max_entries_per_day": 60, "max_open": 3, "fade_sec": 600}                                     # 다시 켜면 더해지는 것: 하루 60번 · 동시 3종목 · 식으면 팔기
 FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_probe.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
 MADE = {"version": "auto-20261228", "made": "2026-12-28", "fit": {"value24": 1e9, "range": 3.0, "spread30": 0.25}, "markets": {"KRW-NEW": MC}, "pilot": NOW_ON}
 
@@ -71,7 +71,7 @@ class StartLive(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (KRW-DOS · 하루 60번)\n"), out)
+        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (KRW-DOS · 동시 3종목 · 하루 60번)\n"), out)
         cfg = self.read("score.json")
         self.assertEqual(cfg, {"markets": {"KRW-DOS": MC}, "pilot": NOW_ON, "version": "server-20261222+DOS"})
         self.assertFalse(Path(self.td.name, "asked.json").exists())                             # 정해 준 종목만 산다: 평소를 새로 내지 않고, 날마다 내기도 끈다
@@ -93,7 +93,7 @@ class StartLive(unittest.TestCase):
     def test_the_usual_levels_are_made_before_the_start_and_every_day_after(self):
         self.go()                                                                               # DOS 만 켰다가
         out, calls = self.go(only="")
-        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
+        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 60번)\n"), out)
         self.assertEqual((self.read("score.json"), self.read("score_all10.json"), self.stopped()), (MADE, CFG, False))
         self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), MADE)     # 낸 뒤에 점검한다
         self.assertEqual(json.loads(Path(self.td.name, "asked.json").read_text(encoding="utf-8")), {**CFG, "made": "", "pilot": NOW_ON})
@@ -105,7 +105,7 @@ class StartLive(unittest.TestCase):
     def test_when_the_levels_cannot_be_made_the_ones_in_use_stay(self):
         out, _ = self.go(only="", BASE="fail")
         self.assertIn("그래서 쓰던 값으로 켠다", out)
-        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
+        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 60번)\n"), out)
         self.assertEqual(self.read("score.json"), {**CFG, "made": "", "pilot": NOW_ON})        # 아직 낸 적이 없으면 원래 10종목
         self.go(only="")
         self.go(only="", BASE="fail")
@@ -121,12 +121,12 @@ class StartLive(unittest.TestCase):
 
     def test_only_the_daily_count_and_the_fade_exit_change_and_the_count_can_be_set(self):
         out, _ = self.go(only="", count="20", BASE="fail")
-        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 20번)\n"), out)
+        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 20번)\n"), out)
         p, old = ob.check_config(self.read("score.json")), ob.check_config(CFG)
-        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 20), "fade_sec": (0, 600)})
+        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 20), "max_open": (1, 3), "fade_sec": (0, 600)})
         self.go(only="", BASE="fail")
         p = ob.check_config(self.read("score.json"))
-        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 60), "fade_sec": (0, 600)})
+        self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {"max_entries_per_day": (10, 60), "max_open": (1, 3), "fade_sec": (0, 600)})
         for bad in ("0", "-5", "abc", "100"):
             (self.state / "STOP").unlink(missing_ok=True)
             self.assertIn("START_FAIL", self.go(count=bad)[0])
@@ -136,7 +136,7 @@ class StartLive(unittest.TestCase):
         for env, want in (({"PROBE": "failed"}, "PROBE_FAIL"), ({"TIMER": "failed"}, "TIMER_FAIL")):
             out, _ = self.go(only="", **env)
             self.assertIn(want, out)
-            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 60번)\n"), out)
             self.assertFalse(self.stopped())
 
     def test_what_is_held_is_handed_over(self):
@@ -145,7 +145,7 @@ class StartLive(unittest.TestCase):
             self.put("state_live.json", st)
             out, _ = self.go(only="")
             self.assertIn(want, out)
-            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 하루 60번)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 60번)\n"), out)
             self.assertEqual((self.read("state_live.json"), self.stopped()), (st, False))
 
     def test_nothing_changes_when_a_step_fails(self):
