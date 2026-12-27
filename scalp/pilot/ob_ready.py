@@ -23,9 +23,11 @@ r"""ob_ready — 호가 실매매를 켜기 전과 돌리는 동안 쓰는 것�
 
   python3 ob_ready.py blind on|off
       있는 점수 설정에서 그 구간의 매매(pilot.blind_ok)만 켜고 끈다. 경계와 version 은 그대로다. 다시 띄워야 적용된다.
-      사용자 결정 2026-12-22: "그 기간에도 매매". 그 기간에는 매매 규칙을 바꾸지 않기로 적어 두었으나 세 번 바꿨다:
+      사용자 결정 2026-12-22: "그 기간에도 매매". 그 기간에는 매매 규칙을 바꾸지 않기로 적어 두었으나 네 번 바꿨다:
       12/24 ±2% · 4시간(쓰기 세션이 권함), 12/26 낮 식으면 팔기(사용자 "움직임이 둔화되면 수수료 이상의 작은 수익에서도 팔게")와 위의 직전 조건으로 종목 정하기,
-      12/26 밤 식으면 팔기 대신 꼭대기를 따라가다 꺾이면 팔기(사용자 "올라가고 있다 꺾이면 팔고 … 힘이 붙으면 놔둬야지").
+      12/26 밤 식으면 팔기 대신 꼭대기를 따라가다 꺾이면 팔기(사용자 "올라가고 있다 꺾이면 팔고 … 힘이 붙으면 놔둬야지"),
+      12/27 밤 급등을 뒤늦게 타지 않기: 15분 사이에 3% 넘게 뛰고 아직 그 위에 있는 종목은 새로 사지 않는다(사용자 "처음부터 사서 떨어질 확률을 낮춰야지",
+      "급등하는 걸 뒤늦게 타는 건 나도 반대". 값은 1년치 분봉 연구 rise_path_1y 의 문턱 그대로다).
       급락 연구의 고정된 기준과 지표는 그대로다. 이 기간의 실매매 성적은 그 연구에도, 규칙의 값을 고르는 데에도 쓰지 않는다.
 
   python3 ob_ready.py fade on|off
@@ -234,6 +236,7 @@ def check_live(state_dir, cfg_path, now, make=None, fetch=None, bot_pids=None):
     info.append("파는 때: %s / −%g%% / %d분" % (
         "꼭대기에서 %g%% 꺾이면(+%g%% 위에서만 · 힘이 붙어 있으면 둔다)" % (100 * params["fade_gap"], 100 * params["fade_min"]) if params["fade_sec"] else "+%g%%" % (100 * params["target"]),
         100 * params["stop"], params["hold_sec"] // 60))
+    info.append("새로 사지 않는 때: 호가 차이가 %g%% 넘을 때%s" % (params["max_spread_pct"], " · 15분 사이에 %g%% 넘게 뛰고 아직 그 위일 때(한 시간 동안)" % params["surge_pct"] if params["surge_pct"] else ""))
     trader, why = (make or ol.make_trader)(params, state_dir, version=cfg.get("version", ""))
     if trader is None:
         return bad + [why], info

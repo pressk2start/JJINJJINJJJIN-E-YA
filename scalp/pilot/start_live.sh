@@ -16,6 +16,8 @@
 # 동시에 드는 종목은 1 → 3 (사용자 12/26: "종목 수도 여유 있게 늘리자". 3 은 코드가 허락하는 최대다).
 # 목표 · 손절 · 보유 시간, 한 번 금액은 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
 # 꼭대기를 따라가다 꺾이면 팔기(사용자 12/26 "올라가고 있다 꺾이면 팔고 … 힘이 붙으면 놔둬야지")는 설정에 따로 적혀 있지 않으면 켠다(끄려면 ob_ready.py fade off).
+# 급등을 뒤늦게 타지 않기(사용자 12/27 "급등하는 걸 뒤늦게 타는 건 나도 반대")도 설정에 따로 적혀 있지 않으면 켠다(끄려면 surge_pct 0): 15분 사이에 3% 넘게 뛰고
+#   아직 그 위에 있는 종목은 한 시간 동안 새로 사지 않는다. 거른 것도 산 셈 치고 4시간씩 적어 아침마다 견준다(ob_paths.py). 들고 있는 것을 파는 법은 그대로다.
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다. 급락 시범(crash-pilot)은 파일만 같은 판으로 맞추고 켜지 않는다.
 set -u
 
@@ -84,7 +86,7 @@ if only:
 else:                                                                # 'made' 가 있으면 평소 값을 날마다 새로 내는 설정이다. 못 낼 때를 위해 마지막으로 낸 것에서 시작한다
     last = json.load(open(sys.argv[5], encoding='utf-8'))
     c.update({k: last[k] for k in ('markets', 'version', 'fit') if last.get('made')}, made='')
-c['pilot'] = dict({'fade_sec': 600}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3, loss_cap_krw=0, daily_loss_cap_krw=0))
+c['pilot'] = dict({'fade_sec': 600, 'surge_pct': 3}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3, loss_cap_krw=0, daily_loss_cap_krw=0))
 json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" "$state/score.json" || fail "점수 설정에서 $only 를 꺼내지 못했다"
   if [ -z "$only" ]; then
     echo "· 종목마다의 평소 값을 낸다(1 ~ 3분 걸린다)"

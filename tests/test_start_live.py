@@ -15,7 +15,7 @@ import ob_pilot as ob  # noqa: E402
 
 MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1], "score_cuts": [0.1, 0.8], "busy_cut": 5.0}
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
-NOW_ON = {"blind_ok": True, "max_entries_per_day": 200, "max_open": 3, "fade_sec": 600, "loss_cap_krw": 0, "daily_loss_cap_krw": 0}   # 다시 켜면: 하루 200번 · 동시 3종목 · 꺾이면 팔기 · 손실 한도 없음
+NOW_ON = {"blind_ok": True, "max_entries_per_day": 200, "max_open": 3, "fade_sec": 600, "surge_pct": 3, "loss_cap_krw": 0, "daily_loss_cap_krw": 0}   # 다시 켜면: 하루 200번 · 동시 3종목 · 꺾이면 팔기 · 급등한 뒤 거르기 · 손실 한도 없음
 FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_paths.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_probe.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
 MADE = {"version": "auto-20261228", "made": "2026-12-28", "fit": {"value24": 1e9, "range": 3.0, "spread30": 0.25}, "markets": {"KRW-NEW": MC}, "pilot": NOW_ON}
 
@@ -118,12 +118,15 @@ class StartLive(unittest.TestCase):
         self.put("score.json", {**CFG, "pilot": {"blind_ok": True, "fade_sec": 0}})
         self.go()
         self.assertEqual(self.read("score.json")["pilot"], {**NOW_ON, "fade_sec": 0})
+        self.put("score_all10.json", {**CFG, "pilot": {"blind_ok": True, "surge_pct": 0}})   # 거르기도 같다: 손으로 꺼 두었으면 꺼진 채로
+        self.go()
+        self.assertEqual(self.read("score.json")["pilot"], {**NOW_ON, "surge_pct": 0})
 
     def test_only_the_daily_count_and_the_fade_exit_change_and_the_count_can_be_set(self):
         out, _ = self.go(only="", count="20", BASE="fail")
         self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 20번 · 손실 한도 없음)\n"), out)
         p, old = ob.check_config(self.read("score.json")), ob.check_config(CFG)
-        want = {"max_open": (1, 3), "fade_sec": (0, 600), "loss_cap_krw": (5000, 0), "daily_loss_cap_krw": (1000, 0)}
+        want = {"max_open": (1, 3), "fade_sec": (0, 600), "surge_pct": (0, 3), "loss_cap_krw": (5000, 0), "daily_loss_cap_krw": (1000, 0)}
         self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {**want, "max_entries_per_day": (10, 20)})
         self.go(only="", BASE="fail")
         p = ob.check_config(self.read("score.json"))

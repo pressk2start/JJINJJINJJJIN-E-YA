@@ -367,6 +367,13 @@ class Check(unittest.TestCase):
             self.write()
             self.assertIn(want, self.run_check()[2])
 
+    def test_it_says_when_nothing_new_is_bought(self):
+        for pilot, want in (({}, "새로 사지 않는 때: 호가 차이가 0.5% 넘을 때"),
+                            ({"surge_pct": 3, "max_spread_pct": 0.3}, "새로 사지 않는 때: 호가 차이가 0.3% 넘을 때 · 15분 사이에 3% 넘게 뛰고 아직 그 위일 때(한 시간 동안)")):
+            self.cfg["pilot"] = pilot
+            self.write()
+            self.assertIn(want, self.run_check()[2])
+
     def test_each_blocker_is_named(self):
         cases = [("원화가", dict(ex=FakeEx(krw=5000.0))), ("허용 IP", dict(ex=FakeEx(deny="account"))), ("주문하기", dict(ex=FakeEx(deny="order"))),
                  ("옛 봇", dict(pids=(7,))), ("검증 구간", dict(now=ol.BLIND_FROM + 1)), ("모든 종목의 호가 차이", dict(ask=102.0))]
