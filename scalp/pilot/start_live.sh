@@ -3,6 +3,7 @@
 # (사용자 12/22: "호가로 어떻게든 실주문 넣으면서 방법을 찾자", "많은 종목을 열어놔야 거기서 어떤 규칙을 찾지").
 # 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 전 종목을 보다가 직전 거래로 그때그때, 예: KRW-DOS] [하루 횟수 — 없으면 200]
 #  1) STOP 으로 새 매수를 먼저 막는다. 들고 있는 것은 그대로 두고, 새 판이 이어받아 판다(목표 · 손절 · 시간은 살 때의 값, 꺾이면 팔기는 새 판의 규칙).
+#     여기서 만든 STOP(안에 deploy 라고 적는다)은 새 판을 켜면서 지운다. 사람이 만들어 둔 STOP 은 끝까지 남긴다 — 사지 않게 해 둔 것을 배포가 몰래 풀지 않게(제3세션 12/28).
 #  2) 종목마다의 평소 값을 새로 내고(ob_ready.py baseline — 못 내면 쓰던 것), 그 커밋의 파일과 함께 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
 #  3) 파일을 바꿔 끼우고 ob-pilot-live(재부팅 뒤에도 켜짐)를 다시 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
 #     새 판이 켜지지 않으면 옛 판으로 되돌려 켠다 — 들고 있는 것을 팔 프로그램이 없는 채로 두지 않는다. 이때 STOP 은 남아 새로 사지 않는다.
@@ -19,7 +20,7 @@
 # 급등을 뒤늦게 타지 않기(사용자 12/27 "급등하는 걸 뒤늦게 타는 건 나도 반대")도 설정에 따로 적혀 있지 않으면 켠다(끄려면 surge_pct 0): 15분 사이에 3% 넘게 뛰고
 #   아직 그 위에 있는 종목은 한 시간 동안 새로 사지 않는다. 내려왔어도 그때의 신호가 꺼졌다 다시 켜지기 전에는 사지 않는다. 거른 것도 산 셈 치고 4시간씩 적어
 #   아침마다 견준다(ob_paths.py). 들고 있는 것을 파는 법은 그대로다. 0 으로 두면 거르지 않고 표시만 해서 똑같이 견준다.
-#   다시 켜도 그 전의 급등을 잊지 않는다: 새 판이 켜지면서 판단 줄(decisions_*.jsonl)에서 앞의 네 시간을 되읽는다.
+#   다시 켜도 그 전의 급등을 잊지 않는다: 새 판이 켜지면서 1분마다 적어 둔 값(minutes_*.jsonl)에서 앞의 네 시간을 되읽는다.
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다. 급락 시범(crash-pilot)은 파일만 같은 판으로 맞추고 켜지 않는다.
 set -u
 
@@ -58,12 +59,17 @@ back() {                                                             # 바꿔 �
 
 main() {
   local sha="${1:-}" only="${2:-}" count="${3:-200}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
-  local base="$home/ob_pilot" state="$home/ob_pilot_state" units="${PILOT_UNITS:-/etc/systemd/system}" unit="ob-pilot-live.service" src out f was
+  local base="$home/ob_pilot" state="$home/ob_pilot_state" units="${PILOT_UNITS:-/etc/systemd/system}" unit="ob-pilot-live.service" src out f was mine=""
   local files="scalp/pilot/ob_live.py scalp/pilot/ob_pilot.py scalp/pilot/ob_paths.py scalp/pilot/ob_ready.py scalp/pilot/crash_live.py trend/h3_executor.py"
   [ "$only" = "all" ] && only=""
   [ -d "$base/trend" ] && [ -f "$state/score.json" ] || fail "예전 시범 파일이나 점수 설정이 없다"
-  touch "$state/STOP" || fail "STOP 파일을 만들지 못했다"
-  echo "· 새 매수를 막았다(STOP)"
+  if [ -e "$state/STOP" ] && [ "$(cat "$state/STOP")" != "deploy" ]; then
+    mine="사람이 만든 STOP 이 있어 새로 사지 않는다. 다시 사려면 그 파일을 지운다"
+    echo "· $mine"
+  else
+    echo deploy > "$state/STOP" || fail "STOP 파일을 만들지 못했다"
+    echo "· 새 매수를 막았다(STOP)"
+  fi
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "커밋 전체 번호(40자)가 필요하다"
   [[ "$count" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$count" -le 200 ] || fail "하루 횟수는 1 ~ 200 의 수여야 한다"
   for f in drop-pilot crash-pilot; do
@@ -121,12 +127,12 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
   sudo systemctl daemon-reload
   sudo systemctl stop ob-pilot 2>/dev/null
   sudo systemctl enable ob-pilot-live >/dev/null 2>&1
-  rm -f "$state/STOP"
+  [ -n "$mine" ] || rm -f "$state/STOP"
   sudo systemctl restart ob-pilot-live
   sleep "$wait"
   (cd "$base" && sha256sum $files | cut -c1-8,65-)
   if [ "$(systemctl is-active ob-pilot-live)" != "active" ]; then
-    touch "$state/STOP"
+    [ -n "$mine" ] || echo deploy > "$state/STOP"
     sudo journalctl -u ob-pilot-live -n 15 --no-pager
     back
     if [ "$was" = "active" ]; then
@@ -140,7 +146,7 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
   sudo systemctl disable --now ob-watch 2>/dev/null
   if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
   if daily; then echo "TIMER_OK (날마다 평소 값 새로 내기)"; else echo "TIMER_FAIL (평소 값 새로 내기만 못 켰다. 실매매는 켜졌다)"; fi
-  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번 · 손실 한도 없음)"
+  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번 · 손실 한도 없음${mine:+ · $mine})"
 }
 
 main "$@"

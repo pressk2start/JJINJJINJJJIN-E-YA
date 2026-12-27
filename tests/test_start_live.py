@@ -159,6 +159,26 @@ class StartLive(unittest.TestCase):
             self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음)\n"), out)
             self.assertEqual((self.read("state_live.json"), self.stopped()), (st, False))
 
+    def test_a_stop_made_by_hand_stays_and_the_ones_made_here_go(self):
+        """제3세션 12/28: 사람이 사지 않게 해 둔 STOP 을 배포가 지웠다. 그것은 남기고, 배포가 만든 것(앞의 배포가 실패하며 남긴 것까지)만 지운다."""
+        stop, said = self.state / "STOP", "사람이 만든 STOP 이 있어 새로 사지 않는다. 다시 사려면 그 파일을 지운다"
+        for text in ("", "점심까지 멈춤\n"):                                                     # touch 로 만든 빈 것도 사람이 만든 것이다
+            self.calls.write_text("", encoding="utf-8")
+            stop.write_text(text, encoding="utf-8")
+            out, calls = self.go(only="")
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음 · %s)\n" % said), out)
+            self.assertEqual((stop.read_text(encoding="utf-8"), "restart ob-pilot-live" in calls), (text, True))
+            self.calls.write_text("", encoding="utf-8")
+            out, _ = self.go(only="", ACTIVE="active activating active")                        # 새 판이 켜지지 않아 되돌려도 그대로 남는다
+            self.assertIn("START_FAIL", out)
+            self.assertEqual(stop.read_text(encoding="utf-8"), text)
+        stop.unlink()
+        self.assertIn("START_FAIL", self.go(only="", CHECK="READY_FAIL")[0])
+        self.assertEqual(stop.read_text(encoding="utf-8"), "deploy\n")
+        out, _ = self.go(only="")
+        self.assertTrue(out.endswith("손실 한도 없음)\n"), out)
+        self.assertFalse(self.stopped())
+
     def test_nothing_changes_when_a_step_fails(self):
         for env in ({"CHECK": "READY_FAIL"}, {"NO_NET": "1"}, {"DROP": "active"}, {"CRASH": "active"}):
             out, calls = self.go(**env)

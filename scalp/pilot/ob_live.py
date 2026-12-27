@@ -58,6 +58,7 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
 키: OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 없으면 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY. 환경변수에 없으면 OB_PILOT_ENV_FILE
   (기본 /home/ubuntu/bot/.env)에서 읽는다. 키 값은 어디에도 찍지 않는다. 텔레그램은 H3 와 같은 변수(TELEGRAM_TOKEN · TG_CHATS 등).
 """
+import bisect
 import json
 import math
 import os
@@ -92,6 +93,8 @@ BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", 
 BLIND_FROM, BLIND_UNTIL = 1798070400, 1799884800   # 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC: 기존 10종목의 급락 연구 검증 구간(고문 12/09 ⑨ B).
                                                    # 이 동안 이 종목들은 사지 않는다 — 고문이 허락하면 설정의 pilot.blind_ok = true
 WHY = {"target": "목표", "stop": "손절", "time": "시간", "turn": "꺾임", "fade": "식음"}                  # 식음 = 12/26 밤까지의 규칙
+PEAKS = (0.0, 0.2, 0.5, 1.0, 2.0)                # 끝난 매매를 산 뒤의 꼭대기(거기서 팔았으면 수수료를 빼고 몇 %)로 나누는 값. 4시간의 기록에서 쓰는 것과 같다(검사로 지킨다)
+PEAK_NAMES = ("본전에도 못 간 것", "0 ~ 0.2%", "0.2 ~ 0.5%", "0.5 ~ 1%", "1 ~ 2%", "2% 넘게")
 GLOBAL_SKIPS = ("halted", "day_cap", "max_open", "budget", "day_entries", "unresolved", "stop_file", "bot_running", "account_error")
 
 
@@ -202,7 +205,17 @@ class LiveTrader(object):
         s = self.s
         return "☀️ [시범] 지난 하루 매수 %d번 · 손익 %+.0f원 · 누적 %+.0f원 · 들고 있는 것 %s%s%s" % (
             s["day_entries"], s["day_pnl"], s["cum_pnl"], " ".join(m.split("-", 1)[-1] for m in sorted(s["pos"])) or "없음", turn_text(s),
-            " · 누적 손실 한도로 멈춰 있음" if s["halted"] else " · STOP 파일이 있어 새로 사지 않음" if (self.dir / STOP_NAME).exists() else "")
+            " · 누적 손실 한도로 멈춰 있음" if s["halted"] else self.stop_text())
+
+    def stop_text(self):
+        return " · STOP 파일이 있어 새로 사지 않음" if (self.dir / STOP_NAME).exists() else ""
+
+    def peaks_text(self, now):
+        """알림에 붙이는 표. 탈이 나도 알림과 매매는 그대로 간다."""
+        try:
+            return peaks_text(self.dir, now)
+        except Exception as e:
+            return "\n📈 꼭대기로 나눈 표를 만들지 못했다(%s)" % type(e).__name__
 
     # ---------------------------------------------------------------- 하루 · 한도
     def roll_day(self, now):
@@ -559,9 +572,9 @@ class LiveTrader(object):
                 self.alert("reconcile_" + m, "%s 장부 %.8g 인데 계좌에 %.8g 뿐이다 — 밖에서 팔렸는지 확인" % (m, pos["qty"], cbal + clock), now, gap=0)
         self.keep(now)
         caps = " · ".join(text % self.p[k] for k, text in (("daily_loss_cap_krw", "그날 −%d원 멈춤"), ("loss_cap_krw", "누적 −%d원 멈춤")) if self.p[k]) or "손실 한도 없음"
-        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · %s · 누적 %+.0f원 · 열린 것 %d%s%s" % (
+        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · %s · 누적 %+.0f원 · 열린 것 %d%s%s%s%s" % (
             self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], caps,
-            self.s["cum_pnl"], len(self.s["pos"]), " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note))
+            self.s["cum_pnl"], len(self.s["pos"]), " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note, self.stop_text(), self.peaks_text(now)))
 
 
 def turn_text(s):
@@ -636,29 +649,55 @@ def forget(state_dir, market, got, now=None):
     return row
 
 
-def tally(state_dir):
-    """실주문 장부에서 끝난 매매 → (건수, 이긴 건수, 한 건 수익률의 평균 %). 수수료를 뺀 값이고, 나눠 팔린 것은 다 팔렸을 때 한 건으로 센다.
-    사람이 앱에서 정리한 것(forget)은 세지 않는다."""
-    got, part = [], {}
-    path = Path(state_dir) / LEDGER_NAME
-    if path.exists():
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                    if e.get("ev") == "forget":
-                        part.pop(e["m"], None)
-                    if e.get("ev") != "sell":
-                        continue
-                    pnl, cost = part.pop(e["m"], (0.0, 0.0))
-                    pnl, cost = pnl + e["pnl_krw"], cost + e["funds"] - e["fee"] - e["pnl_krw"]
-                except (ValueError, KeyError, TypeError, AttributeError):       # 쓰다 만 줄
+def finished(state_dir):
+    """실주문 장부에서 끝난 매매를 하나씩 → (마지막 매도 줄, 손익, 넣은 돈). 나눠 팔린 것은 다 팔렸을 때 한 건으로 센다. 사람이 앱에서 정리한 것(forget)은 세지 않는다."""
+    part, path = {}, Path(state_dir) / LEDGER_NAME
+    if not path.exists():
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+                if e.get("ev") == "forget":
+                    part.pop(e["m"], None)
+                if e.get("ev") != "sell":
                     continue
-                if not e.get("closed", True):
-                    part[e["m"]] = (pnl, cost)
-                elif cost > 0:
-                    got.append(100 * pnl / cost)
+                pnl, cost = part.pop(e["m"], (0.0, 0.0))
+                pnl, cost = pnl + e["pnl_krw"], cost + e["funds"] - e["fee"] - e["pnl_krw"]
+            except (ValueError, KeyError, TypeError, AttributeError):           # 쓰다 만 줄
+                continue
+            if not e.get("closed", True):
+                part[e["m"]] = (pnl, cost)
+            elif cost > 0:
+                yield e, pnl, cost
+
+
+def tally(state_dir):
+    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %). 수수료를 뺀 값이다."""
+    got = [100 * pnl / cost for _e, pnl, cost in finished(state_dir)]
     return len(got), sum(1 for x in got if x > 0), sum(got) / len(got) if got else 0.0
+
+
+def peaks_text(state_dir, now):
+    """끝난 매매를 산 뒤의 꼭대기로 나눈 글(제3세션 12/28: 올라가 본 적이 있는 것과 처음부터 내린 것을 나눠 본다). 장부에 꼭대기(top)가 적힌 것 — 꺾이면 팔기부터 — 만 센다.
+    기존 10종목의 급락 연구 검증 구간인 것은 그 구간이 끝날 때까지 빼고, 몇 건인지만 적는다. 셀 것이 없으면 빈 글."""
+    got, hidden = [[] for _ in PEAK_NAMES], 0
+    for e, pnl, cost in finished(state_dir):
+        if not e.get("top"):
+            continue
+        if e["m"] in BLIND_MARKETS and BLIND_FROM <= e["t"] - e["hold_sec"] < BLIND_UNTIL and now < BLIND_UNTIL:
+            hidden += 1
+            continue
+        peak = 100 * (e["qty"] * e["top"] * (1 - hx.FEE) / (e["funds"] - e["fee"] - e["pnl_krw"]) - 1)
+        got[bisect.bisect_right(PEAKS, peak + 0.0025)].append((100 * pnl / cost, pnl, e.get("why") == "stop"))
+    out = []
+    for name, xs in zip(PEAK_NAMES, got):
+        if xs:
+            stop = [pnl for _x, pnl, stopped in xs if stopped]
+            out.append("\n· %s: %d건 · 평균 %+.2f%% · %+.0f원%s" % (name, len(xs), sum(x for x, _p, _s in xs) / len(xs), sum(p for _x, p, _s in xs),
+                                                            " (손절 %d건 %+.0f원)" % (len(stop), sum(stop)) if stop else ""))
+    return "\n📈 산 뒤 꼭대기에서 팔았으면 얼마였나로 나눈 것(꺾이면 팔기부터 %d건%s) → 실제로 끝난 값%s" % (
+        sum(map(len, got)), " · 1/14 까지 빼 둔 것 %d" % hidden if hidden else "", "".join(out)) if out or hidden else ""
 
 
 def tally_text(state_dir):

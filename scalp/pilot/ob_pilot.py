@@ -40,8 +40,9 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
        근거: 1년치 1분봉에서 15분 저점보다 3% 뛴 분에 사면 한 시간 뒤 −0.39 ± 0.12%, 6시간 뒤 −1.23 ± 0.31% 다(5% 는 −0.97 / −2.32, 2% 는 −0.21 / −0.64, 아무 때나
        −0.01 / −0.10. rise_path_1y). 많이 뛴 뒤일수록 나쁘다. 우리 신호로 잰 것은 아니다 — 그래서 거른 신호도 4시간씩 따라가 적고(ob_paths) 아침마다 견준다.
        직전 조건에 맞고 거래가 많은 때의 6% 가 급등한 뒤다(2026-12-27 까지 사흘, 개수만 셌다).
-       다시 띄워도 잊지 않는다: 적어 둔 판단 줄에서 앞의 값들과, 거르고 있던 신호를 되읽는다(read_back · Pilot.recall). 처음에는 켜기 전의 급등을 몰랐다 —
-       2026-12-27 밤 HOLO 가 1분에 7.6% 뛴 뒤 23:02 에 다시 켰고, 살 수 있게 된 첫 분(23:33)에 그것을 사서 −2.47% 에 팔았다.
+       다시 띄워도 잊지 않는다: 1분마다의 값과 거르고 있던 신호를 적어 두었다가(minutes_*.jsonl) 되읽는다(read_back · Pilot.recall). 처음에는 켜기 전의 급등을 몰랐다 —
+       2026-12-27 밤 HOLO 가 1분에 7.6% 뛴 뒤 23:02 에 다시 켰고, 살 수 있게 된 첫 분(23:33)에 그것을 사서 −2.47% 에 팔았다. 그다음 판은 3분마다 적는 판단 줄에서
+       되읽어, 급등 앞의 바닥이 그 사이에 있으면 놓쳤다(50 → 48 → 50원. 제3세션 12/28 이 찾았다). 이제 꺼지지 않고 돈 것과 똑같이 안다 — 꺼져 있던 동안의 값만 모른다.
        그 급등은 61분 전의 것이라, 신호가 그때부터 켜져 있던 것이 아니면 잊지 않았어도 샀다. 그래서 네 시간까지 기억하면 어떨지도 함께 재어 적는다(late4). **거르는 것은 한 시간 그대로다** —
        네 시간이면 막히는 때가 7% → 16% 로 는다(개수만 셌다). 늘릴지는 견준 뒤에 정한다(제3세션 12/28).
        끄더라도(0) SURGE_PCT 로 재어 표시는 한다(late) — 사든 거르든 ob_paths 가 그 표시로 갈라 견준다.
@@ -83,8 +84,8 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   ledger_shadow_taker.jsonl · ledger_shadow_maker.jsonl  가상 매매의 사건(들어감 · 걸어 둠 · 체결 · 취소 · 나옴 · 멈춤) 한 줄씩.
   decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보고, 종목마다의 평소를 내는 데 쓴다). keep_days 지난 파일은
                            지운다. 직전 조건에 맞지 않은 종목은 3분마다 값만 적는다. 업비트에 새로 들어온 종목도 바로 적기 시작한다.
-                           값을 못 내는 동안(켠 뒤 30분)에도 3분마다 1호가만은 적는다: 곧 다시 띄워도 그 사이의 급등을 알게.
                            평소를 내는 데 다 쓴 것은 날마다 눌러 둔다(ob_ready.pack — decisions_*.jsonl.gz, 60일).
+  minutes_YYYYMMDD.jsonl   1분마다 모든 종목의 값(1호가의 가운데)과 거르고 있던 신호. 다시 띄웠을 때 급등을 알아보는 데만 쓴다. 어제 것까지만 둔다(하루 8MB 안팎).
   paths/                   (LIVE) 산 것과 사지 못한 신호마다 4시간의 경로와, 다르게 팔았으면 얼마였을지(ob_paths.py). 파는 판단에는 쓰지 않는다.
 
 환경변수
@@ -107,6 +108,7 @@ import bisect
 import datetime
 import fcntl
 import gzip
+import itertools
 import json
 import math
 import os
@@ -162,6 +164,7 @@ LIST_SEC = 3600                    # 원화 종목 목록을 이만큼마다 다
 GONE = {}                          # {업비트에 없는 종목: 다시 물어볼 시각}
 BOOKS = ("taker", "maker")         # 같은 신호를 두 장부에 함께 적는다: 매도 1호가에 바로 산 것 / 매수 1호가에 걸어 둔 것
 STATE_FMT, LEDGER_FMT = "state_shadow_%s.json", "ledger_shadow_%s.jsonl"
+MINUTES_FMT, ROWS_FMT = "minutes_%s.jsonl", "decisions_%s.jsonl"             # %s = UTC 날(20261228)
 
 
 # ---------------------------------------------------------------- 값
@@ -452,23 +455,25 @@ class Pilot:
                 self.t_value[m] = now + self.p["window_sec"]                # 그때까지 값이 없는 것은 탈이 아니다(no_value)
         self.seed()
 
-    def recall(self, rows, now):
-        """다시 띄웠다: 판단 줄에서 되읽은 것(read_back)으로 앞의 값과, 급등한 뒤라 거르고 있던 신호를 되찾는다 → 값을 되찾은 종목 수.
+    def fresh(self, now):
+        """이번 읽기에서 새로 둔 1분의 값들과 지금의 표시 → 적어 둘 한 줄(read_back 이 되읽는다). 새로 둔 것이 없으면 None. 1분에 한 줄이고, 그 분의 첫 읽기에 빠진 종목이 있었으면 한 줄 더."""
+        mids = {m: s.mv[-1] for m, s in self.series.items() if s.mt and s.mt[-1] == now}
+        return {"t": now, "mid": mids, "late": self.late, "late4": self.late4} if mids else None
+
+    def recall(self, lines, now):
+        """다시 띄웠다: 되읽은 것(read_back)으로 앞의 값과, 급등한 뒤라 거르고 있던 신호를 되찾는다 → 값을 되찾은 종목 수.
         거르고 있던 신호는 처음 값을 내는 때(30분 뒤)에도 켜져 있으면 그때의 것으로 본다. 그 사이에 꺼졌다 켜졌는지는 알 수 없어, 사지 않는 쪽으로 둔다. 한 시간이 지난 것은 잊는다."""
         last = {}
-        for t, m, mid, late, late4 in rows:
-            if m in self.series and t <= now:
-                self.series[m].mark(t, mid)
-                last[m] = t, late, late4
+        for t, mids, late, late4 in lines:
+            for m in mids if t <= now else ():
+                if m in self.series:
+                    self.series[m].mark(t, mids[m])
+                    last[m] = t, late.get(m), late4.get(m)
         for m, (t, late, late4) in last.items():
             for tags, tag in ((self.late, late), (self.late4, late4)):
                 if tag and t >= now - AFTER_SEC:
                     tags[m] = tag
         return len(last)
-
-    def tags(self, m):
-        """판단 줄에 적는 표시(late · late4). 없으면 빈 것."""
-        return {k: x[m] for k, x in (("late", self.late), ("late4", self.late4)) if m in x}
 
     def no_value(self, now):
         """점수 설정이 있는데 값을 NO_VALUE_SEC 넘게 못 낸 종목들(거래가 적어 어차피 사지 않을 것은 빼고). 막 켠 뒤 window_sec 은 원래 값이 없으니 그 뒤부터 센다."""
@@ -594,8 +599,6 @@ class Pilot:
         for m in self.markets:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
             if f is None:
-                if every and m in live:                                     # 값은 못 내도 1호가와 표시는 적어 둔다(read_back 이 쓴다. 평소를 내는 ob_ready 는 값이 없는 줄을 건너뛴다)
-                    rows.append(dict({"t": int(now), "m": m}, **self.tags(m), bb=live[m][0], ba=live[m][1]))
                 continue
             self.t_value[m], known = now, True
             mc = self.mcfg.get(m)
@@ -619,7 +622,7 @@ class Pilot:
                 for x in (self.t_from, self.late, self.late4):
                     x.pop(m, None)
             if ok or every:
-                row = dict({"t": int(now), "m": m}, **self.tags(m))
+                row = dict({"t": int(now), "m": m}, **{k: x[m] for k, x in (("late", self.late), ("late4", self.late4)) if m in x})
                 row.update({k: float("%.7g" % f[k]) for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum")}, bb=f["bb"], ba=f["ba"])
                 rows.append(dict(row, **sc) if ok else row)
         s["near"] = self.near if known else None                            # 탐지기(ob_probe)가 미리 읽어 둘 종목 · --status. None = 아직 값을 못 낸다(켠 뒤 30분)
@@ -732,30 +735,49 @@ def append_lines(path, items):
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
 
 
-def read_back(state_dir, now, sec=LONG_SEC):
-    """판단 줄(decisions_*.jsonl)에서 직전 sec 의 것을 오래된 것부터 → (시각, 종목, 1호가의 가운데, late, late4). 깨진 줄은 건너뛴다.
-    하루 십수만 줄이라 줄 앞의 시각({"t": 1798300800, …)만 보고 쓸 줄만 푼다. 하나씩 내준다(서버의 메모리가 작다)."""
+def lines_since(state_dir, fmt, now, sec):
+    """날마다의 파일(fmt)에서 직전 sec 의 줄을 오래된 것부터 하나씩(서버의 메모리가 작다). 줄 앞의 시각({"t": 1798300800, …)만 보고 쓸 줄만 푼다. 깨진 줄은 건너뛴다."""
     for day in sorted({utc_day(now - sec), utc_day(now)}):
-        path = os.path.join(state_dir, "decisions_%s.jsonl" % day.replace("-", ""))
+        path = os.path.join(state_dir, fmt % day.replace("-", ""))
         if not os.path.exists(path):
             continue
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
-                    if int(line[6:line.find(",")]) < now - sec:
+                    if float(line[6:line.find(",")]) < now - sec:
                         continue
                     r = json.loads(line)
-                    got = float(r["t"]), r["m"], (r["bb"] + r["ba"]) / 2.0, r.get("late"), r.get("late4", r.get("late"))      # late4 가 없던 때(12/27)의 줄은 late 로 안다
+                    float(r["t"])
                 except (ValueError, KeyError, TypeError):
                     continue
-                yield got
+                yield r
 
 
-def prune_decisions(state_dir, now, keep_days):
-    cut = utc_day(now - keep_days * 86400).replace("-", "")
-    for fn in os.listdir(state_dir):
-        if fn.startswith("decisions_") and fn.endswith(".jsonl") and fn[10:18] < cut:
-            os.remove(os.path.join(state_dir, fn))
+def read_back(state_dir, now, sec=LONG_SEC):
+    """직전 sec 의 1분마다의 값을 오래된 것부터 → (시각, {종목: 1호가의 가운데}, {종목: late}, {종목: late4}).
+    1분마다 적은 것(minutes_*.jsonl)이 그만큼 앞까지 없으면 그보다 앞은 판단 줄(decisions_*.jsonl)에서 읽는다: 분마다 적지 않던 판(12/28 아침까지)에서 넘어올 때의 일이다.
+    거기에는 직전 조건에 맞지 않은 종목이 3분마다만 있어, 급등 앞의 바닥을 놓칠 수 있다."""
+    minutes = (r for r in lines_since(state_dir, MINUTES_FMT, now, sec) if isinstance(r.get("mid"), dict))
+    first = next(minutes, None)
+    if first is None or first["t"] > now - sec + 120:
+        for r in lines_since(state_dir, ROWS_FMT, now, sec):
+            try:
+                if first is None or r["t"] < first["t"]:
+                    m = r["m"]
+                    yield float(r["t"]), {m: (r["bb"] + r["ba"]) / 2.0}, {m: r.get("late")}, {m: r.get("late4", r.get("late"))}      # late4 가 없던 때(12/27)의 줄은 late 로 안다
+            except (KeyError, TypeError):
+                continue
+    for r in itertools.chain([first] if first else [], minutes):
+        yield r["t"], r["mid"], r.get("late") or {}, r.get("late4") or {}
+
+
+def prune(state_dir, now, keep_days):
+    """오래된 파일을 지운다: 판단 줄은 keep_days 일, 1분마다의 값은 어제 것까지만 둔다."""
+    for fmt, days in ((ROWS_FMT, keep_days), (MINUTES_FMT, 1)):
+        head, cut = fmt.split("%s")[0], utc_day(now - days * 86400).replace("-", "")
+        for fn in os.listdir(state_dir):
+            if fn.startswith(head) and fn.endswith(".jsonl") and fn[len(head):len(head) + 8] < cut:
+                os.remove(os.path.join(state_dir, fn))
 
 
 def summarize(ledger_path, state, book=""):
@@ -997,7 +1019,7 @@ def main(argv=None):
                     line = trader.day_text() if trader.s["day"] not in ("", utc_day(t0)) else ""        # 날이 바뀌면(09:00 KST) 어제 하루 한 줄
                     trader.step(t0, live, cands, lead.strong(t0))
                     if line:
-                        trader.notify(line + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else "") + compared(t0))
+                        trader.notify(line + (" · " + near_text(lead.near) if cfg.get("fit") and lead.s.get("near") is not None else "") + trader.peaks_text(t0) + compared(t0))
                     look = cands is not None and int(t0 // 60) % 30 == 0                                # 30분마다 한 번 본다
                     gone = lead.no_value(t0) if look else []
                     if look and "made" in cfg and cfg["made"] < utc_day(t0 - 7200):                     # 날마다 새로 내는데 오늘 것이 두 시간이 지나도 없다
@@ -1016,12 +1038,14 @@ def main(argv=None):
                     if ev_b or pilots[b].decided:
                         save_json(state_paths[b], pilots[b].s)
                     if b == BOOKS[0]:
-                        append_lines(os.path.join(state_dir, "decisions_%s.jsonl" % utc_day(t0).replace("-", "")), rows_b)
+                        day, line = utc_day(t0).replace("-", ""), lead.fresh(t0)
+                        append_lines(os.path.join(state_dir, MINUTES_FMT % day), [line] if line else [])
+                        append_lines(os.path.join(state_dir, ROWS_FMT % day), rows_b)
                     for e in ev_b:
                         if e["ev"] in ("entry", "maker_fill", "exit", "halt", "day_halt"):
                             print("[ob_pilot] %s" % json.dumps(dict(e, book=b), ensure_ascii=False), flush=True)
                 if t0 - last_beat >= 600:
-                    prune_decisions(state_dir, t0, params["keep_days"])
+                    prune(state_dir, t0, params["keep_days"])
             except OSError as e:
                 trouble("기록을 적지 못했다 — 실주문은 그대로다", e, t0)
             if paths:
