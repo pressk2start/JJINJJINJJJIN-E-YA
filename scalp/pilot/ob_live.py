@@ -404,9 +404,10 @@ class LiveTrader(object):
             self.log({"ev": "halt", "t": now, "cum_pnl": round(self.s["cum_pnl"], 2)})
         self.keep(now)                                                  # 여기까지 적은 뒤에 알린다(위와 같은 까닭)
         peak = " · 꼭대기였으면 %+.2f%%" % (100 * (vol * top * (1 - hx.FEE) / cost_part - 1)) if top and bb and top > bb and cost_part > 0 else ""
+        slid = " · 팔기로 한 때의 값이면 %+.2f%%" % (100 * (vol * bb * (1 - hx.FEE) / cost_part - 1)) if bb and cost_part > 0 and abs(funds / vol / bb - 1) > 1e-6 else ""      # 팔리는 사이 밀린 몫
         self.notify("%s [시범] %s 매도(%s)%s %+.0f원 (수수료 뺀 값%s)\n%s누적 %+.0f원" % (
             "🔵" if pnl >= 0 else "🔴", m, WHY.get(info.get("why"), info.get("why")), " %+.2f%%" % (100 * pnl / cost_part) if cost_part > 0 else "", pnl,
-            peak, tally_text(self.dir), self.s["cum_pnl"]))
+            peak + slid, tally_text(self.dir), self.s["cum_pnl"]))
         if not done:
             self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
         if day_over:

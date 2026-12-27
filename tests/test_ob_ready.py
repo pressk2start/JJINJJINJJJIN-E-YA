@@ -29,6 +29,7 @@ def write_rows(td, markets, n=2000, value=lambda i: 1e6 * (i % 200), name="decis
         for i in range(n):
             t = int(end) - 60 * (n - i)
             for m in markets if t // 60 % every == 0 else ():
+                f.write(json.dumps({"t": t, "m": m, "bb": 100, "ba": 100.1}) + "\n" if i % 50 == 0 else "")      # 막 켠 뒤 값을 못 내던 동안의 줄(1호가만)
                 f.write(json.dumps({"t": t, "m": m, "bid_chg": rng.gauss(0, 0.3), "ask_chg": rng.gauss(0, 0.3), "share5": rng.random(), "value30": value(i), "bb": 100, "ba": 100.1}) + "\n")
         f.write('깨진 줄\n{"t": %d, "m": "KRW-SANC", "bid_chg": 0.1}\n' % (NOW - 180))
 
