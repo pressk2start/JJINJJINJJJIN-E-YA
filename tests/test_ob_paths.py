@@ -31,12 +31,32 @@ def head(**more):
                  "t_on": None, "x": None, "at": {"mk": [None, 0.0, -0.1, 40.0]}}, **more)
 
 
+def bends(ticks, entry, more):
+    """꺾임을 보는 눈(Eye)을 따로 쓴 셈: 읽은 것 전체를 놓고, 꼭대기 밑에 잇따라 머문 토막마다 본다 → 읽을 때마다 꺾여 있나."""
+    px, fail = [bb for _sec, bb in ticks], "fail" in more
+    peak = list(itertools.accumulate([sorted(px[i - 2:i + 1])[1] if i > 1 else 0 for i in range(len(px))] if fail else px, max))
+    down = [100 * (1 - bb / top) if top else 0 for bb, top in zip(px, peak)]
+    two = [top - bb >= 2 * (1 if bb >= 100 else 0.1 if bb >= 10 else 0.01) - 1e-7 for bb, top in zip(px, peak)]
+    out, i = [False] * len(px), 0
+    while i < len(px):
+        j = i
+        while j < len(px) and (px[j] < peak[j] if fail else down[j] >= 0.3 - 1e-7):
+            j += 1                                                                                         # [i, j) = 잇따라 밑에 있던 토막
+        s = next((k for k in range(i, j) if not fail or (peak[k] >= entry * 1.005 - 1e-7 and down[k] >= 0.3 - 1e-7 and two[k])), j)
+        for k in range(s, j):
+            late = ticks[k][0] - ticks[s][0] >= 60
+            back = fail and not late and any(px[b] > min(px[s:b]) for b in range(s + 1, k)) and px[k] < min(px[s:k])      # 올라왔다가 그 저점 밑으로
+            out[k] = late or back or (down[k] >= 0.6 - 1e-7 and (two[k] or not fail))
+        i = max(j, i + 1)
+    return out
+
+
 def by_hand(name, more, entry, ticks, minutes, t_on, restarts=()):
     """파는 법 하나를 처음부터 끝까지 따로 쓴 셈(퍼센트로). ticks = [(초, 매수 1호가)], minutes = [(초, 신호, 점수)] → (초, 까닭, 값) 또는 None."""
     stop, base, gap = more.get("stop", 0.02) * 100, more.get("fade_min", 0.002) * 100, more.get("fade_gap", 0.003) * 100
     top = when = gauge = low = 0
-    todo, cold = list(minutes), sorted(restarts)
-    for sec, bb in ticks:
+    todo, cold, bent = list(minutes), sorted(restarts), bends(ticks, entry, more) if "wait" in more else None
+    for n, (sec, bb) in enumerate(ticks):
         while cold and cold[0] <= sec:
             cold.pop(0)
             t_on = None
@@ -50,6 +70,7 @@ def by_hand(name, more, entry, ticks, minutes, t_on, restarts=()):
             top, when = bb, sec
         up, down = 100 * (bb / entry - 1), 100 * (1 - bb / top)
         strong = t_on is not None and sec - t_on <= 300 and name != "any"
+        fell = down >= gap - 1e-7 if bent is None else bent[n]
         if name == "hold":
             why = "time" if sec >= 14400 else None
         elif name == "old" and up >= 2 - 1e-7:
@@ -59,7 +80,9 @@ def by_hand(name, more, entry, ticks, minutes, t_on, restarts=()):
         elif sec >= 14400:
             why = "time"
         elif up >= base - 1e-7:
-            why = "turn" if name != "old" and not strong and (down >= gap - 1e-7 or (sec - when >= 600 and up >= base + gap - 1e-7)) else None
+            why = "turn" if name != "old" and not strong and (fell or (sec - when >= 600 and up >= base + gap - 1e-7)) else None
+        elif "arm" in more and fell and not strong and 100 * (top / entry - 1) >= 0.5 - 1e-7:
+            why = "turn"
         else:
             why = "weak" if (gauge >= more.get("gauge", 1e9) or low >= more.get("bad", 1e9) or (low and "soft" in more and up <= -1 + 1e-7)
                              or ("never" in more and not strong and 100 * (top / entry - 1) < 0.1 - 1e-7 and up <= -1 + 1e-7)) else None
@@ -110,13 +133,14 @@ class Rules(unittest.TestCase):
     def test_every_rule_matches_a_separate_calculation(self):
         r, seen = random.Random(7), {}
         for n in range(150):
-            entry, px, state = 100.0, 100.0, 0.0
+            entry, digits = r.choice(((100.0, (1, 2, 6)), (8.0, (2, 3, 6))))                               # 한 칸이 1% 인 값과 0.125% 인 값
+            px, state, often = entry, 0.0, r.random() < 0.4
             vol, ticks, minutes, restarts = r.choice((0.03, 0.08, 0.2)), [], [], []
-            tr = op.Trace(head(t=op.SINCE, t_on=r.choice((None, 0.0, -40.0))))
+            tr = op.Trace(head(t=op.SINCE, entry=entry, paid=entry * 1.0005, t_on=r.choice((None, 0.0, -40.0))))
             tr.add({"cuts": CUTS})
             t_on, sec = tr.head["t_on"], 0.0
             while sec < 14400:
-                sec = round(sec + r.choice((30.0, 30.03, 60.0 if r.random() < 0.9 else 600.0)), 2)
+                sec = round(sec + (r.choice((5.0, 5.02)) if often and sec < 2400 else r.choice((30.0, 30.03, 60.0 if r.random() < 0.9 else 600.0))), 2)
                 if r.random() < 0.01:
                     restarts.append(sec)
                     tr.add({"restart": 1})
@@ -128,17 +152,50 @@ class Rules(unittest.TestCase):
                     tr.add({"v": [sec, int(on), 1, 5] + ([sc, 0.5, 0.5, 0.5] if sc is not None else []), "mk": None})
                 elif r.random() < 0.1:
                     tr.add({"v": [sec], "mk": None})
-                px = round(px * (1 + r.gauss(0, vol) / 100), r.choice((1, 2, 6)))
+                px = round(px * (1 + r.gauss(0, vol) / 100), r.choice(digits))
                 ticks.append((sec, px))
                 tr.add([sec, px, px + 0.1, 1.0, 1.0, 1.0, 1.0, 0, None])
             for k, (_name, more) in op.RULES.items():
                 want = by_hand(k, more, entry, ticks, minutes, t_on, restarts)
-                self.assertEqual(tr.out[k], [want[0], want[1], round(100 * (want[2] * 0.9995 / 100.05 - 1), 4)], (n, k))
+                self.assertEqual(tr.out[k], [want[0], want[1], round(100 * (want[2] * 0.9995 / (entry * 1.0005) - 1), 4)], (n, k))
+                self.assertEqual(tr.row()["far"][k], [round(100 * (want[2] / max(bb for sec, bb in ticks if sec <= want[0]) - 1), 4),
+                                                      round(100 * (max(bb for sec, bb in ticks if sec >= want[0]) / want[2] - 1), 4)], (n, k))
                 seen.setdefault(k, set()).add(want[1])
         self.assertEqual({k: v for k, v in seen.items() if k in ("now", "old", "hold", "g8", "f1", "never")},
                          {"now": {"turn", "stop", "time"}, "old": {"target", "stop", "time"}, "hold": {"time"}, "g8": {"turn", "stop", "time", "weak"},
                           "f1": {"turn", "stop", "time"}, "never": {"turn", "stop", "time", "weak"}})
         self.assertIn("turn", seen["low"])
+        self.assertEqual({k: seen[k] for k in op.BEND}, {k: {"turn", "stop", "time"} for k in op.BEND})
+
+    def test_how_a_turn_is_seen(self):
+        """5초마다 읽은 매수 1호가 → 몇 번째 읽기에 얼마에 파나. 산 값 1000(한 칸 1원): +0.2% = 1002, +0.5% = 1005. 끝 값이 그대로 이어진다."""
+        def go(path, entry=1000.0, scores=lambda k: 0.6):
+            at = lambda n: path[min(n, len(path)) - 1]
+            out = self.walk(lambda m: at(round(m * 12)), scores, step=5, entry=entry, paid=entry * 1.0005).out
+            return {k: (round(out[k][0] / 5), at(round(out[k][0] / 5))) if out[k][1] == "turn" else out[k][1] for k in ("now",) + op.BEND}
+        top = [1007.0] * 3
+        self.assertEqual(go([1003.0] + top + [1003.0, 1006.0, 1007.0, 1008.0]),                            # 한 번 깜빡였다. 나머지는 10분째 새 고점이 없을 때
+                         {"now": (5, 1003), "h60": (128, 1008), "turn": (128, 1008), "turn0": (128, 1008), "arm": (5, 1003)})
+        self.assertEqual(go(top + [1003.0]), {"now": (4, 1003), "h60": (16, 1003), "turn": (16, 1003), "turn0": (16, 1003), "arm": (4, 1003)})      # 60초 동안 못 돌아왔다
+        self.assertEqual(go(top + [1003.0, 1005.0, 1002.0]),                                               # 올라오다 말고 저점을 깼다. 1005 는 0.3% 안이라 h60 은 다시 센다
+                         {"now": (4, 1003), "h60": (18, 1002), "turn": (6, 1002), "turn0": (6, 1002), "arm": (4, 1003)})
+        self.assertEqual(go(top + [1003.0, 1002.0, 1003.0, 1002.0, 1001.0])["turn0"], (8, 1001))           # 올라온 적 없이 더 내린 것 · 저점에 다시 닿은 것은 깬 것이 아니다
+        up = top + [1003.0, 1005.0, 1007.0, 1010.0, 1010.0, 1010.0, 1006.0, 1008.0, 1005.0]                # 꼭대기를 되찾으면 처음부터, 다음 꼭대기에서 실패하면 판다
+        self.assertEqual({k: go(up)[k] for k in ("now", "turn", "turn0")}, {"now": (4, 1003), "turn": (12, 1005), "turn0": (12, 1005)})
+        self.assertEqual(go(top + [1003.0, 1005.0, 1007.0, 1010.0, 1010.0, 1010.0, 1006.0, 1005.0])["turn"], (22, 1005))        # 앞 꼭대기에서 올라왔던 것은 잊는다: 새로 꺾인 뒤로는 올라온 적이 없다
+        self.assertEqual(go(top + [1001.0]), {"now": "time", "h60": "time", "turn": "time", "turn0": (16, 1001), "arm": (4, 1001)})                 # +0.2% 밑으로 한꺼번에
+        self.assertEqual(go(top + [1000.0]), {"now": "time", "h60": "time", "turn": "time", "turn0": (4, 1000), "arm": (4, 1000)})                  # 0.6% 넘게 빠졌다
+        self.assertEqual({k: go([1010.0] * 3 + [1003.0])[k] for k in ("h60", "turn")}, {"h60": (4, 1003), "turn": (4, 1003)})
+        self.assertEqual(go([1001.0, 1001.0, 1020.0, 1001.0]), {"now": "time", "h60": "time", "turn": "time", "turn0": "time", "arm": (4, 1001)})   # 한 번 튄 값은 꼭대기가 아니다
+        self.assertEqual(go([1004.0] * 3 + [1000.0]), dict.fromkeys(("now",) + op.BEND, "time"))           # +0.5% 에 못 갔다
+        self.assertEqual(go([33.8] * 3 + [33.6], 33.6)["turn0"], (16, 33.6))                               # 꼭 두 칸(33.8 − 0.2 = 33.599…)
+        self.assertEqual(go([302.0] * 3 + [301.0], 300.0), {"now": (4, 301), "h60": (16, 301), "turn": "time", "turn0": "time", "arm": (4, 301)})   # 한 칸(0.33%)뿐이다
+        self.assertEqual(go([1003.0] * 12 + top + [1002.0], scores=lambda k: 0.95 if k <= 3 else 0.6), dict.fromkeys(("now",) + op.BEND, (48, 1002)))   # 사는 신호가 꺼질 때까지 둔다
+
+    def test_the_size_of_one_step(self):
+        for px, want in ((1234000, 1000), (600000, 500), (249000, 100), (70000, 50), (31190, 10), (6200, 5), (3119, 1), (895, 1), (100, 1), (99.9, 0.1), (10, 0.1), (5.88, 0.01), (1, 0.01),
+                         (0.987, 0.001), (0.0123, 0.0001)):
+            self.assertAlmostEqual(op.step_of(px), want, places=9, msg=px)
 
     def test_the_three_asked_about_on_the_day_it_started(self):
         """2026-12-27 SAHARA 둘. 5.88 에 사서 5.90(+0.34%)까지 간 것과, 5.76 에 사서 5.75 를 넘지 못한 것. 둘 다 그대로 내려와 −2% 에 끝났다."""
@@ -160,10 +217,12 @@ class Rules(unittest.TestCase):
         out = self.walk(lambda m: 99.5 if m < 2 else 99.0, lambda k: 0.95 if k <= 20 else 0.6).out                   # 사는 신호가 켜져 있는 동안은 둔다(21분째에 꺼진다)
         self.assertEqual((out["never"][:2], out["low"][:2]), ([1260, "weak"], [1260, "turn"]))
 
-    def test_the_three_count_only_what_was_bought_later(self):
+    def test_the_later_ones_count_only_what_was_bought_later(self):
         """12/27 낮에 판 것을 보고 나온 생각이라 그날 산 것으로는 세지 않는다. 나중에 raw 를 다시 돌려도 같고, 손으로 적어 준 것(--rule)은 모두 센다."""
         self.assertEqual(op.SINCE, datetime.datetime(2026, 12, 27, 15, tzinfo=datetime.timezone.utc).timestamp())    # 12/28 00:00 KST
-        self.assertEqual({k: op.RULES[k][1] for k in op.NEW}, {"f1": {"fade_min": 0.001}, "low": {"fade_min": -0.02}, "never": {"never": 0.01}})
+        eye = {"wait": 60, "fast": 0.006}
+        self.assertEqual({k: op.RULES[k][1] for k in op.NEW}, {"f1": {"fade_min": 0.001}, "low": {"fade_min": -0.02}, "never": {"never": 0.01},
+                                                               "h60": eye, "turn": dict(eye, fail=1), "turn0": dict(eye, fail=1, arm=0.005), "arm": {"arm": 0.005}})
         flat = lambda t: self.walk(lambda m: 99.0, lambda k: 0.6, t=t).out
         self.assertEqual(set(op.RULES) - set(flat(op.SINCE - 1)), set(op.NEW))
         self.assertEqual(set(op.RULES), set(flat(op.SINCE)))
@@ -562,7 +621,8 @@ class World(unittest.TestCase):
         (text,) = [x for x in self.said if "지난 하루" in x]
         self.assertIn("\n📒 산 것 1번을 다르게 팔았으면(한 번 평균)\n· 지금처럼: %+.2f%%\n· 힘이 다 빠지면: %+.2f%%\n· 손절 −1%%: %+.2f%%\n· 4시간 그냥 들고: %+.2f%%\n'힘이" % tuple(
             row["out"][k][2] for k in ("now", "g8", "s10", "hold")), text)
-        self.assertTrue(text.endswith("— 아직 모른다"), text)
+        self.assertIn("— 아직 모른다\n꺾임을 달리 보면 지금보다 한 번에(01/18 부터 1번, ± 는 우연으로도 나는 폭)\n· 0.3%% 꺾인 채 1분 이어지면: %+.3f%%p\n· 반등에 실패하면: %+.3f%%p\n" % tuple(
+            row["out"][k][2] - row["out"]["now"][2] for k in ("h60", "turn")), text)
         self.setUpAgain()
         self.run_main(282, patches=[mock.patch.object(op.Recorder, "day_text", mock.Mock(side_effect=KeyError("x")))])
         self.assertEqual(sum("지난 하루" in x for x in self.said), 1)                                       # 견주기가 탈 나도 아침 글은 간다
@@ -594,12 +654,15 @@ class Report(unittest.TestCase):
                 self.row(3, 0.2, 0.2, real=dict(sec=300.0, why="turn", net=0.1))]
         text = op.report(rows, 2)
         for want in ("끝난 것 4 (산 것 3 · 사지 못한 신호 1) · 01/15 ~ 01/15", "검증 구간이라 1/14 까지 빼 둔 것 2", "같은 것 2/3 · 실제 평균 -0.473%",
-                     "지금처럼: 평균 -0.433% · 이김 67% · 이길 때 +0.35% · 질 때 -2.00%\n", "힘이 다 빠지면(8): 평균 -0.100% · 이김 67% · 이길 때 +0.35% · 질 때 -1.00% · 지금보다 +0.333%p\n",
+                     "지금처럼: 평균 -0.433% · 이김 67% · 이길 때 +0.35% · 질 때 -2.00%(가장 나쁜 것 -2.00%)\n",
+                     "힘이 다 빠지면(8): 평균 -0.100% · 이김 67% · 이길 때 +0.35% · 질 때 -1.00%(가장 나쁜 것 -1.00%) · 지금보다 +0.333%p\n",
                      "■ 사지 못한 신호까지 4", "모두 4: +0.325%p", "산 때 시장이 내리고 있던 것 3: +0.100%p", "산 때 시장이 오르고 있던 것 1: +1.000%p — 아직 모른다",
                      "앞 절반 2: +0.500%p", "뒤 절반 2: +0.150%p", "+0.5% 25%", "-1% 까지 내려간 것 1(25%) — 그 뒤 +0.2% 위로 돌아온 것 100%", "5분 -0.20%"):
             self.assertIn(want, text)
         late = [rows[0], dict(rows[1], out=dict(rows[1]["out"], never=[50.0, "weak", -1.1]))]                # 뒤에 더한 법은 그것이 있는 것끼리만 댄다
-        self.assertIn("  한 번도 본전에 못 간 것은 −1% 에(1번만): 평균 -1.100% · 이김 0% · 이길 때 - · 질 때 -1.10% · 지금보다 +0.900%p", op.report(late, 0))
+        self.assertIn("  한 번도 본전에 못 간 것은 −1% 에(1번만): 평균 -1.100% · 이김 0% · 이길 때 - · 질 때 -1.10%(가장 나쁜 것 -1.10%) · 지금보다 +0.900%p", op.report(late, 0))
+        bent = [self.row(0, 0.5, 0.5, far={"now": [-0.3, 1.0]}), self.row(1, -2.0, -1.0, far={"now": [-2.5, 0.2]}), self.row(2, -1.0, -1.0)]            # 12/27 까지 적은 줄에는 far 가 없다
+        self.assertIn("질 때 -1.50%(가장 나쁜 것 -2.00%) · 꼭대기에서 1.40% 내려와 팔고 그 뒤 4시간까지 +0.60% 더 갔다\n", op.report(bent, 0))
         self.assertNotIn("번만", text)
         self.assertEqual(op.report([], 0), "[파는 법 견주기] 끝난 것 0 (산 것 0 · 사지 못한 신호 0)")
         other = self.row(4, 0.5, 0.5, x={"fade_sec": 0}, real={"sec": 9.0, "why": "target", "net": 1.7})
@@ -610,6 +673,10 @@ class Report(unittest.TestCase):
                          "사지 못한 신호까지 4번으로 보면 '힘이 다 빠지면' 이 '지금처럼' 보다 +0.325%p — 아직 모른다")
         self.assertTrue(op.tell([rows[2]]).startswith("\n📒 사지 못한 신호까지 1번으로 보면 '힘이 다 빠지면' 이"))
         self.assertIn("\n'힘이 다 빠지면' 이 '지금처럼' 보다 +0.500%p", op.tell(rows[:2]))
+        self.assertNotIn("꺾임을 달리 보면", op.tell(rows, 2))
+        more = [dict(r, out=dict(r["out"], h60=[9.0, "turn", r["out"]["now"][2] + 0.1 * d], turn0=[9.0, "turn", r["out"]["now"][2] - 0.2])) for d, r in ((1, dict(rows[2], t=rows[2]["t"] + 86400)), (4, dict(rows[3], t=rows[3]["t"] + 2 * 86400)))]
+        self.assertTrue(op.tell(rows[:2] + more).endswith("\n꺾임을 달리 보면 지금보다 한 번에(01/16 부터 2번, ± 는 우연으로도 나는 폭)\n"               # 하루 앞에 산 둘(이 법들이 없다)은 빼고, 같은 것끼리의 차이로만
+                                                          "· 0.3% 꺾인 채 1분 이어지면: +0.250%p(±0.450)\n· 반등에 실패하면(산 값 밑에서도): -0.200%p(±0.000)"), op.tell(rows[:2] + more))
 
     def test_other_ways_can_be_tried_later_from_the_files(self):
         with tempfile.TemporaryDirectory() as td:
@@ -633,7 +700,9 @@ class Report(unittest.TestCase):
             self.assertIn("끝난 것 1", run("--replay")[1])
             tr = op.load(os.path.join(td, "raw", "20270117", "b1.jsonl.gz"), {"a": op.parse_rule("gauge=2"), "b": op.parse_rule("stop=0.004")})
             self.assertEqual({k: v[:2] for k, v in tr.out.items()}, {"a": [240, "weak"], "b": [20, "stop"]})
-            for bad in ("guage=2", "hold_sec=20000", "stop=x"):
+            self.assertEqual(op.parse_rule("wait=120")[1], {"wait": 120.0, "fast": 1.0})                     # 적지 않으면 급히 빠져도 기다린다
+            self.assertIn("  fail=1,wait=60,fast=0.006,arm=0.005: 평균 -0.699%", run("--rule", "fail=1,wait=60,fast=0.006,arm=0.005")[1])
+            for bad in ("guage=2", "hold_sec=20000", "stop=x", "fail=1", "fast=0.006"):
                 self.assertEqual(run("--rule", bad)[0], 2)
 
 
