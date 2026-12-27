@@ -325,8 +325,10 @@ class FakeEx(object):
 
     def _call(self, method, path, query=None, body=None, private=False):
         self.calls.append((method, path, body))
-        if self.deny == "order":
+        if self.deny == "order":                                             # 업비트는 권한을 먼저 보고, 돈은 그다음에 본다
             raise ol.hx.H3Error("upbit POST /v1/orders/test -> 401 out_of_scope")
+        if self.krw < float(body["price"]) * 1.0005:
+            raise ol.hx.H3Error("upbit POST /v1/orders/test -> 400 insufficient_funds_bid")
         return {"uuid": "t"}
 
 
@@ -383,6 +385,35 @@ class Check(unittest.TestCase):
                 _, bad, _ = self.run_check(**kw)
                 self.assertEqual(len(bad), 1)
                 self.assertIn(word, bad[0])
+
+    def test_money_that_is_in_the_coins_it_holds_does_not_block_a_new_version(self):
+        """2026-12-28 07:22: 동시 3종목이 다 차 원화가 없을 때 새 판을 올리려다 점검에서 떨어졌고, STOP 이 남아 새로 사지도 못했다."""
+        def held(*costs, krw=50.0, deny=None):
+            ol.save_state_file(self.dir, dict(ol.new_state(), pos={"KRW-C%d" % i: {"qty": 1.0, "cost": c, "entry": c} for i, c in enumerate(costs)}))
+            _, bad, info = self.run_check(ex=FakeEx(krw=krw, deny=deny))
+            return bad, " ".join(info)
+        short = "쓸 수 있는 원화가 한 번 살 금액(10015원)보다 적다"
+        bad, info = held(10005.0, 10005.0, 10005.0)
+        self.assertEqual(bad, [])
+        self.assertIn("원화가 들고 있는 3종목에 들어가 있다", info)
+        self.assertIn("주문 권한 있음", info)                                                       # 돈에서 멈췄다 = 권한은 지났다
+        self.assertNotIn("원화 충분", info)
+        self.assertNotIn("주문 테스트 통과", info)
+        self.assertEqual((held(9965.0)[0], held(9964.0)[0]), ([], [short]))                          # 다 팔아도 한 번 살 돈이 안 되면 막는다(까닭은 한 줄로)
+        self.assertEqual(held()[0], [short])                                                         # 들고 있는 것이 없으면 예전처럼 막는다
+        bad, info = held(krw=10015.0)
+        self.assertEqual(bad, [])
+        self.assertIn("원화 충분", info)
+        bad, _ = held(10005.0, 10005.0, deny="order")                                                # 권한이 없는 것은 돈이 코인에 있어도 막는다
+        self.assertEqual(len(bad), 1)
+        self.assertIn("주문하기", bad[0])
+
+    def test_a_money_error_with_money_in_the_account_is_still_a_blocker(self):
+        ex = FakeEx()
+        ex._call = mock.Mock(side_effect=ol.hx.H3Error("upbit POST /v1/orders/test -> 400 insufficient_funds_bid"))      # 계좌에는 5만 원이 있다는데 거절됐다
+        _, bad, _ = self.run_check(ex=ex)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("주문 테스트가 거절됐다", bad[0])
 
     def test_no_readable_quote_is_a_blocker(self):
         """제3세션 12/22 F: 모든 종목의 호가가 비어도 점검을 통과했다."""

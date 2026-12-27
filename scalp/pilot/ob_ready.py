@@ -38,6 +38,7 @@ r"""ob_ready — 호가 실매매를 켜기 전과 돌리는 동안 쓰는 것�
       실주문이 실제로 될지 본다: 점수 설정, 키와 계좌 조회, 원화, 주문 조회 권한, **주문 테스트**(POST /v1/orders/test —
       업비트가 요청 형식과 주문 가능 여부만 검사하고 주문은 만들지 않는다), bot.py 가 도는지, STOP 파일, 멈춤, 검증 구간, 지금의 호가 차이.
       막는 것이 하나라도 있으면 까닭을 적고 READY_FAIL, 없으면 READY_OK. 키 값과 잔고 금액은 찍지 않는다.
+      원화는 지금 있는 것에 들고 있는 것에 넣은 돈을 더해서 본다: 자리가 다 차서 원화가 없을 때도 새 판을 올릴 수 있어야 한다(12/28 아침에 이것으로 막혔다).
 
 환경변수는 ob_pilot · ob_live 와 같다(OB_PILOT_STATE_DIR, OB_PILOT_CONFIG, OB_PILOT_ENV_FILE, OB_PILOT_*_KEY). OB_WATCH_STATE_DIR = 예전 ob-watch 의 폴더.
 """
@@ -254,14 +255,16 @@ def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
     """키 · 계좌 · 주문 조회 · 주문 테스트 · 옛 봇 · STOP · 멈춤 · 검증 구간 · 호가 → (막는 것들, 알릴 것들). 신호가 무엇이든 같다(drop_live 도 쓴다)."""
     import ob_live as ol
     bad, info, state_dir, ex = [], [], trader.dir, trader.ex
-    need = params["order_krw"] * (1 + ol.hx.FEE) + 10
+    need, held = params["order_krw"] * (1 + ol.hx.FEE) + 10, trader.s["pos"]
     try:
         krw, _ = ex.account("KRW")
         info.append("키 · 계좌 조회 됨")
-        if krw < need:
-            bad.append("쓸 수 있는 원화가 한 번 살 금액(%.0f원)보다 적다" % need)
-        else:
+        if krw >= need:
             info.append("원화 충분")
+        elif krw + sum(p["cost"] for p in held.values()) >= need:       # 돈이 코인에 들어가 있을 뿐이다. 이것으로 막으면 자리가 다 찼을 때마다 새 판을 올리지 못한다(12/28)
+            info.append("원화가 들고 있는 %d종목에 들어가 있다 — 팔리면 다시 산다" % len(held))
+        else:
+            bad.append("쓸 수 있는 원화가 한 번 살 금액(%.0f원)보다 적다" % need)
     except Exception as e:
         return bad + ["계좌를 읽지 못했다: %s — 키의 '자산조회' 권한과 허용 IP 를 본다" % str(e)[:120]], info
     try:
@@ -275,7 +278,10 @@ def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
         ex._call("POST", "/v1/orders/test", body={"market": "KRW-BTC", "side": "bid", "ord_type": "price", "price": str(int(params["order_krw"]))}, private=True)
         info.append("주문 테스트 통과(실제 주문 아님)")
     except Exception as e:
-        bad.append("주문 테스트가 거절됐다: %s — 키의 '주문하기' 권한과 원화를 본다" % str(e)[:120])
+        if krw < need and "insufficient_funds" in str(e):               # 권한을 지나 돈에서 멈췄다. 돈은 위에서 이미 봤다
+            info.append("주문 권한 있음(원화가 모자라 주문 테스트는 거기까지)")
+        else:
+            bad.append("주문 테스트가 거절됐다: %s — 키의 '주문하기' 권한과 원화를 본다" % str(e)[:120])
     pids = (bot_pids or ol.hx.running_bot_pids)()
     if pids:
         bad.append("옛 봇(bot.py)이 돌고 있다 — 켜져 있으면 시범은 사지 않는다")
@@ -314,9 +320,9 @@ def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
         have, top = ex.balances(), ob.top_of_book(qs)
     except Exception:                                                   # 알려 주기만 하는 것이다(살 때마다 ob_live 가 다시 본다)
         return bad, info
-    held = [m.split("-")[1] for m in markets if m in top and m not in trader.s["pos"] and have.get(m.split("-")[1], 0.0) * top[m][0] >= ol.DUST_KRW]
-    if held:
-        info.append("계좌에 이미 있어 시범이 사지 않을 코인: %s" % some(held))
+    others = [m.split("-")[1] for m in markets if m in top and m not in held and have.get(m.split("-")[1], 0.0) * top[m][0] >= ol.DUST_KRW]
+    if others:
+        info.append("계좌에 이미 있어 시범이 사지 않을 코인: %s" % some(others))
     return bad, info
 
 
