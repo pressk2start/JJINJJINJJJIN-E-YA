@@ -39,7 +39,11 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
        때의 신호 그대로면 사지 않는다: 한 번 꺼졌다가 새로 켜져야 산다. 그러지 않으면 +5 → +4 → +3 → +2.9% 로 떨어지는 도중에 산다(제3세션 12/27 이 찾았다).
        근거: 1년치 1분봉에서 15분 저점보다 3% 뛴 분에 사면 한 시간 뒤 −0.39 ± 0.12%, 6시간 뒤 −1.23 ± 0.31% 다(5% 는 −0.97 / −2.32, 2% 는 −0.21 / −0.64, 아무 때나
        −0.01 / −0.10. rise_path_1y). 많이 뛴 뒤일수록 나쁘다. 우리 신호로 잰 것은 아니다 — 그래서 거른 신호도 4시간씩 따라가 적고(ob_paths) 아침마다 견준다.
-       직전 조건에 맞고 거래가 많은 때의 6% 가 급등한 뒤다(2026-12-27 까지 사흘, 개수만 셌다). 켜기 전의 급등은 모른다(켠 뒤 30분은 어차피 사지 않는다).
+       직전 조건에 맞고 거래가 많은 때의 6% 가 급등한 뒤다(2026-12-27 까지 사흘, 개수만 셌다).
+       다시 띄워도 잊지 않는다: 적어 둔 판단 줄에서 앞의 값들과, 거르고 있던 신호를 되읽는다(read_back · Pilot.recall). 처음에는 켜기 전의 급등을 몰랐다 —
+       2026-12-27 밤 HOLO 가 1분에 7.6% 뛴 뒤 23:02 에 다시 켰고, 살 수 있게 된 첫 분(23:33)에 그것을 사서 −2.47% 에 팔았다.
+       그 급등은 61분 전의 것이라, 신호가 그때부터 켜져 있던 것이 아니면 잊지 않았어도 샀다. 그래서 네 시간까지 기억하면 어떨지도 함께 재어 적는다(late4). **거르는 것은 한 시간 그대로다** —
+       네 시간이면 막히는 때가 7% → 16% 로 는다(개수만 셌다). 늘릴지는 견준 뒤에 정한다(제3세션 12/28).
        끄더라도(0) SURGE_PCT 로 재어 표시는 한다(late) — 사든 거르든 ob_paths 가 그 표시로 갈라 견준다.
        직전 조건과 힘(아래)에는 넣지 않는다: 들고 있는 것을 파는 법은 그대로다.
      나오는 법: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
@@ -79,6 +83,7 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
   ledger_shadow_taker.jsonl · ledger_shadow_maker.jsonl  가상 매매의 사건(들어감 · 걸어 둠 · 체결 · 취소 · 나옴 · 멈춤) 한 줄씩.
   decisions_YYYYMMDD.jsonl 분마다 종목마다의 값 · 순위 · 점수 한 줄씩(녹화로 낸 값과 대어 보고, 종목마다의 평소를 내는 데 쓴다). keep_days 지난 파일은
                            지운다. 직전 조건에 맞지 않은 종목은 3분마다 값만 적는다. 업비트에 새로 들어온 종목도 바로 적기 시작한다.
+                           값을 못 내는 동안(켠 뒤 30분)에도 3분마다 1호가만은 적는다: 곧 다시 띄워도 그 사이의 급등을 알게.
                            평소를 내는 데 다 쓴 것은 날마다 눌러 둔다(ob_ready.pack — decisions_*.jsonl.gz, 60일).
   paths/                   (LIVE) 산 것과 사지 못한 신호마다 4시간의 경로와, 다르게 팔았으면 얼마였을지(ob_paths.py). 파는 판단에는 쓰지 않는다.
 
@@ -112,6 +117,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from array import array
 from collections import deque
 
 API = "https://api.upbit.com/v1"
@@ -147,6 +153,7 @@ NO_FIT_SEC = 10800                 # 직전 조건에 맞는 종목이 이만큼
 HALF = 1800                        # 고가 · 저가를 모아 두는 칸의 길이(초)
 FIT = ("value24", "range", "spread30")   # 직전 조건의 이름(맨 위 4)
 SURGE_SEC, AFTER_SEC = 900, 3600   # 급등 = 이만큼의 시간 안에 뛴 것. 시작한 지 이만큼까지는 뒤늦게 타는 것으로 본다(surge_pct)
+LONG_SEC = 14400                   # 이만큼까지 기억하면 어떨지도 재어 둔다(late4 — 적기만 한다). 1분마다의 값을 이만큼 둔다
 SURGE_PCT = 3.0                    # surge_pct 가 0 이어도 기록에는 이 값으로 표시한다
 ROW_EVERY = 3                      # 직전 조건에 맞지 않은 종목의 값은 이만큼의 분마다 적는다(평소를 내는 데 쓴다. 전 종목을 1분마다 적으면 하루 90MB 다)
 SAMPLE = struct.Struct("<8d?")     # 표본 하나. 실수 여덟 개를 따로 두면 전 종목에 25MB 를 더 쓴다(서버 메모리가 416MB 다)
@@ -171,7 +178,7 @@ def book_sums(units, levels, top, unit):
 
 class Series:
     """한 종목의 표본들: (시각, 매수 합, 매도 합, 매수 top 합, 매도 top 합, 매수 1호가, 매도 1호가, 누적 거래대금). keep_sec 만큼만 둔다.
-    따로 직전 24시간 거래대금(업비트가 준 값), 반시간마다의 고가 · 저가(하루치), 1분마다의 값(한 시간치)을 둔다."""
+    따로 직전 24시간 거래대금(업비트가 준 값), 반시간마다의 고가 · 저가(하루치), 1분마다의 값(네 시간치)을 둔다."""
 
     def __init__(self, keep_sec):
         self.keep = keep_sec
@@ -180,7 +187,7 @@ class Series:
         self.last_acc = None
         self.last_day = None
         self.value24, self.hl = None, {}                                 # hl = {반시간 번호: (고가, 저가)}
-        self.mids = deque()                                              # (시각, 1호가의 가운데): 1분의 첫 읽기마다. 맨 앞 = 한 시간 전에 마지막으로 읽은 값
+        self.mt, self.mv = array("d"), array("d")                        # 1분의 첫 읽기마다의 시각과 값(1호가의 가운데). 맨 앞 = 네 시간 전에 마지막으로 읽은 값
 
     def add(self, ts, sums, acc_value, trade_ts=None, px=None, value24=None):
         """acc_value = 현재가의 누적 거래대금(UTC 0시부터). None 이면 이번에는 못 읽은 것. trade_ts = 그 응답의 마지막 체결 시각(초).
@@ -194,10 +201,7 @@ class Series:
         if self.t_last == ts:
             return
         self.t_last = ts
-        if not self.mids or ts // 60 != self.mids[-1][0] // 60:
-            self.mids.append((ts, (sums[4] + sums[5]) / 2.0))
-            while len(self.mids) > 1 and self.mids[1][0] <= ts - AFTER_SEC:
-                self.mids.popleft()
+        self.mark(ts, (sums[4] + sums[5]) / 2.0)
         if value24 is not None:
             self.value24 = value24
         if px:
@@ -223,6 +227,17 @@ class Series:
         while SAMPLE.unpack(self.q[0])[0] < ts - self.keep:
             self.q.popleft()
 
+    def mark(self, ts, mid):
+        """1분에 하나씩 두는 값(급등을 알아보는 데 쓴다). 늘 시각 차례로 있다: 시계가 뒤로 갔으면 지금보다 뒤의 것은 버린다."""
+        while self.mt and self.mt[-1] > ts:
+            self.mt.pop()
+            self.mv.pop()
+        if not self.mt or ts // 60 != self.mt[-1] // 60:
+            self.mt.append(ts)
+            self.mv.append(mid)
+            while len(self.mt) > 1 and self.mt[1] <= ts - LONG_SEC:
+                del self.mt[0], self.mv[0]
+
     def rows(self):
         """표본들, 오래된 것부터."""
         return map(SAMPLE.unpack, self.q)
@@ -239,18 +254,19 @@ class Series:
         return 100.0 * (max(x[0] for x in xs) / min(x[1] for x in xs) - 1) if xs else 0.0
 
     def rise(self):
-        """지금이 한 시간 전보다 몇 % 위인가(1분마다의 값으로). 켠 지 한 시간이 안 됐으면 켠 때보다. 기록에만 쓴다. 읽은 것이 없으면 None."""
-        return 100.0 * (self.mids[-1][1] / self.mids[0][1] - 1) if self.mids else None
-
-    def surge(self):
-        """직전 한 시간 안에 시작된 급등 가운데 지금도 남아 있는 폭(%, 1분마다의 값으로): 앞의 값마다 min(그 뒤 15분의 꼭대기, 지금) ÷ 그 값 − 1 을 내어 가장 큰 것.
-        5% 뛰었다가 3% 내려왔으면 2% 가 남은 것이다. 천천히 오른 것은 얼마나 올랐든 15분어치만 센다. 읽은 것이 없으면 None."""
-        if not self.mids:
+        """지금이 한 시간 전보다 몇 % 위인가(1분마다의 값으로). 그때를 모르면 아는 것 가운데 가장 앞의 값보다. 기록에만 쓴다. 읽은 것이 없으면 None."""
+        if not self.mt:
             return None
-        xs, (t, now), best = list(self.mids), self.mids[-1], 0.0
-        for i, (t0, v0) in enumerate(xs):
-            if t0 >= t - AFTER_SEC:
-                best = max(best, min(now, max(v for ts, v in xs[i:] if ts <= t0 + SURGE_SEC)) / v0 - 1)
+        return 100.0 * (self.mv[-1] / self.mv[max(0, bisect.bisect_right(self.mt, self.mt[-1] - AFTER_SEC) - 1)] - 1)
+
+    def surge(self, sec=AFTER_SEC):
+        """직전 sec(한 시간) 안에 시작된 급등 가운데 지금도 남아 있는 폭(%, 1분마다의 값으로): 앞의 값마다 min(그 뒤 15분의 꼭대기, 지금) ÷ 그 값 − 1 을 내어 가장 큰 것.
+        5% 뛰었다가 3% 내려왔으면 2% 가 남은 것이다. 천천히 오른 것은 얼마나 올랐든 15분어치만 센다. 읽은 것이 없으면 None."""
+        if not self.mt:
+            return None
+        ts, vs, best = self.mt, self.mv, 0.0
+        for i in range(bisect.bisect_left(ts, ts[-1] - sec), len(ts)):
+            best = max(best, min(vs[-1], max(vs[i:bisect.bisect_right(ts, ts[i] + SURGE_SEC)])) / vs[i] - 1)
         return 100.0 * best
 
     def fits(self, now, window_sec, hold_sec, fit):
@@ -402,7 +418,7 @@ class Pilot:
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
         self.last_skips = []                                                # 그 분의 신호 가운데 급등한 뒤라 거른 것(실주문에는 넘기지 않는다. 기록하는 ob_paths 만 본다)
         self.t_on, self.t_from = {}, {}                                     # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 그 시각}, {그 종목: 이어서 켜져 있는 것의 처음}
-        self.late = {}                                                      # {지금 켜져 있는 신호가 급등한 뒤의 것인 종목: 'surge' 아직 그 위 · 'after' 내려왔지만 신호가 그때 그대로}
+        self.late, self.late4 = {}, {}                                      # {지금 켜져 있는 신호가 급등한 뒤의 것인 종목: 'surge' 아직 그 위 · 'after' 내려왔지만 신호가 그때 그대로}. late4 = 네 시간까지 기억하면(적기만 한다)
         self.near, self.t_near = [], None                                   # 마지막 분에 직전 조건에 맞은 종목(점수 · 거래 많음은 빼고), 하나라도 있던 마지막 때
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
@@ -435,6 +451,24 @@ class Pilot:
                 self.series[m] = Series(self.keep)
                 self.t_value[m] = now + self.p["window_sec"]                # 그때까지 값이 없는 것은 탈이 아니다(no_value)
         self.seed()
+
+    def recall(self, rows, now):
+        """다시 띄웠다: 판단 줄에서 되읽은 것(read_back)으로 앞의 값과, 급등한 뒤라 거르고 있던 신호를 되찾는다 → 값을 되찾은 종목 수.
+        거르고 있던 신호는 처음 값을 내는 때(30분 뒤)에도 켜져 있으면 그때의 것으로 본다. 그 사이에 꺼졌다 켜졌는지는 알 수 없어, 사지 않는 쪽으로 둔다. 한 시간이 지난 것은 잊는다."""
+        last = {}
+        for t, m, mid, late, late4 in rows:
+            if m in self.series and t <= now:
+                self.series[m].mark(t, mid)
+                last[m] = t, late, late4
+        for m, (t, late, late4) in last.items():
+            for tags, tag in ((self.late, late), (self.late4, late4)):
+                if tag and t >= now - AFTER_SEC:
+                    tags[m] = tag
+        return len(last)
+
+    def tags(self, m):
+        """판단 줄에 적는 표시(late · late4). 없으면 빈 것."""
+        return {k: x[m] for k, x in (("late", self.late), ("late4", self.late4)) if m in x}
 
     def no_value(self, now):
         """점수 설정이 있는데 값을 NO_VALUE_SEC 넘게 못 낸 종목들(거래가 적어 어차피 사지 않을 것은 빼고). 막 켠 뒤 window_sec 은 원래 값이 없으니 그 뒤부터 센다."""
@@ -560,6 +594,8 @@ class Pilot:
         for m in self.markets:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
             if f is None:
+                if every and m in live:                                     # 값은 못 내도 1호가와 표시는 적어 둔다(read_back 이 쓴다. 평소를 내는 ob_ready 는 값이 없는 줄을 건너뛴다)
+                    rows.append(dict({"t": int(now), "m": m}, **self.tags(m), bb=live[m][0], ba=live[m][1]))
                 continue
             self.t_value[m], known = now, True
             mc = self.mcfg.get(m)
@@ -573,16 +609,17 @@ class Pilot:
                 self.t_on[m] = now
                 self.t_from.setdefault(m, now)
                 if m in live:
-                    if self.series[m].surge() + 100 * TOL >= (p["surge_pct"] or SURGE_PCT):
-                        self.late[m] = "surge"
-                    elif m in self.late:
-                        self.late[m] = "after"
+                    for tags, sec in ((self.late, AFTER_SEC), (self.late4, LONG_SEC)):
+                        if self.series[m].surge(sec) + 100 * TOL >= (p["surge_pct"] or SURGE_PCT):
+                            tags[m] = "surge"
+                        elif m in tags:
+                            tags[m] = "after"
                     (skips if p["surge_pct"] and m in self.late else cands).append((sc["score"], m, sc))
             else:                                                           # 신호가 꺼졌다 → 다음에 켜지는 것은 새 신호다
-                self.t_from.pop(m, None)
-                self.late.pop(m, None)
+                for x in (self.t_from, self.late, self.late4):
+                    x.pop(m, None)
             if ok or every:
-                row = dict({"t": int(now), "m": m}, **({"late": self.late[m]} if m in self.late else {}))
+                row = dict({"t": int(now), "m": m}, **self.tags(m))
                 row.update({k: float("%.7g" % f[k]) for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum")}, bb=f["bb"], ba=f["ba"])
                 rows.append(dict(row, **sc) if ok else row)
         s["near"] = self.near if known else None                            # 탐지기(ob_probe)가 미리 읽어 둘 종목 · --status. None = 아직 값을 못 낸다(켠 뒤 30분)
@@ -693,6 +730,25 @@ def append_lines(path, items):
     with open(path, "a", encoding="utf-8") as f:
         for it in items:
             f.write(json.dumps(it, ensure_ascii=False) + "\n")
+
+
+def read_back(state_dir, now, sec=LONG_SEC):
+    """판단 줄(decisions_*.jsonl)에서 직전 sec 의 것을 오래된 것부터 → (시각, 종목, 1호가의 가운데, late, late4). 깨진 줄은 건너뛴다.
+    하루 십수만 줄이라 줄 앞의 시각({"t": 1798300800, …)만 보고 쓸 줄만 푼다. 하나씩 내준다(서버의 메모리가 작다)."""
+    for day in sorted({utc_day(now - sec), utc_day(now)}):
+        path = os.path.join(state_dir, "decisions_%s.jsonl" % day.replace("-", ""))
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    if int(line[6:line.find(",")]) < now - sec:
+                        continue
+                    r = json.loads(line)
+                    got = float(r["t"]), r["m"], (r["bb"] + r["ba"]) / 2.0, r.get("late"), r.get("late4", r.get("late"))      # late4 가 없던 때(12/27)의 줄은 late 로 안다
+                except (ValueError, KeyError, TypeError):
+                    continue
+                yield got
 
 
 def prune_decisions(state_dir, now, keep_days):
@@ -888,6 +944,13 @@ def main(argv=None):
                 listed, t_list = got, now + LIST_SEC
                 follow(now)
 
+        known = 0                                                        # 켜기 전의 값을 되찾은 종목 수
+        try:
+            known = lead.recall(read_back(state_dir, time.time()), time.time())
+            for p in pilots.values():
+                p.late, p.late4 = dict(lead.late), dict(lead.late4)
+        except Exception as e:
+            trouble("켜기 전의 값을 되읽지 못했다 — 그 전에 급등한 종목은 거르지 못한다", e, time.time())
         paths = None                                                     # 산 뒤 4시간의 기록(ob_paths). 파는 판단과 상관없고, 여기서 난 탈은 알리기만 한다
         if trader:
             try:
@@ -896,7 +959,8 @@ def main(argv=None):
             except Exception as e:
                 trouble("산 뒤의 값을 따로 남기는 일을 시작하지 못했다 — 매매는 그대로다", e, time.time())
             trader.startup(time.time(), (" · 살 종목은 직전 거래로 그때그때(%d종목 가운데)" % len(cfg["markets"]) if cfg.get("fit") else "")
-                           + (" · 15분에 %g%% 넘게 뛴 것은 뒤늦게 사지 않는다" % params["surge_pct"] if params["surge_pct"] else ""))
+                           + (" · 15분에 %g%% 넘게 뛴 것은 뒤늦게 사지 않는다(%s)" % (params["surge_pct"], "켜기 전의 급등도 안다: %d종목" % known if known else "켜기 전의 급등은 모른다")
+                              if params["surge_pct"] else ""))
 
         def compared(now):
             """아침 글에 붙일 '다르게 팔았으면'. 탈이 나도 아침 글은 간다."""

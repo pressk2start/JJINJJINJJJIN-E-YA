@@ -610,8 +610,10 @@ class Follow(unittest.TestCase):
                         rows += [json.loads(x) for x in f]
         change = [(t, ms) for i, (t, ms) in enumerate(asked) if i == 0 or ms != asked[i - 1][1]]
         self.assertEqual(change, [(0.0, ["KRW-AAA"]), (120.0, ["KRW-AAA", "KRW-BBB"]), (3720.0, ["KRW-AAA", "KRW-BBB", "KRW-NEW"])])
-        first = {m: min(r["t"] for r in rows if r["m"] == m) - 1798160400 for m in ("KRW-AAA", "KRW-BBB", "KRW-NEW")}
-        self.assertEqual(first, {"KRW-AAA": 1800, "KRW-BBB": 1980, "KRW-NEW": 5580})                      # 30분을 모은 뒤 첫 3분째부터 적는다
+        first = lambda known: {m: min(r["t"] for r in rows if r["m"] == m and ("value30" in r) == known) - 1798160400 for m in ("KRW-AAA", "KRW-BBB", "KRW-NEW")}
+        self.assertEqual(first(True), {"KRW-AAA": 1800, "KRW-BBB": 1980, "KRW-NEW": 5580})                # 30분을 모은 뒤 첫 3분째부터 적는다
+        self.assertEqual(first(False), {"KRW-AAA": 0, "KRW-BBB": 180, "KRW-NEW": 3780})                   # 그동안에는 1호가만(다시 띄웠을 때 되읽는다)
+        self.assertEqual({tuple(r) for r in rows if "value30" not in r}, {("t", "m", "bb", "ba")})
         self.assertEqual({(r["t"] // 60 % 3, "score" in r) for r in rows}, {(0, False)})                   # 움직임이 없어 어느 종목도 직전 조건에 맞지 않았다
         self.assertIn("종목 원화 전부", buf.getvalue())
         self.assertIn("종목 목록을 새로 읽지 못했다", buf.getvalue())
@@ -693,7 +695,7 @@ class Recent(unittest.TestCase):
         got = []
         for i in range(0, 12 * 8 + 1):
             got += [((r["t"] - int(self.MID)) // 60, r["m"][4:], "score" in r) for r in self.poll(p, self.MID + 5 * i, {"KRW-AAA": 2e9, "KRW-BBB": 9e8})[1]]
-        self.assertEqual(got, [(k, "AAA", True) for k in (1, 2)] + [(3, "AAA", True), (3, "BBB", False)] + [(k, "AAA", True) for k in (4, 5)]
+        self.assertEqual(got, [(0, "AAA", False), (0, "BBB", False)] + [(k, "AAA", True) for k in (1, 2)] + [(3, "AAA", True), (3, "BBB", False)] + [(k, "AAA", True) for k in (4, 5)]
                          + [(6, "AAA", True), (6, "BBB", False)] + [(k, "AAA", True) for k in (7, 8)])
 
     def test_quiet_coins_raise_no_alarm_and_no_fitting_coin_is_counted(self):
@@ -742,18 +744,31 @@ class Surged(unittest.TestCase):
                                  (65, [(0, 1000.0), (10, 1050.0), (65, 1050.0)], 0.0)):                                    # 한 시간보다 앞에서 시작한 것은 잊는다
             self.assertAlmostEqual(self.series([x for x in mids if x[0] <= upto]).surge(), want, places=9)
 
-    def test_the_memory_is_one_hour_whatever_is_read(self):
-        s = ob.Series(100)                                                                                 # 표본은 100초치만 두어도 한 시간 전의 값을 안다
+    def test_the_memory_is_one_hour_and_four_whatever_is_read(self):
+        s = ob.Series(100)                                                                                 # 표본은 100초치만 두어도 네 시간 전의 값을 안다
         mid = lambda t: 1000.0 + (t % 700) / 7.0 + t / 100.0
-        for t in range(3, 3 * 3600, 5):
+        for t in range(3, 5 * 3600, 5):
             s.add(float(t), (1, 1, 1, 1, mid(t) - 0.5, mid(t) + 0.5), 1.0)
-            if t % 60 == 3:                                                                                # 판단하는 때(그 분의 첫 읽기)
+            if t % 420 == 3:                                                                               # 판단하는 때(그 분의 첫 읽기)
                 self.assertAlmostEqual(s.rise(), 100 * (mid(t) / mid(max(3, t - 3600)) - 1), places=9)
-                ago = range(max(3, t - 3600), t + 1, 60)
-                self.assertAlmostEqual(s.surge(), 100 * max(min(mid(t), mid(b)) / mid(a) - 1 for a in ago for b in ago if a <= b <= a + 900), places=9)
-            self.assertLessEqual(len(s.mids), 61)
-        s.add(3 * 3600 + 5400.0, (1, 1, 1, 1, 1999.5, 2000.5), 1.0)                                        # 한 시간 반 동안 못 읽었다: 그 사이에 언제 뛰었는지 모른다 → 급등으로 치지 않는다
-        self.assertEqual((len(s.mids), s.surge(), s.rise() > 60), (2, 0.0, True))
+                for sec, got in ((3600, s.surge()), (14400, s.surge(ob.LONG_SEC))):
+                    ago = range(max(3, t - sec), t + 1, 60)
+                    self.assertAlmostEqual(got, 100 * max(min(mid(t), mid(b)) / mid(a) - 1 for a in ago for b in range(a, min(t, a + 900) + 1, 60)), places=9)
+            self.assertLessEqual(len(s.mt), 241)
+        self.assertEqual((len(s.mt), len(s.mv), s.mt[0]), (241, 241, 5 * 3600 - 57 - 14400))
+        s.add(5 * 3600 + 5400.0, (1, 1, 1, 1, 1999.5, 2000.5), 1.0)                                        # 한 시간 반 동안 못 읽었다: 그 사이에 언제 뛰었는지 모른다 → 급등으로 치지 않는다
+        self.assertEqual((s.surge(), s.rise() > 60, 5 < s.surge(ob.LONG_SEC) < 11), (0.0, True, True))
+        s.add(5 * 3600 + 90000.0, (1, 1, 1, 1, 2999.5, 3000.5), 1.0)
+        self.assertEqual((len(s.mt), s.surge(ob.LONG_SEC), round(s.rise())), (2, 0.0, 50))
+
+    def test_a_clock_that_goes_back(self):
+        """켤 때의 시계가 20분 앞서 있다가 바로잡혔다: 앞으로의 값이 스무 분 동안 안 적히거나 차례가 뒤섞이지 않는다."""
+        s, book = ob.Series(100), lambda v: (1, 1, 1, 1, v - 0.5, v + 0.5)
+        for k, (t, v) in enumerate(((60, 1000.0), (120, 1000.0), (1300, 1000.0), (1360, 1000.0), (180, 1000.0), (240, 1040.0), (241, 1060.0), (230, 1030.0), (300, 1050.0))):
+            s.add(float(t), book(v), 1.0)
+            self.assertEqual(list(s.mt), sorted(s.mt), k)
+        self.assertEqual((list(s.mt), list(s.mv)), ([60.0, 120.0, 180.0, 300.0], [1000.0, 1000.0, 1000.0, 1050.0]))
+        self.assertAlmostEqual(s.surge(), 5.0)
 
     def pilot(self, limit=3, fit=None, **over):
         ms = [self.A, self.B]
@@ -806,6 +821,112 @@ class Surged(unittest.TestCase):
         with mock.patch.object(ob.Series, "features", blind):
             got = self.go(p, [3.5, 2.0, 2.0])
         self.assertEqual(([["AAA" in xs for xs in x[:2]] for x in got], self.marks), ([[False, True], [False, False], [False, True]], ["surge", "surge", "after"]))
+
+    # ---------------------------------------------------------------- 다시 띄워도 잊지 않는다
+    def ran(self, p, prices, signal=lambda k: (), first=0):
+        """first 분부터 분마다 A 의 매수 1호가를 prices 대로 → 판단 줄들. signal(k) = k 째 분에 신호가 켜진 종목들."""
+        rows = []
+        for k, a in enumerate(prices):
+            for i in range(0, 60, 5):
+                rows += self.poll(p, 60.0 * (first + k) + i, a, signal=signal(k) if i == 0 else (), acc=5000.0 * (first + k + (i > 0)))[1]
+        return rows
+
+    def test_what_was_written_brings_back_what_was_known(self):
+        """꺼지 않고 돈 실행기와, 줄에서 되읽은 실행기가 같은 급등을 본다."""
+        up = [100.0] * 5 + [104.0] * 3 + [101.0] * 4
+        p = self.pilot()
+        rows = self.ran(p, up, signal=lambda k: (self.A, self.B) if k >= 5 else ())
+        with tempfile.TemporaryDirectory() as td:
+            ob.append_lines(os.path.join(td, "decisions_19700101.jsonl"), rows)
+            q, now = self.pilot(), 12 * 60.0
+            self.assertEqual(q.recall(ob.read_back(td, now), now), 2)
+            for m in (self.A, self.B):
+                x, y = p.series[m], q.series[m]
+                self.assertEqual((list(x.mt), [round(v, 6) for v in x.mv]), (list(y.mt), [round(v, 6) for v in y.mv]))
+            self.assertEqual((p.late, p.late4), ({self.A: "after"}, {self.A: "after"}))
+            self.assertEqual((q.late, q.late4), (p.late, p.late4))
+            self.assertEqual((q.t_on, q.last_cands, len(q.series[self.A].q)), ({}, [], 0))                 # 힘 · 표본은 되살리지 않는다: 30분은 그대로 사지 않는다
+            for later, want in ((3540, {self.A: "after"}), (3541, {})):                                    # 마지막 줄(660초)이 한 시간을 넘으면 표시는 잊는다. 값은 네 시간까지 쓴다
+                r = self.pilot()
+                self.assertEqual((r.recall(ob.read_back(td, now + later), now + later), r.late, r.late4, len(r.series[self.A].mt)), (2, want, want, 12), later)
+        rows = [(0.0, "KRW-AAA", 100.0, "surge", "surge"), (60.0, "KRW-AAA", 100.0, None, "after"), (0.0, "KRW-BBB", 1.0, "after", "after"), (60.0, "KRW-BBB", 1.0, None, None)]
+        r = self.pilot()
+        r.recall(rows, 100.0)                                                                              # 종목마다 마지막 줄의 표시만: BBB 의 신호는 꺼졌다
+        self.assertEqual((r.late, r.late4), ({}, {self.A: "after"}))
+
+    def test_the_signal_that_was_held_back_stays_held_back_until_it_goes_off(self):
+        """급등한 뒤라 거르던 신호가 있는 채로 다시 띄웠다. 급등은 이미 식었어도(+1%), 처음 값을 낼 때 신호가 아직 켜져 있으면 사지 않는다. 꺼졌다 켜지면 산다."""
+        up, on = [100.0] * 2 + [104.0] * 2 + [101.0] * 2, lambda k: (self.A, self.B) if k >= 2 else ()
+        rows = self.ran(self.pilot(), up, signal=on)
+        self.assertEqual([(r["t"], r.get("late")) for r in rows if r["m"] == self.A and r.get("late")], [(120, "surge"), (180, "surge"), (240, "after"), (300, "after")])
+        with tempfile.TemporaryDirectory() as td:
+            ob.append_lines(os.path.join(td, "decisions_19700101.jsonl"), rows)
+            for known, want in ((True, [[], [], [], [self.A]]), (False, [[], [self.A], [], [self.A]])):
+                q, got = self.pilot(), []
+                if known:
+                    q.recall(ob.read_back(td, 360.0), 360.0)
+                for k in range(6, 10):                                                                     # 6분: 아직 값이 없다 · 7분: 켜져 있다 · 8분: 꺼졌다 · 9분: 다시 켜졌다
+                    rows = self.ran(q, [101.0], signal=lambda _: (self.A, self.B) if k != 8 else (self.B,), first=k)
+                    got.append([m for m, _ in q.last_cands if m == self.A])
+                    if k == 6:
+                        self.assertEqual([(r["m"], r.get("late"), r.get("late4"), "value30" in r) for r in rows], [(self.A,) + (("after", "after") if known else (None, None)) + (False,), (self.B, None, None, False)])
+                self.assertEqual(got, want)
+
+    def test_two_restarts_in_a_row(self):
+        """다시 띄운 지 30분이 안 돼(값을 못 내는 동안) 또 띄웠다. 그 사이의 급등도, 그 전부터 거르던 신호도 안다."""
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "decisions_19700101.jsonl")
+            ob.append_lines(path, self.ran(self.pilot(), [100.0, 104.0, 101.0], signal=lambda k: (self.A,)))      # 1분에 뛰었고, 2분에는 식었지만 신호가 그대로다
+            q = self.pilot(window_sec=1800)
+            q.recall(ob.read_back(td, 180.0), 180.0)
+            rows = self.ran(q, [101.0] * 6 + [106.0] * 6, first=3)                                        # 값은 하나도 못 냈다. 9분에 또 뛰었다
+            self.assertEqual([(r["t"] // 60, r["m"], r.get("late"), r["bb"], "value30" in r) for r in rows],
+                             [(k, m, "after" if m == self.A else None, 100.0 if m == self.B else 101.0 if k < 9 else 106.0, False) for k in (3, 6, 9, 12) for m in (self.A, self.B)])
+            ob.append_lines(path, rows)
+            r = self.pilot()
+            self.assertEqual((r.recall(ob.read_back(td, 900.0), 900.0), r.late), (2, {self.A: "after"}))
+            self.assertEqual(list(r.series[self.A].mt), [0.0, 60.0, 120.0, 180.0, 360.0, 540.0, 720.0])
+            self.assertAlmostEqual(r.series[self.A].surge(), 100 * (106.05 / 100.05 - 1))
+
+    def test_four_hours_are_only_written_down(self):
+        """90분 전에 뛰어 그대로 머문 종목: 네 시간으로 재면 급등한 뒤지만 규칙은 한 시간이라 산다. 표시만 다르게 남는다."""
+        def known():
+            p = self.pilot()
+            for k in range(90):
+                p.series[self.A].mark(60.0 * k, 100.05 if k < 5 else 104.05)
+            self.ran(p, [104.0], first=90)
+            return p
+        p = known()
+        rows = self.ran(p, [104.0, 104.0, 100.5, 100.5, 100.5], signal=lambda k: (self.A, self.B) if k in (0, 2, 4) else (), first=91)
+        self.assertEqual([(r["t"] // 60, r.get("late"), r.get("late4")) for r in rows if r["m"] == self.A], [(91, None, "surge"), (92, None, None), (93, None, None), (94, None, None), (95, None, None)])
+        self.assertEqual(([m for m, _ in p.last_cands], p.last_skips, p.late, p.late4), ([self.A, self.B], [], {}, {}))
+        p, got = known(), []
+        for k, a in ((91, 104.0), (92, 101.0)):                                                            # 신호가 켜진 채로 내려왔다
+            self.ran(p, [a], signal=lambda _: (self.A, self.B), first=k)
+            got.append((p.late, dict(p.late4), p.last_skips, self.A in dict(p.last_cands)))
+        self.assertEqual(got, [({}, {self.A: "surge"}, [], True), ({}, {self.A: "after"}, [], True)])
+
+    def test_reading_back_takes_only_what_it_needs(self):
+        day = 1798329600.0                                                                                 # 2026-12-27 00:00 UTC
+        row = lambda t, m="KRW-AAA", **more: dict({"t": t, "m": m, "bb": 100.0, "ba": 102.0}, **more)
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(list(ob.read_back(td, day)), [])                                              # 처음 켰다: 파일이 없다
+            ob.append_lines(os.path.join(td, "decisions_20261226.jsonl"), [row(int(day) - 11000, late="after", late4="surge"), row(int(day) - 10800), row(int(day) - 60, value30=5.0)])
+            ob.append_lines(os.path.join(td, "decisions_20261227.jsonl"), [row(int(day), "KRW-BBB"), row(int(day) + 7200, late4="surge")])
+            ob.append_lines(os.path.join(td, "decisions_20261225.jsonl"), [row(int(day) - 60, "KRW-CCC")])
+            with open(os.path.join(td, "decisions_20261227.jsonl"), "a", encoding="utf-8") as f:
+                f.write('{"t": 1798336800, "m": "KRW-AAA", "bb"\n\n[]\n{"t": 1798336800, "m": "KRW-AAA"}\n{"t": 1798336800, "bb": 1, "ba": 1}\n{"t": 1798336800, "m": "KRW-AAA", "bb": null, "ba": 1}\n[1798336800, 1798336800]\n')
+                f.write(json.dumps(row(int(day) + 7260)) + "\n" + '{"t": 17983')                           # 쓰다 만 줄에서 끝났다
+            now = day + 3600.0
+            want = [(day - 10800, "KRW-AAA", 101.0, None, None), (day - 60, "KRW-AAA", 101.0, None, None), (day, "KRW-BBB", 101.0, None, None),
+                    (day + 7200, "KRW-AAA", 101.0, None, "surge"), (day + 7260, "KRW-AAA", 101.0, None, None)]
+            self.assertEqual(list(ob.read_back(td, now)), want)
+            self.assertEqual(list(ob.read_back(td, day + 7200, 3600)), want[3:])
+            p = self.pilot()
+            self.assertEqual((p.recall(ob.read_back(td, now), now), list(p.series[self.A].mt), list(p.series[self.B].mt), p.late4), (2, [day - 10800, day - 60], [day], {}))      # 앞날의 줄은 쓰지 않는다
+            self.assertEqual(self.pilot().recall([(1.0, "KRW-없다", 1.0, None, None)], 2.0), 0)
+            ob.append_lines(os.path.join(td, "decisions_20261228.jsonl"), [row(int(day) + 86400, late="surge"), row(int(day) + 86460, late4="after")])
+            self.assertEqual([x[3:] for x in ob.read_back(td, day + 86500, 600)], [("surge", "surge"), (None, "after")])      # 네 시간 표시를 적지 않던 판(12/27)의 줄은 한 시간 것으로 안다
 
     def test_the_mark_is_written_with_the_values(self):
         for limit in (3, 0):

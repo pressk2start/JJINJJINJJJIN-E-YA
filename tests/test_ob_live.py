@@ -1014,6 +1014,25 @@ class Turn(Base):
         self.assertEqual((self.sells(), tr.s["ghosts"], tr.s["turn"]["n"]), (["stop"], {}, 0))      # 예전 규칙과 같은 값에 팔렸다 — 견줄 것이 없다
         self.assertRegex(self.sent[-1], r"매도\(손절\) -2\.\d\d% -\d+원 \(수수료 뺀 값 · 꼭대기였으면 \+0\.80%\)")
 
+    def test_the_message_says_what_slipped_between_deciding_and_selling(self):
+        """2026-12-27 밤 HOLO: 50.5 에 사서 49.4 를 보고 팔기로 했는데 49.3 에 팔렸다. 그 한 칸(0.2%)이 어디에도 안 보였다(제3세션 12/28)."""
+        for fill, more in ((49.3, " · 팔기로 한 때의 값이면 -2.28%"), (49.4, ""), (49.5, " · 팔기로 한 때의 값이면 -2.28%")):
+            self.setUp()
+            tr = self.make()
+            self.buy(tr, ba=50.5)
+            self.go(tr, 1005.0, 49.5)
+            self.assertEqual(self.sells(), [])
+            self.ex.on_place = lambda _id: self.ex.px.update({"KRW-AAA": fill})                            # 보낸 뒤 팔리기 전에 값이 움직였다
+            self.go(tr, 1010.0, 49.4)
+            self.assertEqual(self.sells(), ["stop"])
+            net = 100 * (fill * 0.9995 / (50.5 * 1.0005) - 1)
+            self.assertIn("매도(손절) %+.2f%% %+.0f원 (수수료 뺀 값%s)\n" % (net, 100.05 * net, " · 꼭대기였으면 -2.08%" + more), self.sent[-1])
+            sell = [e for e in self.ledger() if e["ev"] == "sell"][-1]
+            self.assertEqual((sell["bb"], round(sell["avg"], 6), sell["slip_pct"]), (49.4, fill, round(100 * (fill / 49.4 - 1), 4)))
+        self.buy(tr, 2000.0)
+        tr.apply("x", {"m": "KRW-AAA", "side": "ask", "t": 2005.0, "info": {"why": "stop"}}, {"volume": tr.s["pos"]["KRW-AAA"]["qty"], "funds": 9800.0, "fee": 4.9}, 2006.0)
+        self.assertIn("원 (수수료 뺀 값)\n", self.sent[-1])                                                  # 팔기로 한 때의 값을 모르면 적지 않는다
+
     def test_a_stop_after_the_target_was_passed_is_compared_too(self):
         """목표를 지나 따라가다 한 번에 손절까지 떨어진 것: 예전 규칙이면 목표에서 팔렸다. 이 손해가 견줌에서 빠지면 새 규칙이 좋아 보인다."""
         tr = self.make()
