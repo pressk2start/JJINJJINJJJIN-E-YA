@@ -8,6 +8,7 @@
   들고   1초마다의 호가. 목표 · 손절에 닿은 순간과 실제로 판 순간의 차이, 5초 읽기가 놓친 목표, 꺾여서 판 것은 꼭대기에서 판 값까지
   팔기   판단 때 값 → 보낸 순간의 값 → 실제 체결가
   만약   산 뒤 목표 값에 지정가 매도를 걸어 뒀다면 / 매수 1호가에 걸어 60초를 기다렸다면 — 그 값을 '지나간' 체결이 있을 때만 됐다고 본다(줄 맨 뒤)
+         파는 법은 그대로 두고 5초 대신 1초마다 봤다면(quick) — 같은 산 값에서, 둘 다 판단한 때의 매수 1호가로 잰다. 견줄 것을 모으기만 한다(제3세션 12/27)
   가상   같은 신호의 그림자 장부(taker) 손익과의 차이
 
 4시간 동안 따라간 것마다(ob_paths.py — 산 것과 사지 못한 신호) 적는 것
@@ -46,6 +47,7 @@ DAYS_BACK = 2                                   # 체결을 이만큼 앞날까�
 KEEP_DAYS, MIN_FREE_MB = 30, 1000
 FLOW_FROM, FLOW_TO, FLOW_BIN = -1800, 14400, 5  # 체결 모으기: 산 때부터 센 초의 처음과 끝, 한 칸의 길이
 FLOW_GAP, FLOW_PAGES, FLOW_KEEP = 0.5, 400, 90  # 한 쪽마다 쉬는 초(업비트는 1초에 10번까지 준다), 많아야 몇 쪽, 며칠 두나
+LOOK_SEC = 0.8                                  # quick: 앞에 본 것과 이만큼은 떨어진 호가만 쓴다(주문 직후에는 0.3초마다 읽는다)
 NEAR_KEEP = 600                                 # 직전 조건에서 벗어난 종목도 이만큼은 더 읽는다
 TOL = 1e-9
 DONE = ("done", "rejected", "absent")
@@ -164,6 +166,49 @@ def measure(tr, buy, sells, shadow=None):
     return out
 
 
+def strength(lines):
+    """ob_paths 가 적은 한 매매의 줄들 → (산 때, [(산 때부터 센 초, 사는 신호가 켜져 있었나), …]). 값을 못 낸 분은 없다(그동안은 앞의 것이 이어진다). 머리 줄이 없으면 None."""
+    t0, sec, out = None, 0.0, []
+    for line in lines:
+        try:
+            x = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(x, list):
+            sec = x[0]
+        elif "head" in x:
+            t0 = x["head"]["t"]
+            out += [(x["head"]["t_on"], True)] if x["head"].get("t_on") is not None else []
+        elif len(x.get("v", ())) > 1:
+            out.append((x["v"][0], bool(x["v"][1])))
+        elif "restart" in x:                                         # 다시 띄운 프로그램은 앞의 힘을 모른다
+            out.append((sec, False))
+    return None if t0 is None else (t0, out)
+
+
+def quick(tr, buy, sells, power):
+    """파는 법은 그대로 두고 1초마다 봤다면 → {'sec', 'why', 'net': 그때의 값에 판 순이익 %, 'slow': 실제로 판단한 값에 판 순이익 %}. 못 내면 None.
+    power = strength() 의 답(힘이 붙어 있던 때). 실제로 판 뒤에도 걸리지 않으면 2분 뒤의 값으로 친다(why = 'open')."""
+    x, sent = tr.get("x"), tr["orders"].get(tr["id"], {}).get("t_send")
+    if not (x and sent and power and sells and sells[0].get("bb")) or tr.get("partial"):
+        return None
+    entry, paid, (t0, turns) = buy["funds"] / buy["qty"], (buy["funds"] + buy["fee"]) / buy["qty"], power
+    last, i, on, top, t_top, got = sent + (buy.get("latency_sec") or 0), 0, None, 0.0, 0.0, None
+    for s in tr["snaps"]:
+        if s[0] - last < LOOK_SEC:
+            continue
+        last, sec, bb = s[0], s[0] - t0, s[2][0][0]
+        while i < len(turns) and turns[i][0] <= sec:
+            on, i = turns[i][0] if turns[i][1] else None, i + 1
+        if bb > top:
+            top, t_top = bb, sec
+        why = ob.exit_reason(bb, entry, sec, x, top, sec - t_top, on is not None and sec - on <= ob.STRONG_SEC)
+        got = {"sec": round(sec, 1), "why": why or "open", "net": round(100 * (bb * (1 - FEE) / paid - 1), 4), "slow": round(100 * (sells[0]["bb"] * (1 - FEE) / paid - 1), 4)}
+        if why:
+            break
+    return got
+
+
 def shadow_pair(rows, m, t):
     """그림자(taker) 장부에서 같은 읽기에 산 것 → {'pnl','why'} 또는 None."""
     on = False
@@ -227,6 +272,12 @@ def report(rows, fails):
         if bl:
             lines.append("  매수 1호가에 걸어 60초: %d건 중 %d건 체결" % (len(bl), sum(1 for r in bl if r["bid_limit"]["filled"])))
             show("체결됐을 때 아끼는 값", lambda r: r["bid_limit"]["saves"] if r["bid_limit"]["filled"] else None, src=bl)
+        qs = [r for r in done if r.get("quick")]
+        if qs:
+            more = [r["quick"]["net"] - r["quick"]["slow"] for r in qs]
+            show("파는 법은 그대로 두고 1초마다 봤다면", lambda r: r["quick"]["net"], src=qs)
+            show("그 건들을 5초마다 본 지금", lambda r: r["quick"]["slow"], src=qs)
+            lines.append("  1초마다 본 쪽이 비싸게 판 것 %d건 · 싸게 판 것 %d건" % (sum(d > 0 for d in more), sum(d < 0 for d in more)))
     lines.append("■ 탈 난 것: " + (", ".join("%s %d" % kv for kv in sorted(fails.items())) or "없음"))
     return "\n".join(lines)
 
@@ -448,6 +499,17 @@ class Probe(object):
                     json.dump({"id": j["id"], "m": j["m"], "t": j["t"], "full": j["full"], "bin_sec": FLOW_BIN, "bins": [[k] + [round(v) for v in b] for k, b in sorted(j["bins"].items())]}, f)
 
     # ---------------------------------------------------------------- 마무리
+    def power(self, oid):
+        """ob_paths 가 적고 있는(4시간이 지났으면 눌러 담은) 그 매매의 파일에서 힘이 붙어 있던 때를 읽는다. 없으면 None."""
+        folder = self.live / "paths"
+        path = folder / "open" / (oid + ".jsonl")
+        if not path.exists():
+            path = next((folder / "raw").glob("*/%s.jsonl.gz" % oid), None)
+        if path is None:
+            return None
+        with (gzip.open if path.suffix == ".gz" else open)(path, "rt", encoding="utf-8") as f:
+            return strength(f)
+
     def finish(self, tr, now):
         ledger = read_jsonl(self.live / "ledger_live.jsonl")
         buy = next((e for e in ledger if e.get("ev") == "buy" and e.get("id") == tr["id"]), None)
@@ -459,6 +521,8 @@ class Probe(object):
             nxt = next((e["t"] for e in ledger if e.get("ev") == "buy" and e.get("m") == tr["m"] and e["t"] > buy["t"]), 1e18)
             sells = [e for e in ledger if e.get("ev") == "sell" and e.get("m") == tr["m"] and buy["t"] < e["t"] < nxt]
             row = measure(tr, buy, sells, shadow_pair(read_jsonl(self.live / (ob.LEDGER_FMT % "taker")), tr["m"], buy["t"]))
+            more = quick(tr, buy, sells, self.power(tr["id"]))
+            row.update({"quick": more} if more else {})
         self.out.mkdir(parents=True, exist_ok=True)
         if shutil.disk_usage(self.out).free >= MIN_FREE_MB * 1e6:
             day = self.out / "raw" / ob.utc_day(row["t"]).replace("-", "")

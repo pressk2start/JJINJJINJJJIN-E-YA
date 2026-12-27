@@ -35,10 +35,12 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
      위의 '거래 많음' 과 호가 점수도 직전 30분의 값이다.
      surge_pct 를 켜면 **급등을 뒤늦게 타지 않는다**: 직전 한 시간 안에, 15분 사이에 그만큼(3%) 넘게 뛰었고 지금도 뛰기 전보다 그만큼 넘게 위인 종목은
        신호가 켜져도 새로 사지 않는다(사용자 12/27 "처음부터 사서 떨어질 확률을 낮춰야지", "급등하는 걸 뒤늦게 타는 건 나도 반대"). 천천히 오르는 종목은 얼마나
-       올랐든 거르지 않는다("한 시간 전보다 2% 올랐다고 안 사는 건 아닌 것 같아" — 그렇게 만들었다가 켜기 전에 버렸다). 내려와서 3% 안이 되면 바로 산다.
+       올랐든 거르지 않는다("한 시간 전보다 2% 올랐다고 안 사는 건 아닌 것 같아" — 그렇게 만들었다가 켜기 전에 버렸다). 3% 안으로 내려왔어도 급등하던
+       때의 신호 그대로면 사지 않는다: 한 번 꺼졌다가 새로 켜져야 산다. 그러지 않으면 +5 → +4 → +3 → +2.9% 로 떨어지는 도중에 산다(제3세션 12/27 이 찾았다).
        근거: 1년치 1분봉에서 15분 저점보다 3% 뛴 분에 사면 한 시간 뒤 −0.39 ± 0.12%, 6시간 뒤 −1.23 ± 0.31% 다(5% 는 −0.97 / −2.32, 2% 는 −0.21 / −0.64, 아무 때나
        −0.01 / −0.10. rise_path_1y). 많이 뛴 뒤일수록 나쁘다. 우리 신호로 잰 것은 아니다 — 그래서 거른 신호도 4시간씩 따라가 적고(ob_paths) 아침마다 견준다.
-       직전 조건에 맞고 거래가 많은 때의 6% 가 걸린다(2026-12-27 까지 사흘, 개수만 셌다). 켜기 전의 급등은 모른다(켠 뒤 30분은 어차피 사지 않는다).
+       직전 조건에 맞고 거래가 많은 때의 6% 가 급등한 뒤다(2026-12-27 까지 사흘, 개수만 셌다). 켜기 전의 급등은 모른다(켠 뒤 30분은 어차피 사지 않는다).
+       끄더라도(0) SURGE_PCT 로 재어 표시는 한다(late) — 사든 거르든 ob_paths 가 그 표시로 갈라 견준다.
        직전 조건과 힘(아래)에는 넣지 않는다: 들고 있는 것을 파는 법은 그대로다.
      나오는 법: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
      수수료는 양쪽 fee(0.05%)씩. 닿았는지는 poll_sec 간격으로만 본다.
@@ -145,6 +147,7 @@ NO_FIT_SEC = 10800                 # 직전 조건에 맞는 종목이 이만큼
 HALF = 1800                        # 고가 · 저가를 모아 두는 칸의 길이(초)
 FIT = ("value24", "range", "spread30")   # 직전 조건의 이름(맨 위 4)
 SURGE_SEC, AFTER_SEC = 900, 3600   # 급등 = 이만큼의 시간 안에 뛴 것. 시작한 지 이만큼까지는 뒤늦게 타는 것으로 본다(surge_pct)
+SURGE_PCT = 3.0                    # surge_pct 가 0 이어도 기록에는 이 값으로 표시한다
 ROW_EVERY = 3                      # 직전 조건에 맞지 않은 종목의 값은 이만큼의 분마다 적는다(평소를 내는 데 쓴다. 전 종목을 1분마다 적으면 하루 90MB 다)
 SAMPLE = struct.Struct("<8d?")     # 표본 하나. 실수 여덟 개를 따로 두면 전 종목에 25MB 를 더 쓴다(서버 메모리가 416MB 다)
 GONE_SEC = 60                      # 업비트에 없는 종목으로 확인되면 이만큼은 다시 묻지 않는다
@@ -399,6 +402,7 @@ class Pilot:
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
         self.last_skips = []                                                # 그 분의 신호 가운데 급등한 뒤라 거른 것(실주문에는 넘기지 않는다. 기록하는 ob_paths 만 본다)
         self.t_on, self.t_from = {}, {}                                     # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 그 시각}, {그 종목: 이어서 켜져 있는 것의 처음}
+        self.late = {}                                                      # {지금 켜져 있는 신호가 급등한 뒤의 것인 종목: 'surge' 아직 그 위 · 'after' 내려왔지만 신호가 그때 그대로}
         self.near, self.t_near = [], None                                   # 마지막 분에 직전 조건에 맞은 종목(점수 · 거래 많음은 빼고), 하나라도 있던 마지막 때
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
@@ -569,12 +573,16 @@ class Pilot:
                 self.t_on[m] = now
                 self.t_from.setdefault(m, now)
                 if m in live:
-                    late = 0 < p["surge_pct"] <= self.series[m].surge() + 100 * TOL
-                    (skips if late else cands).append((sc["score"], m, sc))
-            else:
+                    if self.series[m].surge() + 100 * TOL >= (p["surge_pct"] or SURGE_PCT):
+                        self.late[m] = "surge"
+                    elif m in self.late:
+                        self.late[m] = "after"
+                    (skips if p["surge_pct"] and m in self.late else cands).append((sc["score"], m, sc))
+            else:                                                           # 신호가 꺼졌다 → 다음에 켜지는 것은 새 신호다
                 self.t_from.pop(m, None)
+                self.late.pop(m, None)
             if ok or every:
-                row = {"t": int(now), "m": m}
+                row = dict({"t": int(now), "m": m}, **({"late": self.late[m]} if m in self.late else {}))
                 row.update({k: float("%.7g" % f[k]) for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum")}, bb=f["bb"], ba=f["ba"])
                 rows.append(dict(row, **sc) if ok else row)
         s["near"] = self.near if known else None                            # 탐지기(ob_probe)가 미리 읽어 둘 종목 · --status. None = 아직 값을 못 낸다(켠 뒤 30분)

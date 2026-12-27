@@ -369,7 +369,7 @@ class Check(unittest.TestCase):
 
     def test_it_says_when_nothing_new_is_bought(self):
         for pilot, want in (({}, "새로 사지 않는 때: 호가 차이가 0.5% 넘을 때"),
-                            ({"surge_pct": 3, "max_spread_pct": 0.3}, "새로 사지 않는 때: 호가 차이가 0.3% 넘을 때 · 15분 사이에 3% 넘게 뛰고 아직 그 위일 때(한 시간 동안)")):
+                            ({"surge_pct": 3, "max_spread_pct": 0.3}, "새로 사지 않는 때: 호가 차이가 0.3% 넘을 때 · 15분 사이에 3% 넘게 뛰고 아직 그 위일 때(한 시간 동안. 내려왔어도 그때의 신호가 꺼졌다 다시 켜지기 전까지)")):
             self.cfg["pilot"] = pilot
             self.write()
             self.assertIn(want, self.run_check()[2])
