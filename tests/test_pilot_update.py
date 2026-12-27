@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""새 판 올리기 버튼(pilot-update.yml): 사람이 누를 때만, main 의 그 커밋만 올리고, 공개되는 기록에 계좌 · 손익을 남기지 않는다.
+"""새 판 올리기 버튼(pilot-update.yml): 사람이 누를 때만, 지금 main 의 판만 올리고, 공개되는 기록에 계좌 · 손익을 남기지 않는다.
 서버에서 돌 글을 그대로 꺼내 가짜 curl · 가짜 폴더로 돌려 본다. start_live.sh 자체는 tests/test_start_live.py 가 본다."""
 import os
 import subprocess
@@ -16,6 +16,7 @@ from test_deploy_manual import code_lines, triggers  # noqa: E402
 SRC = (ROOT / ".github" / "workflows" / "pilot-update.yml").read_text(encoding="utf-8")
 SIZE = (ROOT / ".github" / "workflows" / "pilot-size.yml").read_text(encoding="utf-8")
 SCRIPT = textwrap.dedent(SRC.split("          script: |\n", 1)[1])
+FIND = textwrap.dedent(SRC.split("        id: main\n        run: |\n", 1)[1].split("      - name:", 1)[0])
 SHA = "ab" * 20
 START = """echo "· 새 매수를 막았다(STOP)"
 echo "$1" > "$HOME_DIR/asked"
@@ -44,11 +45,37 @@ class Button(unittest.TestCase):
             self.assertIn(part, SRC)
             self.assertIn(part, SIZE)
         self.assertNotIn("${{", SCRIPT)
-        self.assertIn("SHA: ${{ github.sha }}", SRC)                          # 화면에 보이는 main 의 그 커밋
 
     def test_it_never_touches_the_other_bot_or_the_keys(self):
         for word in ("bot.py", ".env", "upbit-bot", "journalctl", "git ", "rm -rf"):
             self.assertNotIn(word, SCRIPT)
+
+
+class WhichVersion(unittest.TestCase):
+    """목록의 지난 실행을 '다시 실행'하면 github.sha 는 그때의 커밋이다. 그것을 쓰지 않고 누른 때의 main 을 읽어 올린다."""
+
+    def find(self, says, code=0):
+        with tempfile.TemporaryDirectory() as d:
+            git = Path(d) / "git"
+            git.write_text('#!/bin/bash\necho "$@" > "%s/asked"\nprintf %%b "%s"\nexit %d\n' % (d, says, code), encoding="utf-8")
+            git.chmod(0o755)
+            r = subprocess.run(["bash", "-e", "-c", FIND], capture_output=True, text=True, timeout=60, env=dict(
+                os.environ, PATH="%s:%s" % (d, os.environ["PATH"]), GITHUB_REPOSITORY="some/repo", GITHUB_OUTPUT=d + "/out", GITHUB_SHA="cd" * 20))
+            out = Path(d) / "out"
+            return r.returncode, r.stdout, out.read_text() if out.exists() else "", (Path(d) / "asked").read_text().strip()
+
+    def test_it_takes_what_main_is_now_not_the_commit_of_the_old_run(self):
+        self.assertEqual(self.find(SHA + "\\trefs/heads/main\\n"), (0, "올리는 판 abababab\n", "sha=%s\n" % SHA, "ls-remote https://github.com/some/repo refs/heads/main"))
+        self.assertIn("SHA: ${{ steps.main.outputs.sha }}", SRC)
+        self.assertNotIn("github.sha", "\n".join(code_lines(SRC)))
+        self.assertLess(SRC.index("id: main"), SRC.index("ssh-action@"))
+
+    def test_without_a_number_the_server_is_never_reached(self):
+        for says, code in (("", 0), ("", 128), ("not-a-number\\trefs/heads/main\\n", 0), (SHA[:12] + "\\trefs/heads/main\\n", 0), (SHA + "\\ta\\n" + SHA + "\\tb\\n", 0)):
+            got = self.find(says, code)
+            self.assertEqual(got[:3], (1, "::error::지금 main 의 판을 읽지 못했다 (서버는 그대로다)\n", ""), (says, code))
+        for word in ("continue-on-error", "always()", "failure()"):               # 앞 단계가 실패하면 서버 단계는 돌지 않는다
+            self.assertNotIn(word, SRC)
 
 
 class OnTheServer(unittest.TestCase):

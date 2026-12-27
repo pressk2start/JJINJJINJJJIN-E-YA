@@ -3,8 +3,9 @@ name: 실매매 새 판 올리기
 # 호가 실매매(ob-pilot-live)를 지금 main 의 코드로 바꿔 켜는 버튼 (사용자 12/26 "다 되면 병합도 해줘", "배포도").
 # 서버 열쇠가 없는 PC · 폰에서도 되게, 금액 버튼(pilot-size.yml)과 같은 저장된 열쇠를 쓴다. "서버 열쇠는 배포 버튼만 쓴다"(고문 11/12)의
 # 두 번째 예외다(사용자 12/26 "배포버튼허락"). 회사 PC 에서 치던 한 줄과 하는 일이 같다:
-# 이 커밋의 scalp/pilot/start_live.sh 를 서버에서 돌린다 — 점검을 통과해야만 바꿔 끼우고, 새 판이 켜지지 않으면 옛 판으로 되돌린다.
+# 지금 main 의 scalp/pilot/start_live.sh 를 서버에서 돌린다 — 점검을 통과해야만 바꿔 끼우고, 새 판이 켜지지 않으면 옛 판으로 되돌린다.
 #   · 사람이 누를 때만 돈다. merge · 푸시 · 예약으로는 서버에 접속하지 않는다.
+#   · 목록의 지난 실행을 '다시 실행'해도 그때의 판이 아니라 지금 main 의 판을 올린다 (12/27: 지난 줄이 같이 눌려 새 판이 옛 판으로 덮였다).
 #   · 금액 · 손실 한도 · 장부는 그대로 이어지고, 들고 있는 것은 새 판이 이어서 판다. bot.py · 녹화 · 키는 건드리지 않는다.
 #   · 켠 뒤 30분은 호가를 새로 모으느라 사지 않는다. 도중에 연결이 끊겨도 서버에서는 끝까지 돈다(setsid).
 # 이 기록은 공개된다 — 계좌 · 손익 · 들고 있는 것이 든 줄은 찍지 않는다. 전체는 서버의 ob_pilot_state/start_live.log 에 남는다.
@@ -28,10 +29,17 @@ jobs:
         run: |
           echo "::error::이 워크플로는 main 에서만 실행한다 (지금: $GITHUB_REF)"
           exit 1
-      - name: 새 판 올리기 (${{ github.sha }})
+      - name: 지금 main 의 판 찾기
+        id: main
+        run: |
+          SHA=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::지금 main 의 판을 읽지 못했다 (서버는 그대로다)"; exit 1; }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "올리는 판 ${SHA:0:8}"
+      - name: 새 판 올리기 (${{ steps.main.outputs.sha }})
         uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262   # v1.0.3 — 서버 열쇠를 건네는 곳이라 이름표가 아니라 번호로 고정한다
         env:
-          SHA: ${{ github.sha }}
+          SHA: ${{ steps.main.outputs.sha }}
         with:
           host: ${{ secrets.LIGHTSAIL_HOST }}
           username: ubuntu
