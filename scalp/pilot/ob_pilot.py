@@ -48,7 +48,8 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
      UTC 하루 max_entries_per_day(10)번, 열린 금액의 합 ≤ budget_krw(10만 원).
      그날(UTC, 09:00 KST 에 바뀜) 손익이 −daily_loss_cap_krw(1천 원) 이하면 그날은 새로 들어가지 않고,
      누적 손익이 −loss_cap_krw(5천 원) 이하면 멈춘다(--reset-halt 로만 푼다). 열린 것은 어느 경우에도 끝까지 나온다.
-     첫 30건 뒤 운영 오류가 없으면 고문 점검을 거쳐 동시 3 · 누적 3만 원으로 올리는 안이다(설정 파일의 pilot 로 바꾼다).
+     손실 한도 둘은 0 이면 없는 것이다. 지금은 없다 — 사용자 12/27 "한도 걍 없애자"(start_live.sh 가 0 으로 적는다). 하루 횟수도 200 까지로 넓혔다:
+     사는 것을 막으려는 것이 아니라, 프로그램이 고장 나 끝없이 사고파는 것을 막는 값이다(12/26 밤 ~ 27 아침에 열한 시간 동안 36번이었다).
   6) 모든 들어감 · 걸기 · 나옴 줄에 설정 파일의 version 을 찍는다(ver). 바꾸기 전후의 성과를 버전으로 가른다.
 
 설정 파일 (OB_PILOT_CONFIG, 기본 ~/ob_pilot_state/score.json — 저장소 밖. 녹화에서 낸 값이라 저장소에 올리지 않는다)
@@ -108,8 +109,8 @@ MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-V
 DEFAULTS = {
     "order_krw": 10000,            # 한 번에 사는 금액(사용자 12/17)
     "max_open": 1,                 # 동시에 여는 수(걸어 둔 것 포함). 사용자 12/18: 첫 단계는 1
-    "loss_cap_krw": 5000,          # 누적 손익이 −이 값 이하면 멈춘다. 사용자 12/18: 첫 단계는 5천 원
-    "daily_loss_cap_krw": 1000,    # 그날(UTC) 손익이 −이 값 이하면 그날은 새로 들어가지 않는다. 사용자 12/18
+    "loss_cap_krw": 5000,          # 누적 손익이 −이 값 이하면 멈춘다. 0 = 없음. 사용자 12/18: 첫 단계는 5천 원
+    "daily_loss_cap_krw": 1000,    # 그날(UTC) 손익이 −이 값 이하면 그날은 새로 들어가지 않는다. 0 = 없음. 사용자 12/18
     "budget_krw": 100000,          # 열린 것 · 걸어 둔 것의 금액 합의 상한(시험 자금). 사용자 12/18
     "max_entries_per_day": 10,     # UTC 하루의 들어가기 · 걸기 횟수. 사용자 12/18
     "target": 0.01, "stop": 0.01,  # 들어간 값 대비
@@ -127,8 +128,7 @@ DEFAULTS = {
 }
 MIN_ORDER_KRW = 5000               # 업비트 최소 주문 금액. −stop 뒤에도 이 위여야 팔 수 있다
 TOL = 1e-9                         # 문턱 비교의 상대 여유: 1.1 × 1.01 = 1.1110000000000002 같은 소수 오차로 정확히 닿은 것을 놓치지 않게(연구의 #656 과 같은 고침)
-HARD_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 설정 파일로도 넘을 수 없는 값.
-            "budget_krw": 100000, "max_entries_per_day": 60}                                         # 사용자가 정한 둘째 단계(동시 3 · 누적 3만 원)까지만. 넘기려면 코드를 고친다
+HARD_MAX = {"order_krw": 10000, "max_open": 3, "budget_krw": 100000, "max_entries_per_day": 200}     # 설정 파일로도 넘을 수 없는 값. 넘기려면 코드를 고친다
 WHY = {"target": "목표", "stop": "손절", "time": "시간", "turn": "꺾임", "fade": "식음"}                  # 나온 까닭(식음 = 12/26 밤까지의 규칙)
 STRONG_SEC = 300                   # 값을 못 내도 이만큼은 앞의 판단(힘이 붙어 있다)을 이어 쓴다: 현재가를 한 번 못 읽은 것 때문에 팔지 않게
 NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 못 내면 알린다(그동안 그 종목은 사지 않는다)
@@ -311,15 +311,15 @@ def check_config(cfg):
             raise ValueError("pilot 의 %s: 숫자여야 한다(%r)" % (k, p[k]))
     for k, cap in HARD_MAX.items():
         if p[k] > cap:
-            raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(사용자가 정한 둘째 단계까지만 — 넘기려면 코드를 고친다)" % (k, p[k], cap))
+            raise ValueError("%s=%s 는 넘을 수 없는 값 %s 보다 크다(넘기려면 코드를 고친다)" % (k, p[k], cap))
     if p["order_krw"] * (1 - p["stop"]) * (1 - 0.02) < MIN_ORDER_KRW:      # 손절 값에서 2% 더 밀려도 최소 주문 금액 위
         raise ValueError("order_krw 가 작다: 손절 뒤에 최소 주문 금액(%d원) 아래로 내려갈 수 있다" % MIN_ORDER_KRW)
     if p["fade_sec"] < 0 or not 2 * p["fee"] < p["fade_min"] <= 0.02 or not 0 < p["fade_gap"] <= 0.02:      # 0.3% 를 0.3 으로 적으면 꺾여도 팔지 않는다
         raise ValueError("fade_sec 은 0 이상, fade_min 은 양쪽 수수료(%g) ~ 0.02, fade_gap 은 0 ~ 0.02 여야 한다(비율이다: 0.3%% = 0.003)" % (2 * p["fee"]))
     if p["max_spread_pct"] <= 0:
         raise ValueError("max_spread_pct 는 0 보다 커야 한다")
-    if p["daily_loss_cap_krw"] <= 0 or p["loss_cap_krw"] <= 0:
-        raise ValueError("daily_loss_cap_krw · loss_cap_krw 는 0 보다 커야 한다")
+    if p["daily_loss_cap_krw"] < 0 or p["loss_cap_krw"] < 0:
+        raise ValueError("daily_loss_cap_krw · loss_cap_krw 는 0 이상이어야 한다(0 = 한도 없음)")
     if p["budget_krw"] < p["order_krw"]:
         raise ValueError("budget_krw 가 order_krw 보다 작다: 한 번도 들어갈 수 없다")
     if p["max_open"] < 1 or p["poll_sec"] <= 0 or p["window_sec"] <= 0:
@@ -371,6 +371,8 @@ class Pilot:
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
         self.s.setdefault("day_halted", "")
         self.s.setdefault("cum_base", 0.0)
+        if params["loss_cap_krw"] == 0:                                     # 누적 한도를 없앴다 → 그 한도로 멈춰 있던 것을 푼다
+            self.s["halted"] = False
         self.markets = list(markets)
         for m in sorted(set(self.s["open"]) | set(self.s["pending"])):       # 종목 목록이 바뀌어도 열린 것 · 걸어 둔 것은 끝까지 본다
             if m not in self.markets:
@@ -469,10 +471,10 @@ class Pilot:
             s["stats"]["exits"] += 1
             ev.append({"ev": "exit", "m": m, "t": now, "style": pos["style"], "why": why, "px_in": pos["entry"], "px_out": bb, "top": pos["top"], "pnl_krw": round(pnl, 2),
                        "pnl_pct": round(100 * pnl / cost, 4), "hold_sec": round(now - pos["t_in"], 1), "sig": pos["sig"], "ver": pos.get("ver", "")})
-            if s["day_pnl"] <= -p["daily_loss_cap_krw"] and s["day_halted"] != s["day"]:
+            if self.over_day_cap() and s["day_halted"] != s["day"]:
                 s["day_halted"] = s["day"]
                 ev.append({"ev": "day_halt", "t": now, "day": s["day"], "day_pnl": round(s["day_pnl"], 2)})
-            if not s["halted"] and s["cum_pnl"] - s["cum_base"] <= -p["loss_cap_krw"]:
+            if not s["halted"] and 0 < p["loss_cap_krw"] <= s["cum_base"] - s["cum_pnl"]:
                 s["halted"] = True
                 ev.append({"ev": "halt", "t": now, "cum_pnl": round(s["cum_pnl"], 2)})
             if s["pending"] and not self.can_hold_orders():                  # 한도에 닿은 바로 그 읽기에서 걸어 둔 것을 거둔다
@@ -491,9 +493,13 @@ class Pilot:
         if day != self.s["day"]:
             self.s["day"], self.s["day_entries"], self.s["day_pnl"] = day, 0, 0.0
 
+    def over_day_cap(self):
+        """그날 손익이 한도에 닿았나. 한도 0 = 없음."""
+        return 0 < self.p["daily_loss_cap_krw"] <= -self.s["day_pnl"]
+
     def can_hold_orders(self):
         """걸어 둔 주문을 그대로 둬도 되나 — 멈춤 · 그날 손실 한도에 닿지 않았을 때만."""
-        return not (self.s["halted"] or self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"])
+        return not (self.s["halted"] or self.over_day_cap())
 
     def cancel_pending(self, now, live, ev, why):
         for m in sorted(self.s["pending"]):
@@ -506,7 +512,7 @@ class Pilot:
         """새로 들어가도 되나 — 멈춤 · 그날 손실 한도 · 동시 수 · 시험 자금 · 하루 횟수."""
         p, s = self.p, self.s
         n_open = len(s["open"]) + len(s["pending"])
-        return not (s["halted"] or s["day_pnl"] <= -p["daily_loss_cap_krw"] or n_open >= p["max_open"]
+        return not (s["halted"] or self.over_day_cap() or n_open >= p["max_open"]
                     or (n_open + 1) * p["order_krw"] > p["budget_krw"] or s["day_entries"] >= p["max_entries_per_day"])
 
     # 분마다의 판단
@@ -736,7 +742,7 @@ def main(argv=None):
                 print("[ob_pilot] 그림자 %s 멈춤을 풀었다(누적 손익 %+.0f원은 그대로)." % (b, states[b]["cum_pnl"]), flush=True)
             if live_exists:
                 import ob_live
-                print("[ob_pilot] 실주문 멈춤을 풀었다. 지금까지 %+.0f원, 여기서 %d원 더 잃으면 다시 멈춘다." % (ob_live.reset_halt(state_dir), params["loss_cap_krw"]), flush=True)
+                print("[ob_pilot] 실주문 멈춤을 풀었다. 지금까지 %+.0f원, %s." % (ob_live.reset_halt(state_dir), "여기서 %d원 더 잃으면 다시 멈춘다" % params["loss_cap_krw"] if params["loss_cap_krw"] else "손실 한도는 없다"), flush=True)
             return 0
         if a.forget_live:
             import ob_live
@@ -779,7 +785,7 @@ def main(argv=None):
         for p in pilots.values():
             p.series = lead.series                                       # 같은 읽기의 표본이라 한 벌만 둔다(전 종목이면 메모리가 40MB 준다)
         print("[ob_pilot] %s · 종목 %s (점수 설정 %d — 없는 종목은 값만 적는다) · %d초마다 · 한 번 %d원 · 동시 %d · 하루 %d번 · "
-              "하루 손실 한도 %d원 · 누적 손실 한도 %d원 · 시험 자금 %d원 · 설정 %s" % (
+              "하루 손실 한도 %d원 · 누적 손실 한도 %d원(0 = 없음) · 시험 자금 %d원 · 설정 %s" % (
                   "실주문(LIVE) + 그림자" if trader else "그림자(주문 없음)", "원화 전부" if cfg.get("fit") else len(markets), len(scored), params["poll_sec"], params["order_krw"], params["max_open"], params["max_entries_per_day"],
                   params["daily_loss_cap_krw"], params["loss_cap_krw"], params["budget_krw"], label() or "없음"), flush=True)
         stop = {"now": False}
