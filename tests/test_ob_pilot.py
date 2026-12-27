@@ -196,6 +196,9 @@ class Config(unittest.TestCase):
                     {"pilot": {"fade_gap": 0}},                                                            # 꼭대기에 닿자마자 팔게 된다
                     {"pilot": {"fade_gap": 0.3}}, {"pilot": {"fade_min": 0.2}},                            # 0.3% 를 0.3 으로 적었다 → 꺾여도 팔지 않게 된다
                     {"pilot": {"fade_gap": float("nan")}},
+                    {"pilot": {"surge_pct": -1}},
+                    {"pilot": {"surge_pct": 0.03}},                                                        # 3% 를 0.03 으로 적었다 → 거의 아무것도 사지 않게 된다
+                    {"pilot": {"surge_pct": "3"}}, {"pilot": {"surge_pct": True}}, {"pilot": {"surge_pct": 101}},
                     {"fit": {"value": 1e9}},                                                               # 모르는 조건을 조용히 지나치지 않는다
                     {"fit": {"range": 0}},
                     {"fit": {"value24": float("nan")}},
@@ -714,6 +717,172 @@ class Recent(unittest.TestCase):
             for x in (p, q):
                 ev, rows = self.poll(x, self.MID + 5 * i, dict.fromkeys(ms, 2e9), signal=i == 12)
         self.assertEqual((len(p.series["KRW-AAA"].q), len(q.last_cands), q.last_cands == p.last_cands), (13, 2, True))
+
+
+class Surged(unittest.TestCase):
+    """급등을 뒤늦게 타지 않는다: 15분 사이에 3% 넘게 뛰고 아직 그 위에 있는 종목은 한 시간 동안 새로 사지 않는다(사용자 12/27). 천천히 오른 것은 산다."""
+    A, B = "KRW-AAA", "KRW-BBB"
+
+    def series(self, mids):
+        """mids = [(분, 값)…] — 1분의 첫 읽기마다의 1호가 가운데."""
+        s = ob.Series(100)
+        for t, v in mids:
+            s.add(60.0 * t + 3, (1, 1, 1, 1, v - 0.5, v + 0.5), 1.0)
+        return s
+
+    def test_what_is_left_of_a_surge(self):
+        self.assertEqual((ob.Series(100).surge(), ob.Series(100).rise()), (None, None))
+        jump = [(t, 1000.0 if t < 30 else 1050.0) for t in range(200)]
+        for upto, mids, want in ((29, jump, 0.0), (30, jump, 5.0), (89, jump, 5.0), (90, jump, 0.0),                      # 뛰기 바로 앞 값에서 한 시간까지
+                                 (40, jump[:36] + [(36, 1030.0)], 3.0), (40, jump[:36] + [(36, 990.0)], 0.0),              # 내려온 만큼은 뺀다
+                                 (80, [(t, 1000.0 * 1.001 ** t) for t in range(80)], 100 * (1.001 ** 15 - 1)),             # 80분에 +8% 를 천천히: 15분어치만
+                                 (50, [(0, 1000.0), (16, 1060.0)], 0.0), (50, [(0, 1000.0), (15, 1060.0)], 6.0),           # 15분 안에 뛴 것만
+                                 (50, [(0, 1000.0), (5, 1040.0), (10, 1060.0), (50, 1070.0)], 6.0),                        # 그 뒤 천천히 더 오른 것은 급등에 넣지 않는다
+                                 (50, [(0, 1100.0), (10, 1000.0), (24, 1010.0), (50, 1040.0)], 1.0),                       # 떨어지기 전의 높은 값은 급등이 아니다
+                                 (65, [(0, 1000.0), (10, 1050.0), (65, 1050.0)], 0.0)):                                    # 한 시간보다 앞에서 시작한 것은 잊는다
+            self.assertAlmostEqual(self.series([x for x in mids if x[0] <= upto]).surge(), want, places=9)
+
+    def test_the_memory_is_one_hour_whatever_is_read(self):
+        s = ob.Series(100)                                                                                 # 표본은 100초치만 두어도 한 시간 전의 값을 안다
+        mid = lambda t: 1000.0 + (t % 700) / 7.0 + t / 100.0
+        for t in range(3, 3 * 3600, 5):
+            s.add(float(t), (1, 1, 1, 1, mid(t) - 0.5, mid(t) + 0.5), 1.0)
+            if t % 60 == 3:                                                                                # 판단하는 때(그 분의 첫 읽기)
+                self.assertAlmostEqual(s.rise(), 100 * (mid(t) / mid(max(3, t - 3600)) - 1), places=9)
+                ago = range(max(3, t - 3600), t + 1, 60)
+                self.assertAlmostEqual(s.surge(), 100 * max(min(mid(t), mid(b)) / mid(a) - 1 for a in ago for b in ago if a <= b <= a + 900), places=9)
+            self.assertLessEqual(len(s.mids), 61)
+        s.add(3 * 3600 + 5400.0, (1, 1, 1, 1, 1999.5, 2000.5), 1.0)                                        # 한 시간 반 동안 못 읽었다: 그 사이에 언제 뛰었는지 모른다 → 급등으로 치지 않는다
+        self.assertEqual((len(s.mids), s.surge(), s.rise() > 60), (2, 0.0, True))
+
+    def pilot(self, limit=3, fit=None, **over):
+        ms = [self.A, self.B]
+        return ob.Pilot(dict(PARAMS, surge_pct=limit, **over), {m: MC for m in ms}, ms, style="taker", fit=fit)
+
+    def poll(self, p, t, a, b=100.0, signal=(), acc=0.0):
+        """a · b = 두 종목의 매수 1호가(호가 차이 0.1). 신호는 분마다 더 세진다: 한 창(1분) 앞의 신호와 견주어도 켜지게."""
+        k = 2.0 ** (t // 60)
+        return p.on_poll(t, {m: quote(bb, bb + 0.1, *((10.0 * k, 10.0 / k) if m in signal else (10.0, 10.0)), trade_price=bb, acc=acc + 5000.0 * (m in signal), value24=2e9)
+                             for m, bb in ((self.A, a), (self.B, b))})
+
+    def go(self, p, rises, off=()):
+        """처음 1분은 100.05(가운데)에 머물고, 그 뒤 1분마다 A 가 그보다 rises 만큼(%) 위에 있다. 두 종목 다 신호가 켜져 있다(off = A 의 신호가 꺼진 분들) → 분마다 (살 것, 거른 것, 산 것). A 의 표시는 marks 에."""
+        out, acc, self.marks = [], 0.0, []
+        for t in range(0, 60, 5):
+            self.poll(p, float(t), 100.0)
+        for k, up in enumerate(rises):
+            acc += 5000.0
+            ev, _ = self.poll(p, 60.0 * (k + 1), 100.05 * (1 + up / 100.0) - 0.05, signal=(self.B,) if k in off else (self.A, self.B), acc=acc)
+            out.append(([m[4:] for m, _ in p.last_cands], [m[4:] for m, _ in p.last_skips], [e["m"][4:] for e in ev if e["ev"] == "entry"]))
+            self.marks.append(p.late.get(self.A))
+            for i in range(1, 12):
+                self.poll(p, 60.0 * (k + 1) + 5 * i, 100.05 * (1 + up / 100.0) - 0.05, acc=acc + 5000.0)
+        return out
+
+    def test_the_edge_and_the_way_back(self):
+        both = ["AAA", "BBB"]
+        self.assertEqual(self.go(self.pilot(), [3.0, 2.99, 2.99], off=(1,)), [(["BBB"], ["AAA"], ["BBB"]), (["BBB"], [], []), (both, [], ["AAA"])])      # 3% 안에서 신호가 새로 켜지면 바로 산다
+        self.assertEqual(self.go(self.pilot(), [2.99]), [(both, [], both)])
+        self.assertEqual(self.go(self.pilot(0), [9.0]), [(both, [], both)])                                                  # 0 = 보지 않는다
+        self.assertEqual(self.go(self.pilot(5), [4.9, 5.0]), [(both, [], both), (["BBB"], ["AAA"], [])])
+        self.assertEqual(self.go(self.pilot(), [-5.0, -5.0, -1.0]), [(both, [], both), (both, [], []), (["BBB"], ["AAA"], [])])      # 꺼졌다 되튄 것도 15분 저점에서 잰다
+
+    def test_it_is_not_bought_on_the_way_down(self):
+        """제3세션 12/27: +5 → +4 → +3 → +2.9% 로 떨어지는 동안 신호가 내내 켜져 있으면, 3% 안에 들어왔다고 사지 않는다. 꺼졌다 켜져야 새 신호다."""
+        down, tags, both = [5.0, 4.0, 3.0, 2.9, 1.0, 1.0, 1.0], ["surge"] * 3 + ["after"] * 2 + [None] * 2, ["AAA", "BBB"]
+        got = self.go(self.pilot(), down, off=(5,))
+        self.assertEqual([(cands, skips) for cands, skips, _new in got], [(["BBB"], ["AAA"])] * 5 + [(["BBB"], []), (both, [])])
+        self.assertEqual((["AAA" in new for _c, _s, new in got], self.marks), ([False] * 6 + [True], tags))
+        got = self.go(self.pilot(0), down, off=(5,))                                                                         # 거르지 않을 때는 사되, 같은 표시를 남긴다
+        self.assertEqual(([(cands, skips) for cands, skips, _new in got], got[0][2], self.marks), ([(both, [])] * 5 + [(["BBB"], []), (both, [])], both, tags))
+        self.go(self.pilot(), [3.5, 1.0, 4.5])                                                                               # 신호가 켜진 채로 내려왔다가 다시 뛰면 다시 급등이다
+        self.assertEqual(self.marks, ["surge", "after", "surge"])
+        self.go(self.pilot(), [2.9, 1.0])                                                                                    # 급등한 적이 없으면 표시가 없다
+        self.assertEqual(self.marks, [None, None])
+
+    def test_a_minute_without_a_value_does_not_make_the_signal_new(self):
+        p, real = self.pilot(), ob.Series.features
+        blind = lambda s, now, *a: None if s is p.series[self.A] and now == 120.0 else real(s, now, *a)
+        with mock.patch.object(ob.Series, "features", blind):
+            got = self.go(p, [3.5, 2.0, 2.0])
+        self.assertEqual(([["AAA" in xs for xs in x[:2]] for x in got], self.marks), ([[False, True], [False, False], [False, True]], ["surge", "surge", "after"]))
+
+    def test_the_mark_is_written_with_the_values(self):
+        for limit in (3, 0):
+            p, rows = self.pilot(limit), []
+            for t in range(0, 60, 5):
+                self.poll(p, float(t), 100.0)
+            for t, a in ((60.0, 104.0), (120.0, 101.0)):
+                rows += self.poll(p, t, a, signal=(self.A, self.B), acc=5000.0 * t / 60)[1]
+                for i in range(1, 12):
+                    self.poll(p, t + 5 * i, a, acc=5000.0 * t / 60 + 5000.0)
+            self.assertEqual([(r["t"], r["m"], r.get("late")) for r in rows], [(60, self.A, "surge"), (60, self.B, None), (120, self.A, "after"), (120, self.B, None)])
+
+    def test_a_slow_climb_is_bought(self):
+        """1분에 +0.19% 씩 오른다: 한 시간이면 +11% 지만 15분에는 +2.9% 다."""
+        p, acc = self.pilot(), 0.0
+        for k in range(63):
+            on = (self.A,) if k in (0, 62) else ()
+            acc += 5000.0
+            self.poll(p, 60.0 * k, 100.0 * 1.0019 ** k, signal=on, acc=acc)
+            for i in range(1, 12):
+                self.poll(p, 60.0 * k + 5 * i, 100.0 * 1.0019 ** k, acc=acc)
+        self.assertEqual(([m for m, _ in p.last_cands], [m for m, _ in p.last_skips]), ([self.A], []))
+        self.assertGreater(p.series[self.A].rise(), 11)
+        self.assertLess(p.series[self.A].surge(), 3)
+
+    def test_the_skipped_are_in_the_same_order_as_the_bought(self):
+        for jump, name in ((4.0, "last_skips"), (0.0, "last_cands")):
+            p = self.pilot()
+            for t in range(0, 60, 5):
+                self.poll(p, float(t), 100.0)
+            p.on_poll(60.0, {m: quote(100.0 + jump, 100.1 + jump, 10.0 * k, 10.0 / k, trade_price=100.0, acc=5000.0, value24=2e9) for m, k in ((self.A, 2.0), (self.B, 4.0))})
+            got = getattr(p, name)
+            self.assertEqual(([m for m, _ in got], got[0][1]["score"] > got[1][1]["score"], len(p.last_skips) + len(p.last_cands)), ([self.B, self.A], True, 2))
+
+    def test_strength_and_the_list_of_coins_do_not_see_it(self):
+        """거르는 것은 새로 사는 일뿐이다: 힘(꺾이면 팔기) · 직전 조건에 맞는 종목 · 적는 줄은 규칙이 없을 때와 같다."""
+        seen = []
+        for limit in (3, 0):
+            p = self.pilot(limit, fit={"value24": 1e9})
+            self.go(p, [3.5])
+            seen.append((p.near, p.s["near"], p.t_on, p.t_from, p.strong(60.0)))
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(seen[0], ([self.A, self.B], [self.A, self.B], {self.A: 60.0, self.B: 60.0}, {self.A: 60.0, self.B: 60.0}, {self.A, self.B}))
+
+    def test_what_is_held_is_sold_the_same_way(self):
+        """산 뒤에 3% 넘게 뛰었다: 신호가 켜져 있는 동안 두고, 꺼진 뒤 꺾이면 판다 — 규칙이 있든 없든 같은 때 같은 값에."""
+        got = []
+        for limit in (3, 0):
+            p, ev = self.pilot(limit, fade_sec=600, hold_sec=14400, stop=0.02, max_open=1), []
+            for t in range(0, 60, 5):
+                self.poll(p, float(t), 100.0)
+            acc = 0.0
+            for k in range(1, 9):                                                                          # 1분에 사서 분마다 +0.6%, 신호는 7분째까지. 8분째에 0.4% 내린다
+                acc += 5000.0
+                bb = 100.0 + 0.6 * (k - 1) if k < 8 else 103.2
+                for i in range(12):
+                    ev += self.poll(p, 60.0 * k + 5 * i, bb, signal=(self.A,) if k < 8 and i == 0 else (), acc=acc)[0]
+            got.append([(e["ev"], e["m"], e["t"], e.get("why"), e.get("px_out")) for e in ev])
+        self.assertEqual(got[0], got[1])
+        self.assertEqual(got[0], [("entry", self.A, 60.0, None, None), ("exit", self.A, 485.0, "turn", 103.2)])      # 그림자는 팔지 먼저 보고 그 분의 신호를 낸다 → 한 번 뒤
+
+    def test_both_books_follow_it_and_the_time_a_signal_has_been_on(self):
+        p, q = self.pilot(), self.pilot()
+        q.style, q.series = "maker", p.series
+        for t in range(0, 60, 5):
+            for x in (p, q):
+                self.poll(x, float(t), 100.0)
+        acc = 0.0
+        for k, (sig, want) in enumerate((((self.A, self.B), {self.A: 60.0, self.B: 60.0}), ((self.A,), {self.A: 60.0}), ((), {}), ((self.A,), {self.A: 240.0}))):
+            acc += 5000.0
+            t = 60.0 * (k + 1)
+            for x in (p, q):
+                self.poll(x, t, 103.2, signal=sig, acc=acc)
+                self.assertEqual((x.t_from, [m for m, _ in x.last_skips], self.A in x.s["open"] or self.A in x.s["pending"]), (want, [self.A] if self.A in sig else [], False))
+            for i in range(1, 12):
+                for x in (p, q):
+                    self.poll(x, t + 5 * i, 103.2, acc=acc + 5000.0)
 
 
 class Program(unittest.TestCase):

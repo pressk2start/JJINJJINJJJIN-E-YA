@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """ob_probe(실매매 탐지기) 검사 — 진짜 ob_live 와 가짜 거래소를 함께 돌려: 보낸 순간을 잡는가, 새는 곳을 맞게 나누는가,
 지정가 셈이 엄한가, 못 산 주문도 적는가, 주문을 낼 길이 없는가, 시세를 너무 많이 물으면 쉬는가."""
+import contextlib
 import gzip
+import io
 import json
 import os
 import queue
+import random
 import sys
 import tempfile
 import time
@@ -115,6 +118,85 @@ class Measure(unittest.TestCase):
         self.assertIsNone(pb.shadow_pair(rows, M, 1300.0))
 
 
+class EverySecond(unittest.TestCase):
+    """파는 법은 그대로 두고 1초마다 봤다면(quick). 산 값은 100.3, 낸 돈은 100.35, 주문은 1000.4초에 나가 1000.8초에 알았다."""
+    X = {"target": 0.02, "stop": 0.02, "hold_sec": 14400, "fade_sec": 600, "fade_min": 0.002, "fade_gap": 0.003}
+    BUY = Measure.BUY
+
+    def go(self, px, power=(1000.0, []), every=1.0, first=1001.6, bb=101.5, **over):
+        tr = dict({"id": "b1", "x": self.X, "orders": {"b1": {"t_send": 1000.4}}, "snaps": [book(round(first + every * i, 3), p, p + 0.1) for i, p in enumerate(px)]}, **over)
+        return pb.quick(tr, self.BUY, [{"bb": bb}] if bb else [], power)
+
+    def net(self, bb):
+        return round(100 * (bb * 0.9995 / 100.35 - 1), 4)
+
+    def test_the_top_is_sold_sooner(self):
+        path = [100.4] * 8 + [103.0, 102.8, 102.6, 101.5, 101.5]                                  # 5초마다 본 쪽은 101.5 에 팔았다
+        self.assertEqual(self.go(path), {"sec": 11.6, "why": "turn", "net": self.net(102.6), "slow": self.net(101.5)})
+        self.assertEqual(self.go(path, (1000.0, [(0.0, True)])), {"sec": 13.6, "why": "open", "net": self.net(101.5), "slow": self.net(101.5)})      # 신호가 켜져 있었으면 두었다 → 끝까지 걸리지 않았다: 마지막 값
+        self.assertEqual(self.go(path, (1000.0, [(0.0, True), (12.0, False)]))["sec"], 12.6)      # 꺼진 분부터
+        self.assertEqual(self.go([98.2, 98.0], bb=97.5), {"sec": 1.6, "why": "stop", "net": self.net(98.2), "slow": self.net(97.5)})
+        slow = self.go([100.4] * 8 + [103.0] + [102.6] * 330, (1000.0, [(0.0, True)]))            # 그 뒤로 값을 못 냈다: 힘은 5분까지만 이어진다
+        self.assertEqual((slow["sec"], slow["why"]), (300.6, "turn"))
+        still = self.go([101.0] * 700, first=1002.0)                                                            # 꼭대기 그대로 10분: 같은 값에 다시 닿아도 처음 닿은 때부터 센다
+        self.assertEqual((still["sec"], still["why"]), (602.0, "turn"))
+
+    def test_what_is_looked_at(self):
+        path = [100.4, 103.0, 100.4, 100.4, 102.0, 100.4, 100.4] + [100.4] * 9                    # 0.3초마다 읽은 때: 셋에 하나만 본다 → 103 은 못 본다
+        self.assertEqual(self.go(path, every=0.3), {"sec": 6.1, "why": "open", "net": self.net(100.4), "slow": self.net(101.5)})
+        self.assertEqual(self.go([90.0] * 4 + [100.4], first=999.5, every=0.6)["why"], "open")    # 산 것을 알기 전(1000.8초)과 바로 뒤(1001.3초)의 호가는 보지 않는다
+
+    def test_it_is_left_out_when_it_cannot_be_told(self):
+        path = [100.4, 103.0, 101.0]
+        self.assertIsNotNone(self.go(path))
+        for more in (dict(power=None), dict(bb=None), dict(partial=True), dict(x=None), dict(orders={}), dict(orders={"b1": {"t_send": None}}), dict(snaps=[])):
+            self.assertIsNone(self.go(path, **more), more)
+
+    def test_the_strength_is_read_from_the_path_file(self):
+        lines = ['{"head": {"t": 1000.0, "t_on": -40.0}}', '{"cuts": [1, 2, 3]}', "[-5.0, 100.0, 100.1]", '{"v": [19.0, 1, 1, 5, 0.9, 0.5, 0.5, 0.5], "mk": null}', '{"v": [79.0], "mk": null}',
+                 '{"v": [139.0, 0, 1, 5], "mk": null}', "[150.0, 100.0, 100.1]", "", '{"restart": 1}', '{"sell": {"t": 1160.0}}', '{"v": [199', '{"v": [259.0, 1, 1, 5], "mk": null}']
+        self.assertEqual(pb.strength(lines), (1000.0, [(-40.0, True), (19.0, True), (139.0, False), (150.0, False), (259.0, True)]))
+        self.assertEqual((pb.strength(['{"head": {"t": 7.0, "t_on": null}}']), pb.strength(lines[1:]), pb.strength([])), ((7.0, []), None, None))
+
+    def test_it_sells_exactly_when_the_live_program_would_if_it_looked_every_second(self):
+        """진짜 ob_live 를 1초마다 돌려 판 때 · 까닭 · 값과 맞춘다. 힘은 1분마다 켜졌다 꺼졌다 하고, 값을 못 낸 분도 있다."""
+        r, seen = random.Random(5), {}
+        for n in range(60):
+            with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()), mock.patch.object(os, "fsync", lambda fd: None):
+                ex, x = FakeEx(), dict(self.X, stop=0.006, hold_sec=r.choice((90, 700)), fade_sec=r.choice((60, 300)))
+                live = ol.LiveTrader(dict(PARAMS, **x), ex, td, notify=lambda t: True, bot_pids=lambda: [], sleep=lambda s: None, version="v")
+                px, turns, snaps, on, now = 100.0, [], [], None, 1000.0
+                ex.px[M] = 100.1
+                live.step(now, quotes(M, 100.0, 100.1), [(M, SC)])
+                pos = dict(live.s["pos"][M])
+                lines = [json.dumps({"head": {"t": now, "t_on": r.choice((None, 0.0))}})]
+                on = json.loads(lines[0])["head"]["t_on"]
+                on = None if on is None else now
+                while live.s["pos"] and now < 1900:
+                    now += 1.0
+                    px = round(px * (1 + r.gauss(0, 0.05) / 100), 2)
+                    if now % 60 == 30:
+                        got = r.random()
+                        lines.append(json.dumps({"v": [now - 1000.0] + ([] if got < 0.2 else [int(got < 0.5), 1, 5])}))
+                        on = on if got < 0.2 else now if got < 0.5 else None
+                    snaps.append(book(now, px, px + 0.1))
+                    ex.px[M] = px
+                    live.step(now, quotes(M, px, px + 0.1), None, {M} if on is not None and now - on <= ob.STRONG_SEC else set())
+                buy, sell = [e for e in pb.read_jsonl(os.path.join(td, ol.LEDGER_NAME)) if e["ev"] in ("buy", "sell")]
+                tr = {"id": buy["id"], "x": pos["x"], "orders": {buy["id"]: {"t_send": 1000.0}}, "snaps": snaps + [book(now + 1, 1.0, 1.1)]}
+                got = pb.quick(tr, dict(buy, latency_sec=0.0), [sell], pb.strength(lines))
+                self.assertEqual((got["sec"], got["why"], got["net"]), (sell["hold_sec"], sell["why"], got["slow"]), n)
+                seen[got["why"]] = seen.get(got["why"], 0) + 1
+        self.assertTrue(min(seen.get(k, 0) for k in ("turn", "stop", "time")) >= 5, seen)
+
+    def test_it_is_in_the_report(self):
+        row = lambda net, slow, **more: dict({"closed": True, "real": 0.1, "buy": {"after": {}, "drift": None, "impact": None, "spread": None, "wait_send": None, "top_krw": None},
+                                              "sell": {"after": {}, "drift": None, "impact": None, "spread": None, "wait_send": None, "top_krw": None}, "quick": {"net": net, "slow": slow}}, **more)
+        text = pb.report([row(1.0, 0.5), row(0.7, 0.4), row(0.2, 0.4), row(0.3, 0.3), row(9.0, 9.0, quick=None)], {})
+        self.assertIn("  파는 법은 그대로 두고 1초마다 봤다면 +0.550% (4건)\n  그 건들을 5초마다 본 지금 +0.400% (4건)\n  1초마다 본 쪽이 비싸게 판 것 2건 · 싸게 판 것 1건\n", text)
+        self.assertNotIn("1초마다", pb.report([row(9.0, 9.0, quick=None)], {}))
+
+
 class WithTheRealTrader(unittest.TestCase):
     """진짜 ob_live 가 쓰는 파일을 진짜 순서로 읽는다."""
 
@@ -186,6 +268,28 @@ class WithTheRealTrader(unittest.TestCase):
         text = pb.report([r], pb.count_fails(led))
         for want in ("끝난 매매 1건", "실제 %+.3f%%" % r["real"], "탈 난 것: 없음"):
             self.assertIn(want, text)
+
+    def test_every_second_is_added_when_the_path_is_there(self):
+        """ob_paths 가 적고 있는 파일(open)이나 눌러 담은 것(raw)이 있을 때만 quick 이 붙는다. 다른 값은 그대로다."""
+        rows = {}
+        for where in (None, "open", "raw/20260101"):
+            self.step(100.0, 100.1, 100.1, [(M, SC)])
+            oid = self.probe.trades[0]["id"]
+            if where:
+                folder = self.live / "paths" / where
+                folder.mkdir(parents=True)
+                with (open if where == "open" else gzip.open)(folder / (oid + (".jsonl" if where == "open" else ".jsonl.gz")), "wt", encoding="utf-8") as f:
+                    f.write(json.dumps({"head": {"t": self.placed_at, "t_on": None}}) + "\n")
+            for tr in self.probe.trades:
+                tr["snaps"] = [s for s in tr["snaps"] if s[0] <= time.time()]
+            self.probe.trades[0]["snaps"].append(book(time.time() + 1.0, 101.9, 102.0))                 # 그사이 1초 호가: +1% 위에 닿았다
+            self.step(101.7, 101.8, 101.6)
+            rows[where] = self.finish()[-1]
+        self.assertNotIn("quick", rows[None])
+        for where in ("open", "raw/20260101"):
+            q = rows[where]["quick"]
+            self.assertEqual((q["why"], q["net"], q["slow"]), ("target", round(100 * (101.9 * 0.9995 / (100.1 * 1.0005) - 1), 4), round(100 * (101.7 * 0.9995 / (100.1 * 1.0005) - 1), 4)))
+            self.assertEqual(set(rows[where]) - {"quick"}, set(rows[None]))
 
     def test_a_refused_buy_is_written_with_its_reason(self):
         self.ex.fail = "reject"

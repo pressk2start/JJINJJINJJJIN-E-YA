@@ -33,12 +33,22 @@ OB_PILOT_MODE=LIVE 일 때만 그 파일을 불러 쓴다(그림자만 쓸 때�
        range     직전 hold_sec 의 고가 ÷ 저가 − 1 (%) 이 이 값 이상 — 목표나 손절까지 갈 만큼 움직이고 있나. 어느 쪽으로 움직였는지는 보지 않는다.
        spread30  직전 window_sec 의 호가 차이(%)의 가운데값이 이 값 이하 — 살 때마다 반드시 내는 비용이다.
      위의 '거래 많음' 과 호가 점수도 직전 30분의 값이다.
+     surge_pct 를 켜면 **급등을 뒤늦게 타지 않는다**: 직전 한 시간 안에, 15분 사이에 그만큼(3%) 넘게 뛰었고 지금도 뛰기 전보다 그만큼 넘게 위인 종목은
+       신호가 켜져도 새로 사지 않는다(사용자 12/27 "처음부터 사서 떨어질 확률을 낮춰야지", "급등하는 걸 뒤늦게 타는 건 나도 반대"). 천천히 오르는 종목은 얼마나
+       올랐든 거르지 않는다("한 시간 전보다 2% 올랐다고 안 사는 건 아닌 것 같아" — 그렇게 만들었다가 켜기 전에 버렸다). 3% 안으로 내려왔어도 급등하던
+       때의 신호 그대로면 사지 않는다: 한 번 꺼졌다가 새로 켜져야 산다. 그러지 않으면 +5 → +4 → +3 → +2.9% 로 떨어지는 도중에 산다(제3세션 12/27 이 찾았다).
+       근거: 1년치 1분봉에서 15분 저점보다 3% 뛴 분에 사면 한 시간 뒤 −0.39 ± 0.12%, 6시간 뒤 −1.23 ± 0.31% 다(5% 는 −0.97 / −2.32, 2% 는 −0.21 / −0.64, 아무 때나
+       −0.01 / −0.10. rise_path_1y). 많이 뛴 뒤일수록 나쁘다. 우리 신호로 잰 것은 아니다 — 그래서 거른 신호도 4시간씩 따라가 적고(ob_paths) 아침마다 견준다.
+       직전 조건에 맞고 거래가 많은 때의 6% 가 급등한 뒤다(2026-12-27 까지 사흘, 개수만 셌다). 켜기 전의 급등은 모른다(켠 뒤 30분은 어차피 사지 않는다).
+       끄더라도(0) SURGE_PCT 로 재어 표시는 한다(late) — 사든 거르든 ob_paths 가 그 표시로 갈라 견준다.
+       직전 조건과 힘(아래)에는 넣지 않는다: 들고 있는 것을 파는 법은 그대로다.
      나오는 법: 매수 1호가가 들어간 값의 +target / −stop 에 닿거나 hold_sec 이 지나면 매수 1호가에 판다.
      수수료는 양쪽 fee(0.05%)씩. 닿았는지는 poll_sec 간격으로만 본다.
      fade_sec 을 켜면 +target 에서 파는 대신 **꼭대기를 따라가다 꺾이면 판다**(사용자 12/26 "올라가고 있다 꺾이면 팔고 … 꼭대기에서 최대한 팔도록",
      "가다가도 힘이 붙으면 놔둬야지 계속 체크해서"). 꼭대기 = 산 뒤의 최고 매수 1호가. 들어간 값보다 fade_min(0.2% = 양쪽 수수료 0.1% + 0.1%) 넘게 위이고 힘이 없을 때만:
        꼭대기에서 fade_gap(0.3%) 내려오면 판다. fade_sec(10분) 동안 새 고점이 없으면 내려오기 전에도 판다 — +(fade_min + fade_gap) 위에서만.
      힘 = 마지막 분의 판단에서 사는 신호가 켜져 있다. 지금 다시 골라도 살 종목이라, 팔면 곧바로 도로 사면서 왕복 비용만 낸다 — 그래서 둔다.
+     급등한 뒤라 새로는 사지 않는 때에도 힘은 신호만으로 본다(오르는 것을 끝까지 따라가려는 것이다).
      1분마다 다시 본다. 값을 못 낸 분은 마지막으로 낸 값을 STRONG_SEC(5분)까지 이어 쓰고, 그 뒤에는 힘이 없는 것으로 본다. −stop 과 hold_sec 은 힘과 상관없이 그대로다.
      판 뒤에는 쉬지 않고 다음 신호에 바로 산다(사용자 12/26 "그냥 팔면 판 시점에서 알아서 다시").
      가짜 시장 12가지(2026-12-26, 하루 종일 사고파는 모형)로 미리 안 것, 그 전 규칙 → 이 규칙: 이기는 비율 76% → 72%, 이길 때 +0.37% → +0.59%, 한 번 평균 −0.23% → −0.20%.
@@ -121,6 +131,7 @@ DEFAULTS = {
     "maker_wait_sec": 60,          # 걸어 둔 주문을 기다리는 시간
     "fee": 0.0005,                 # 한쪽 수수료
     "max_spread_pct": 0.5,         # 호가 차이(%)가 이보다 크면 들어가지 않는다
+    "surge_pct": 0,                # 15분 사이에 이만큼(%) 넘게 뛰고 아직 그 위에 있는 종목에는 한 시간 동안 새로 들어가지 않는다(맨 위 4). 0 = 보지 않는다
     "blind_ok": False,             # 실주문: 2026-12-24 ~ 2027-01-13 기존 10종목(급락 연구 검증 구간)에서도 사도 되나. 고문이 정한다(ob_live)
     "poll_sec": 5, "window_sec": 1800, "gap_tol_sec": 20,
     "depth_levels": 15, "top_levels": 5, "depth_unit": "size",
@@ -135,6 +146,8 @@ NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 �
 NO_FIT_SEC = 10800                 # 직전 조건에 맞는 종목이 이만큼 하나도 없으면 알린다
 HALF = 1800                        # 고가 · 저가를 모아 두는 칸의 길이(초)
 FIT = ("value24", "range", "spread30")   # 직전 조건의 이름(맨 위 4)
+SURGE_SEC, AFTER_SEC = 900, 3600   # 급등 = 이만큼의 시간 안에 뛴 것. 시작한 지 이만큼까지는 뒤늦게 타는 것으로 본다(surge_pct)
+SURGE_PCT = 3.0                    # surge_pct 가 0 이어도 기록에는 이 값으로 표시한다
 ROW_EVERY = 3                      # 직전 조건에 맞지 않은 종목의 값은 이만큼의 분마다 적는다(평소를 내는 데 쓴다. 전 종목을 1분마다 적으면 하루 90MB 다)
 SAMPLE = struct.Struct("<8d?")     # 표본 하나. 실수 여덟 개를 따로 두면 전 종목에 25MB 를 더 쓴다(서버 메모리가 416MB 다)
 GONE_SEC = 60                      # 업비트에 없는 종목으로 확인되면 이만큼은 다시 묻지 않는다
@@ -158,7 +171,7 @@ def book_sums(units, levels, top, unit):
 
 class Series:
     """한 종목의 표본들: (시각, 매수 합, 매도 합, 매수 top 합, 매도 top 합, 매수 1호가, 매도 1호가, 누적 거래대금). keep_sec 만큼만 둔다.
-    따로 직전 24시간 거래대금(업비트가 준 값)과 반시간마다의 고가 · 저가(하루치)를 둔다."""
+    따로 직전 24시간 거래대금(업비트가 준 값), 반시간마다의 고가 · 저가(하루치), 1분마다의 값(한 시간치)을 둔다."""
 
     def __init__(self, keep_sec):
         self.keep = keep_sec
@@ -167,6 +180,7 @@ class Series:
         self.last_acc = None
         self.last_day = None
         self.value24, self.hl = None, {}                                 # hl = {반시간 번호: (고가, 저가)}
+        self.mids = deque()                                              # (시각, 1호가의 가운데): 1분의 첫 읽기마다. 맨 앞 = 한 시간 전에 마지막으로 읽은 값
 
     def add(self, ts, sums, acc_value, trade_ts=None, px=None, value24=None):
         """acc_value = 현재가의 누적 거래대금(UTC 0시부터). None 이면 이번에는 못 읽은 것. trade_ts = 그 응답의 마지막 체결 시각(초).
@@ -180,6 +194,10 @@ class Series:
         if self.t_last == ts:
             return
         self.t_last = ts
+        if not self.mids or ts // 60 != self.mids[-1][0] // 60:
+            self.mids.append((ts, (sums[4] + sums[5]) / 2.0))
+            while len(self.mids) > 1 and self.mids[1][0] <= ts - AFTER_SEC:
+                self.mids.popleft()
         if value24 is not None:
             self.value24 = value24
         if px:
@@ -219,6 +237,21 @@ class Series:
         """직전 sec 의 고가 ÷ 저가 − 1 (%). 반시간 칸으로 세므로 실제 길이는 sec ~ sec + 30분이다. 모르면 0."""
         xs = [v for k, v in self.hl.items() if k >= int(now // HALF) - int(sec // HALF)]
         return 100.0 * (max(x[0] for x in xs) / min(x[1] for x in xs) - 1) if xs else 0.0
+
+    def rise(self):
+        """지금이 한 시간 전보다 몇 % 위인가(1분마다의 값으로). 켠 지 한 시간이 안 됐으면 켠 때보다. 기록에만 쓴다. 읽은 것이 없으면 None."""
+        return 100.0 * (self.mids[-1][1] / self.mids[0][1] - 1) if self.mids else None
+
+    def surge(self):
+        """직전 한 시간 안에 시작된 급등 가운데 지금도 남아 있는 폭(%, 1분마다의 값으로): 앞의 값마다 min(그 뒤 15분의 꼭대기, 지금) ÷ 그 값 − 1 을 내어 가장 큰 것.
+        5% 뛰었다가 3% 내려왔으면 2% 가 남은 것이다. 천천히 오른 것은 얼마나 올랐든 15분어치만 센다. 읽은 것이 없으면 None."""
+        if not self.mids:
+            return None
+        xs, (t, now), best = list(self.mids), self.mids[-1], 0.0
+        for i, (t0, v0) in enumerate(xs):
+            if t0 >= t - AFTER_SEC:
+                best = max(best, min(now, max(v for ts, v in xs[i:] if ts <= t0 + SURGE_SEC)) / v0 - 1)
+        return 100.0 * best
 
     def fits(self, now, window_sec, hold_sec, fit):
         """직전 조건(맨 위 4)에 맞나. fit 에 없는 조건은 보지 않고, 값을 아직 모르면 맞지 않는 것으로 본다."""
@@ -318,6 +351,8 @@ def check_config(cfg):
         raise ValueError("fade_sec 은 0 이상, fade_min 은 양쪽 수수료(%g) ~ 0.02, fade_gap 은 0 ~ 0.02 여야 한다(비율이다: 0.3%% = 0.003)" % (2 * p["fee"]))
     if p["max_spread_pct"] <= 0:
         raise ValueError("max_spread_pct 는 0 보다 커야 한다")
+    if p["surge_pct"] != 0 and not 1 <= p["surge_pct"] <= 100:             # 3% 를 0.03 으로 적으면 거의 아무것도 사지 않는다
+        raise ValueError("surge_pct 는 0(보지 않는다) 또는 1 ~ 100 이어야 한다(%로 적는다: 3% = 3)")
     if p["daily_loss_cap_krw"] < 0 or p["loss_cap_krw"] < 0:
         raise ValueError("daily_loss_cap_krw · loss_cap_krw 는 0 이상이어야 한다(0 = 한도 없음)")
     if p["budget_krw"] < p["order_krw"]:
@@ -365,7 +400,9 @@ class Pilot:
         self.mcfg, self.fit = market_cfg or {}, fit or {}
         self.ver = str(version)
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
-        self.t_on = {}                                                      # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 그 시각}
+        self.last_skips = []                                                # 그 분의 신호 가운데 급등한 뒤라 거른 것(실주문에는 넘기지 않는다. 기록하는 ob_paths 만 본다)
+        self.t_on, self.t_from = {}, {}                                     # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 그 시각}, {그 종목: 이어서 켜져 있는 것의 처음}
+        self.late = {}                                                      # {지금 켜져 있는 신호가 급등한 뒤의 것인 종목: 'surge' 아직 그 위 · 'after' 내려왔지만 신호가 그때 그대로}
         self.near, self.t_near = [], None                                   # 마지막 분에 직전 조건에 맞은 종목(점수 · 거래 많음은 빼고), 하나라도 있던 마지막 때
         self.s = state if state is not None else new_state()
         self.s.setdefault("day_pnl", 0.0)                                   # 옛 상태 파일(12/17)에는 없다
@@ -519,7 +556,7 @@ class Pilot:
     def decide(self, now, live, ev):
         p, s = self.p, self.s
         self.roll_day(now)
-        rows, cands, self.near, known, every = [], [], [], False, int(now // 60) % ROW_EVERY == 0
+        rows, cands, skips, self.near, known, every = [], [], [], [], False, int(now // 60) % ROW_EVERY == 0
         for m in self.markets:
             f = self.series[m].features(now, p["window_sec"], p["gap_tol_sec"])
             if f is None:
@@ -534,15 +571,25 @@ class Pilot:
             self.t_on.pop(m, None)
             if ok and sc["busy"] and sc["tier"] == 2:
                 self.t_on[m] = now
+                self.t_from.setdefault(m, now)
                 if m in live:
-                    cands.append((sc["score"], m, sc))
+                    if self.series[m].surge() + 100 * TOL >= (p["surge_pct"] or SURGE_PCT):
+                        self.late[m] = "surge"
+                    elif m in self.late:
+                        self.late[m] = "after"
+                    (skips if p["surge_pct"] and m in self.late else cands).append((sc["score"], m, sc))
+            else:                                                           # 신호가 꺼졌다 → 다음에 켜지는 것은 새 신호다
+                self.t_from.pop(m, None)
+                self.late.pop(m, None)
             if ok or every:
-                row = {"t": int(now), "m": m}
+                row = dict({"t": int(now), "m": m}, **({"late": self.late[m]} if m in self.late else {}))
                 row.update({k: float("%.7g" % f[k]) for k in ("bid_chg", "ask_chg", "share5", "value30", "bid_sum", "ask_sum")}, bb=f["bb"], ba=f["ba"])
                 rows.append(dict(row, **sc) if ok else row)
         s["near"] = self.near if known else None                            # 탐지기(ob_probe)가 미리 읽어 둘 종목 · --status. None = 아직 값을 못 낸다(켠 뒤 30분)
-        cands.sort(key=lambda c: (-c[0], c[1]))                             # 점수 높은 순, 같으면 이름 순
+        for xs in (cands, skips):
+            xs.sort(key=lambda c: (-c[0], c[1]))                            # 점수 높은 순, 같으면 이름 순
         self.last_cands = [(m, sc) for _score, m, sc in cands]              # 실주문은 그림자의 열린 것과 상관없이 같은 신호를 받는다
+        self.last_skips = [(m, sc) for _score, m, sc in skips]
         for _score, m, sc in cands:
             if m in s["open"] or m in s["pending"]:
                 continue
@@ -759,8 +806,8 @@ def main(argv=None):
         trader = None
 
         def label():
-            """장부에 남는 설정 이름. 파는 법이 다른 매매를 가를 수 있게 꺾이면 팔기를 켰으면 붙인다."""
-            return str(cfg.get("version", "")) + ("+turn" if params["fade_sec"] else "")
+            """장부에 남는 설정 이름. 사고파는 법이 다른 매매를 가를 수 있게 꺾이면 팔기 · 급등한 뒤 거르기를 켰으면 붙인다."""
+            return str(cfg.get("version", "")) + ("+turn" if params["fade_sec"] else "") + ("+surge%g" % params["surge_pct"] if params["surge_pct"] else "")
         if mode == "LIVE":
             import ob_live
             trader, why = ob_live.make_trader(params, state_dir, version=label())
@@ -848,7 +895,8 @@ def main(argv=None):
                 paths = ob_paths.Recorder(state_dir)
             except Exception as e:
                 trouble("산 뒤의 값을 따로 남기는 일을 시작하지 못했다 — 매매는 그대로다", e, time.time())
-            trader.startup(time.time(), " · 살 종목은 직전 거래로 그때그때(%d종목 가운데)" % len(cfg["markets"]) if cfg.get("fit") else "")
+            trader.startup(time.time(), (" · 살 종목은 직전 거래로 그때그때(%d종목 가운데)" % len(cfg["markets"]) if cfg.get("fit") else "")
+                           + (" · 15분에 %g%% 넘게 뛴 것은 뒤늦게 사지 않는다" % params["surge_pct"] if params["surge_pct"] else ""))
 
         def compared(now):
             """아침 글에 붙일 '다르게 팔았으면'. 탈이 나도 아침 글은 간다."""
