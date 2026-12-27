@@ -219,6 +219,37 @@ class Selling(Base):
         self.buy(tr3, t=200060.0)
         self.assertEqual(tr3.s["skips"].get("halted"), 1)
 
+    def test_without_loss_caps_no_loss_stops_the_buying(self):
+        """사용자 12/27 "한도 걍 없애자". 누적 한도로 이미 멈춘 상태를 이어받아도 풀리고, 크게 잃어도 다음 신호에 산다. 하루 횟수는 그대로 지킨다."""
+        ol.save_state_file(self.dir, dict(ol.new_state(), halted=True, cum_pnl=-50000.0, day="1970-01-01", day_pnl=-20000.0, day_halted="1970-01-01"))
+        tr = self.trader(loss_cap_krw=0, daily_loss_cap_krw=0, max_entries_per_day=3)
+        tr.s = ol.LiveTrader(tr.p, self.ex, self.dir, ol.load_state(self.dir)).s
+        self.assertFalse(tr.s["halted"])
+        for k in range(3):
+            self.ex.px["KRW-AAA"] = 100.0
+            self.buy(tr, t=1000.0 + 60 * k)
+            self.assertIn("KRW-AAA", tr.s["pos"])
+            self.ex.px["KRW-AAA"] = 60.0
+            tr.step(1005.0 + 60 * k, quotes(bb=60.0, ba=60.1), None)
+        self.assertEqual([e["ev"] for e in self.ledger() if e["ev"] != "sent"], ["buy", "sell"] * 3)
+        self.assertLess(tr.s["cum_pnl"], -61000.0)
+        self.assertFalse(any("한도" in x for x in self.sent))
+        self.assertFalse(tr.s["halted"])
+        self.buy(tr, t=1300.0)
+        self.assertEqual((tr.s["pos"], tr.s["skips"]), ({}, {"day_entries": 1}))
+
+    def test_one_cap_can_be_kept_without_the_other(self):
+        for caps, want in (((0, 150), "day_cap"), ((150, 0), "halted")):
+            tr = self.trader(loss_cap_krw=caps[0], daily_loss_cap_krw=caps[1])
+            tr.s = dict(ol.new_state(), day="1970-01-01")
+            for lost, got in ((149.99, (True, "")), (150.0, (False, want))):
+                tr.s.update(day_pnl=-lost, cum_pnl=-lost - 900.0, cum_base=-900.0)
+                self.assertEqual(tr.can_buy(1000.0, "KRW-AAA", quotes()), got)
+
+    def test_a_halt_is_released_only_by_a_setting_that_says_no_cap(self):
+        for params, want in (({}, True), (dict(PARAMS), True), (dict(PARAMS, daily_loss_cap_krw=0), True), (dict(PARAMS, loss_cap_krw=0), False)):
+            self.assertEqual(ol.LiveTrader(params, None, self.dir, dict(ol.new_state(), halted=True)).s["halted"], want)    # {} = 사람이 손으로 정리할 때(forget)
+
     def test_bot_running_blocks_buys_but_not_exits(self):
         tr = self.trader()
         self.buy(tr)
@@ -524,6 +555,11 @@ class Uncertain(Base):
         self.assertIn("KRW-AAA", tr2.s["pos"])
         self.assertEqual(tr2.s["orders"][oid]["status"], "done")
         self.assertTrue(any("실주문 시작" in x for x in self.sent))
+
+    def test_the_start_message_names_the_loss_caps_or_says_there_are_none(self):
+        for total, day, want in ((0, 0, "손실 한도 없음"), (5000, 1000, "그날 −1000원 멈춤 · 누적 −5000원 멈춤"), (0, 1000, "그날 −1000원 멈춤"), (5000, 0, "누적 −5000원 멈춤")):
+            self.trader(loss_cap_krw=total, daily_loss_cap_krw=day, max_entries_per_day=200).startup(1000.0)
+            self.assertIn(" · 하루 200번 · %s · 누적 +0원 · 열린 것 0" % want, self.sent[-1])
 
     def test_restart_warns_when_the_account_has_less_than_the_book(self):
         tr = self.trader()

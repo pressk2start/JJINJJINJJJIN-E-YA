@@ -14,6 +14,8 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   한 번 order_krw(1만 원)어치 시장가 매수, 동시 max_open(1), UTC 하루 max_entries_per_day(10)번(보낸 매수 주문 수),
   열린 금액 ≤ budget_krw(10만 원), 그날(UTC, 09:00 KST 에 바뀜) 실현 손익 ≤ −daily_loss_cap_krw(1천 원)이면 그날은 새로 사지 않음,
   누적 실현 손익 ≤ −loss_cap_krw(5천 원)이면 멈춤(--reset-halt 로만 푼다). 호가 차이가 max_spread_pct(0.5%)를 넘으면 사지 않음.
+  **손실 한도 둘은 0 이면 없는 것이다. 사용자가 12/27 에 없앴다("한도 걍 없애자") — start_live.sh 가 0 으로 적는다.** 그 한도로 이미 멈춰 있던 것도 그렇게 켜면 풀린다.
+  그 뒤로는 손실 때문에 저절로 멈추지 않는다. 멈추려면 STOP 파일을 만든다.
   손익은 실제 체결(체결 금액 · 낸 수수료)로만 센다. 나오는 법은 그림자와 같다: 매수 1호가가 체결 평균가의 +target / −stop 에 닿거나
   hold_sec 이 지나면 시장가로 판다. fade_sec 을 켜면 목표에서 파는 대신 꼭대기를 따라가다 꺾이면 판다(ob_pilot 맨 위 4).
 
@@ -29,7 +31,7 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   · 계좌에 그 코인이 이미 DUST_KRW(1,000원)어치 이상 있다 — 시범 것이 아닌 코인과 섞지 않는다
   · 원화가 모자라다
   · 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC 의 기존 10종목(급락 연구의 검증 구간) — 고문이 허락하면 설정 pilot.blind_ok = true
-  설정이 실주문 최대(LIVE_MAX: 1회 1만 원 · 동시 3 · 누적 3만 원 · 그날 1만 원 · 시험 자금 10만 원 · 하루 60번)를 넘으면 시작하지 않는다.
+  설정이 실주문 최대(LIVE_MAX: 1회 1만 원 · 동시 3 · 시험 자금 10만 원 · 하루 200번)를 넘으면 시작하지 않는다.
 
 주문 안전 (H3 실행기와 같은 원칙)
   · 주문마다 새 번호(identifier)를 쓰고, 보내기 '전에' 상태 파일에 적고 저장한다. 같은 주문을 다시 보내지 않는다.
@@ -43,7 +45,7 @@ r"""ob_live — ob_pilot 의 실주문 쪽. ob_pilot.py 가 OB_PILOT_MODE=LIVE �
   · 팔 수량은 장부 수량과 계좌의 팔 수 있는 수량 가운데 작은 것. 5,000원 아래면 팔지 못한다 → 알리고
     읽기마다 다시 확인한다(잠긴 수량이 풀리거나 값이 오르면 stuck 을 풀고 판다). 끝내 안 되면 사람이 앱에서 정리한 뒤
     --forget-live KRW-X --got 받은금액 으로 장부에서 뺀다. 받은 금액은 꼭 적는다(모르면 0). 받은 금액 − 넣은 돈을 적는 날 · 누적 손익에 더한다.
-    0 으로 적으면 넣은 돈이 모두 손실로 잡혀 한도에 걸리고, 새로 사지 않는다(고문 판정 12/22 ④ B 5).
+    0 으로 적으면 넣은 돈이 모두 손실로 잡힌다 — 손실 한도를 두었으면 거기 걸려 새로 사지 않는다(고문 판정 12/22 ④ B 5).
     그 종목에 결과 모르는 주문이 있으면 빼지 않는다(먼저 조회로 정리). 거래소에 없는 것이 확인된 주문이면 같이 닫는다(제3세션 12/22).
     팔 수 없다고 표시된(stuck) 것이나 거래소에 없던 매도가 남은 것만 뺀다 — 같은 정리를 두 번 쳐서 그 뒤 새로 산 것을 빼는 일이 없게(고문 판정 12/22 ⑦ D).
   · 나오는 규칙(target · stop · hold_sec)은 매수를 보낼 때 주문에 적어 그 포지션이 끝까지 쓴다. 확인 전에 설정을 바꿔 다시 띄워도 섞이지 않는다(제3세션 12/22).
@@ -85,8 +87,7 @@ ALERT_GAP_SEC = 3600
 SELL_RETRY_SEC = 60                             # 매도가 거절 · 체결 0 으로 끝나면 이만큼 뒤에 새 번호로 다시
 NOQUOTE_SEC = 300                               # 들고 있는 종목의 호가를 이만큼 못 읽으면 알린다
 TOL = 1e-9                                      # 문턱 비교의 상대 여유(ob_pilot 과 같다 — 정확히 +1% 에 닿은 것을 놓치지 않게)
-LIVE_MAX = {"order_krw": 10000, "max_open": 3, "loss_cap_krw": 30000, "daily_loss_cap_krw": 10000,   # 실주문이 따로 지키는 최대
-            "budget_krw": 100000, "max_entries_per_day": 60}                                         # (ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
+LIVE_MAX = {"order_krw": 10000, "max_open": 3, "budget_krw": 100000, "max_entries_per_day": 200}     # 실주문이 따로 지키는 최대(ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
 BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")
 BLIND_FROM, BLIND_UNTIL = 1798070400, 1799884800   # 2026-12-24 00:00 UTC ~ 2027-01-14 00:00 UTC: 기존 10종목의 급락 연구 검증 구간(고문 12/09 ⑨ B).
                                                    # 이 동안 이 종목들은 사지 않는다 — 고문이 허락하면 설정의 pilot.blind_ok = true
@@ -153,6 +154,8 @@ class LiveTrader(object):
         self.sleep = sleep
         self.ver = str(version)
         self.max_spread = float(params.get("max_spread_pct", 0.5)) / 100.0
+        if params.get("loss_cap_krw") == 0:                              # 누적 한도를 없앴다 → 그 한도로 멈춰 있던 것을 푼다
+            self.s["halted"] = False
 
     # ---------------------------------------------------------------- 파일 · 알림
     def save(self):
@@ -208,8 +211,12 @@ class LiveTrader(object):
             self.s["day"], self.s["day_pnl"], self.s["day_entries"] = day, 0.0, 0
 
     def over_total_cap(self):
-        """마지막으로 푼 때(cum_base)부터의 누적 실현 손익이 한도에 닿았나."""
-        return self.s["cum_pnl"] - self.s["cum_base"] <= -self.p["loss_cap_krw"]
+        """마지막으로 푼 때(cum_base)부터의 누적 실현 손익이 한도에 닿았나. 한도 0 = 없음."""
+        return 0 < self.p["loss_cap_krw"] <= self.s["cum_base"] - self.s["cum_pnl"]
+
+    def over_day_cap(self):
+        """그날 실현 손익이 한도에 닿았나. 한도 0 = 없음."""
+        return 0 < self.p["daily_loss_cap_krw"] <= -self.s["day_pnl"]
 
     def unresolved(self):
         return {oid: o for oid, o in self.s["orders"].items() if o["status"] in ("sent", "unknown")}
@@ -220,7 +227,7 @@ class LiveTrader(object):
         n_open = len(s["pos"])
         if s["halted"] or self.over_total_cap():
             return False, "halted"
-        if s["day_pnl"] <= -p["daily_loss_cap_krw"]:
+        if self.over_day_cap():
             return False, "day_cap"
         if n_open >= p["max_open"]:
             return False, "max_open"
@@ -387,7 +394,7 @@ class LiveTrader(object):
             x = pos.get("x") or self.p
             self.s["ghosts"][oid] = {"m": m, "entry": pos["entry"], "t_in": pos["t_in"], "x": {k: x[k] for k in ("target", "stop", "hold_sec")},
                                      "qty": vol, "cost": cost_part, "pnl": pnl, "hit": pos.get("hit"), "why": info.get("why"), "ver": pos.get("ver", self.ver)}
-        day_over = self.s["day_pnl"] <= -self.p["daily_loss_cap_krw"] and self.s["day_halted"] != self.s["day"]
+        day_over = self.over_day_cap() and self.s["day_halted"] != self.s["day"]
         if day_over:
             self.s["day_halted"] = self.s["day"]
             self.log({"ev": "day_halt", "t": now, "day": self.s["day"], "day_pnl": round(self.s["day_pnl"], 2)})
@@ -550,8 +557,9 @@ class LiveTrader(object):
             if cbal + clock < pos["qty"] * 0.999:
                 self.alert("reconcile_" + m, "%s 장부 %.8g 인데 계좌에 %.8g 뿐이다 — 밖에서 팔렸는지 확인" % (m, pos["qty"], cbal + clock), now, gap=0)
         self.keep(now)
-        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · 그날 −%d원 · 누적 −%d원 멈춤 · 누적 %+.0f원 · 열린 것 %d%s%s" % (
-            self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], self.p["daily_loss_cap_krw"], self.p["loss_cap_krw"],
+        caps = " · ".join(text % self.p[k] for k, text in (("daily_loss_cap_krw", "그날 −%d원 멈춤"), ("loss_cap_krw", "누적 −%d원 멈춤")) if self.p[k]) or "손실 한도 없음"
+        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · %s · 누적 %+.0f원 · 열린 것 %d%s%s" % (
+            self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], caps,
             self.s["cum_pnl"], len(self.s["pos"]), " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note))
 
 
@@ -566,7 +574,7 @@ def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_
     """→ (LiveTrader, "") 또는 (None, 까닭). 키는 환경변수 → OB_PILOT_ENV_FILE 순으로 찾는다. 값은 찍지 않는다."""
     bad = over_limits(params)
     if bad:
-        return None, "실주문 최대를 넘는 설정: %s (1회 1만 원 · 동시 3 · 누적 3만 원 · 그날 1만 원 · 시험 자금 10만 원 · 하루 60번까지)" % ", ".join(bad)
+        return None, "실주문 최대를 넘는 설정: %s (1회 1만 원 · 동시 3 · 시험 자금 10만 원 · 하루 200번까지)" % ", ".join(bad)
     env = dict(os.environ if environ is None else environ)
     hx.load_env_file(env.get("OB_PILOT_ENV_FILE") or "/home/ubuntu/bot/.env", env)
     if exchange is None:

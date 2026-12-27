@@ -172,6 +172,8 @@ class Config(unittest.TestCase):
         ok = {"markets": {"KRW-AAA": MC}, "pilot": {"max_open": 3, "loss_cap_krw": 30000}, "depth_unit": "krw"}   # 사용자의 둘째 단계까지는 된다
         p = ob.check_config(ok)
         self.assertEqual((p["max_open"], p["loss_cap_krw"], p["depth_unit"]), (3, 30000, "krw"))
+        p = ob.check_config({"pilot": {"loss_cap_krw": 0, "daily_loss_cap_krw": 0, "max_entries_per_day": 200}})  # 0 = 손실 한도 없음(사용자 12/27 "한도 걍 없애자")
+        self.assertEqual((p["loss_cap_krw"], p["daily_loss_cap_krw"], p["max_entries_per_day"]), (0, 0, 200))
         for bad in ({"depth_unit": "coins"},
                     {"pilot": {"depth_unit": "coins"}},                                                    # 조용히 수량으로 세지 않는다
                     {"pilot": {"blind_ok": "false"}},                                                      # 글 "false" 는 참으로 읽힌다
@@ -183,10 +185,10 @@ class Config(unittest.TestCase):
                     {"pilot": {"max_open": 0}},
                     {"pilot": {"order_krw": 20000}},                                                       # 제3세션 12/18: 설정으로 한도를 넓힐 수 있었다
                     {"pilot": {"max_open": 4}},
-                    {"pilot": {"loss_cap_krw": 30001}},
+                    {"pilot": {"loss_cap_krw": -1}},
                     {"pilot": {"budget_krw": 200000}},
-                    {"pilot": {"max_entries_per_day": 61}},
-                    {"pilot": {"daily_loss_cap_krw": 0}},
+                    {"pilot": {"max_entries_per_day": 201}},
+                    {"pilot": {"daily_loss_cap_krw": -1}},
                     {"pilot": {"budget_krw": 5000}},
                     {"pilot": {"fade_sec": -1}},
                     {"pilot": {"fade_sec": True}},
@@ -326,6 +328,28 @@ class Trading(unittest.TestCase):
         ev, rows = p.on_poll(t2, signal_quotes(ms, t2, acc=20000.0))
         self.assertTrue(any(r.get("tier") == 2 and r.get("busy") for r in rows))                           # 신호는 있지만
         self.assertEqual(ev, [])                                                                           # 들어가지 않는다
+
+    def test_without_loss_caps_it_goes_on_and_an_old_halt_is_released(self):
+        ms = ["KRW-AAA"]
+        for old, caps, want in ((False, (0, 0), ["exit"]), (True, (0, 0), ["exit"]), (False, (50, 0), ["exit", "halt"]), (False, (0, 50), ["exit", "day_halt"])):
+            p = ob.Pilot(dict(PARAMS, loss_cap_krw=caps[0], daily_loss_cap_krw=caps[1]), {m: MC for m in ms}, ms, dict(ob.new_state(), halted=old, cum_pnl=-9.0, day_pnl=-9.0))
+            self.assertFalse(p.s["halted"])
+            t = warm(p, ms)
+            self.assertEqual([e["ev"] for e in p.on_poll(t, signal_quotes(ms, t))[0]], ["entry"])
+            self.assertEqual([e["ev"] for e in p.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0)})[0]], want)                # 약 −208원
+            self.assertEqual((p.can_enter(), p.can_hold_orders()), (want == ["exit"],) * 2)
+        self.assertTrue(ob.Pilot(dict(PARAMS), {}, ms, dict(ob.new_state(), halted=True)).s["halted"])       # 한도를 둔 채로 다시 띄우면 그대로 멈춰 있다
+
+    def test_a_cap_is_hit_exactly_at_its_amount(self):
+        def lose_once(total, day):
+            p = self.make(["KRW-AAA"], loss_cap_krw=total, daily_loss_cap_krw=day)
+            t = warm(p, ["KRW-AAA"])
+            p.on_poll(t, signal_quotes(["KRW-AAA"], t))
+            return [e["ev"] for e in p.on_poll(t + 5, {"KRW-AAA": quote(99.0, 100.0)})[0]], -p.s["cum_pnl"]
+        ev, lost = lose_once(0, 0)
+        self.assertEqual((ev, lost > 200), (["exit"], True))
+        for total, day, want in ((lost, 0, ["exit", "halt"]), (0, lost, ["exit", "day_halt"]), (lost + 0.01, lost + 0.01, ["exit"])):
+            self.assertEqual(lose_once(total, day)[0], want)
 
     def test_daily_loss_cap_stops_new_entries_until_the_next_utc_day(self):
         p = self.make(daily_loss_cap_krw=150)

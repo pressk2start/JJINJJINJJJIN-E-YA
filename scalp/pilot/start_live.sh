@@ -1,7 +1,7 @@
 #!/bin/bash
 # 호가 점수 실매매를 고친 판으로 다시 켠다. 규칙을 찾을 기록도 같은 프로그램이 원화 전 종목에서 모은다
 # (사용자 12/22: "호가로 어떻게든 실주문 넣으면서 방법을 찾자", "많은 종목을 열어놔야 거기서 어떤 규칙을 찾지").
-# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 전 종목을 보다가 직전 거래로 그때그때, 예: KRW-DOS] [하루 횟수 — 없으면 60]
+# 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 전 종목을 보다가 직전 거래로 그때그때, 예: KRW-DOS] [하루 횟수 — 없으면 200]
 #  1) STOP 으로 새 매수를 먼저 막는다. 들고 있는 것은 그대로 두고, 새 판이 이어받아 판다(목표 · 손절 · 시간은 살 때의 값, 꺾이면 팔기는 새 판의 규칙).
 #  2) 종목마다의 평소 값을 새로 내고(ob_ready.py baseline — 못 내면 쓰던 것), 그 커밋의 파일과 함께 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
 #  3) 파일을 바꿔 끼우고 ob-pilot-live(재부팅 뒤에도 켜짐)를 다시 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
@@ -11,9 +11,10 @@
 #  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
 #     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
 #     산 뒤 4시간의 값과 '다르게 팔았으면'(ob_paths.py, 사용자 12/27 "기록만 하자")은 실매매 프로그램이 주문을 다 낸 뒤에 적는다. 파는 법은 바꾸지 않는다.
-# 하루 횟수는 10 → 60 (사용자 12/23: "한도 제한 풀자". 60 은 코드가 허락하는 최대다).
+# 손실 한도(그날 1천 원 · 누적 5천 원)는 없앤다 (사용자 12/27: "한도 걍 없애자"). 그 한도로 멈춰 있던 것도 새 판이 켜지면서 풀린다. 손실 때문에 저절로 멈추는 일은 이제 없다.
+# 하루 횟수는 10 → 60 → 200 (사용자 12/23 "한도 제한 풀자", 12/27). 200 은 코드가 허락하는 최대이고, 고장 나서 끝없이 사는 것만 막는 값이다.
 # 동시에 드는 종목은 1 → 3 (사용자 12/26: "종목 수도 여유 있게 늘리자". 3 은 코드가 허락하는 최대다).
-# 목표 · 손절 · 보유 시간, 한 번 금액 · 손실 한도는 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
+# 목표 · 손절 · 보유 시간, 한 번 금액은 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
 # 꼭대기를 따라가다 꺾이면 팔기(사용자 12/26 "올라가고 있다 꺾이면 팔고 … 힘이 붙으면 놔둬야지")는 설정에 따로 적혀 있지 않으면 켠다(끄려면 ob_ready.py fade off).
 # 어디서 멈추든 STOP 이 남아 새로 사지 않는다. bot.py · 녹화 · 키는 건드리지 않는다. 급락 시범(crash-pilot)은 파일만 같은 판으로 맞추고 켜지 않는다.
 set -u
@@ -52,7 +53,7 @@ back() {                                                             # 바꿔 �
 }
 
 main() {
-  local sha="${1:-}" only="${2:-}" count="${3:-60}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
+  local sha="${1:-}" only="${2:-}" count="${3:-200}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
   local base="$home/ob_pilot" state="$home/ob_pilot_state" units="${PILOT_UNITS:-/etc/systemd/system}" unit="ob-pilot-live.service" src out f was
   local files="scalp/pilot/ob_live.py scalp/pilot/ob_pilot.py scalp/pilot/ob_paths.py scalp/pilot/ob_ready.py scalp/pilot/crash_live.py trend/h3_executor.py"
   [ "$only" = "all" ] && only=""
@@ -60,7 +61,7 @@ main() {
   touch "$state/STOP" || fail "STOP 파일을 만들지 못했다"
   echo "· 새 매수를 막았다(STOP)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "커밋 전체 번호(40자)가 필요하다"
-  [[ "$count" =~ ^[1-9][0-9]?$ ]] || fail "하루 횟수는 1 ~ 60 의 수여야 한다"
+  [[ "$count" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$count" -le 200 ] || fail "하루 횟수는 1 ~ 200 의 수여야 한다"
   for f in drop-pilot crash-pilot; do
     [ "$(systemctl is-active "$f")" = "active" ] && fail "급락 프로그램($f)이 켜져 있다 — 이 글을 쓰기 세션에 붙인다"
   done
@@ -83,7 +84,7 @@ if only:
 else:                                                                # 'made' 가 있으면 평소 값을 날마다 새로 내는 설정이다. 못 낼 때를 위해 마지막으로 낸 것에서 시작한다
     last = json.load(open(sys.argv[5], encoding='utf-8'))
     c.update({k: last[k] for k in ('markets', 'version', 'fit') if last.get('made')}, made='')
-c['pilot'] = dict({'fade_sec': 600}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3))
+c['pilot'] = dict({'fade_sec': 600}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3, loss_cap_krw=0, daily_loss_cap_krw=0))
 json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" "$state/score.json" || fail "점수 설정에서 $only 를 꺼내지 못했다"
   if [ -z "$only" ]; then
     echo "· 종목마다의 평소 값을 낸다(1 ~ 3분 걸린다)"
@@ -135,7 +136,7 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
   sudo systemctl disable --now ob-watch 2>/dev/null
   if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
   if daily; then echo "TIMER_OK (날마다 평소 값 새로 내기)"; else echo "TIMER_FAIL (평소 값 새로 내기만 못 켰다. 실매매는 켜졌다)"; fi
-  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번)"
+  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번 · 손실 한도 없음)"
 }
 
 main "$@"

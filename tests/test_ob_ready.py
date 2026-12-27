@@ -396,6 +396,15 @@ class Check(unittest.TestCase):
         _, bad, _ = self.run_check()
         self.assertIn("점수 설정 파일이 없다", bad[0])
 
+    def test_an_old_loss_halt_does_not_block_a_start_without_loss_caps(self):
+        """2026-12-27: 누적 −5천 원에 닿은 뒤라도 한도를 없앤 새 판을 올릴 수 있어야 한다. 점검은 상태 파일을 바꾸지 않는다."""
+        ol.save_state_file(self.dir, dict(ol.new_state(), halted=True, cum_pnl=-5100.0))
+        for caps, want in (({}, 1), ({"loss_cap_krw": 0, "daily_loss_cap_krw": 0}, 0)):
+            self.cfg["pilot"] = caps
+            self.write()
+            _, bad, _ = self.run_check()
+            self.assertEqual((len(bad), ol.load_state(self.dir)["halted"]), (want, True))
+
     def test_blind_window_can_be_opened_by_the_setting(self):
         self.cfg["pilot"] = {"blind_ok": True}
         self.write()
