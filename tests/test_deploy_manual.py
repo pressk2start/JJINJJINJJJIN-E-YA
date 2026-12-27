@@ -190,6 +190,8 @@ class NothingElseReachesTheServer(unittest.TestCase):
                 continue
             body = "\n".join(code_lines(path.read_text(encoding="utf-8")))
             banned = ["bash ./deploy_restart", "auto_deploy"]                    # 경로 필터에 파일 이름이 나오는 것은 괜찮다
+            if path.name == "pilot-update.yml":                                  # 지금 main 의 번호를 읽기만 하는 한 줄. 서버가 아니라 GitHub 의 기계에서 돈다
+                body = body.replace('$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)', "", 1)
             if path.name in ("pilot-size.yml", "pilot-update.yml"):
                 banned += ["deploy_restart", "git ", "/home/ubuntu/bot"] + (["curl"] if path.name == "pilot-size.yml" else [])
             else:
