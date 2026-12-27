@@ -12,7 +12,9 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
   signal  사는 신호가 켜졌는데 사지 않은 것(자리가 없다 · 한도에 닿았다 …). 매도 1호가에 산 셈으로 친다. 이미 따라가고 있는 종목은 새로 시작하지 않는다.
 
 견주는 파는 법(RULES)은 결과를 보기 전에 정했다(2026-12-27). 다른 것도 raw 로 나중에 돌려 볼 수 있지만, **으뜸 비교는 g8 대 now 하나뿐이다** —
-  열세 가지를 늘어놓으면 그 가운데 하나는 우연으로도 좋아 보인다. 넷은 손실 쪽(힘 게이지 8 · 4, 나쁜 채 5분, −1% 이고 나쁨), 셋은 손절 폭, 셋은 이익 쪽, 둘은 견줄 기준이다.
+  여럿을 늘어놓으면 그 가운데 하나는 우연으로도 좋아 보인다. 넷은 손실 쪽(힘 게이지 8 · 4, 나쁜 채 5분, −1% 이고 나쁨), 셋은 손절 폭, 셋은 이익 쪽, 둘은 견줄 기준이다.
+  셋(f1 · low · never)은 같은 날 14시에 사용자가 물은 것이다: "0.1% 만 위여도 되지 않나", "왜 꼭대기에서 못 팔지", "−0.27% 가 꼭대기였는데 −2.18% 까지 두는 것도 이상하다".
+  첫 결과가 나오기 전에 더했지만 그날 낮에 판 것을 보고 나온 생각이라, 이 셋은 12/28 부터 산 것으로만 센다(NEW).
   힘 게이지: 산 때 0. 1분마다 점수가 위 경계를 넘으면(사는 신호의 점수) 0 으로, 아니면 (아래 경계 − 점수) ÷ (위 경계 − 아래 경계) 만큼 움직인다(한 번에 +1 까지,
   0 밑으로는 안 간다). 호가가 나쁠수록 빨리 차고 좋아지면 준다. 값을 못 낸 분에는 그대로다. 차 있어도 +0.2% 위에서는 꺾이면 팔기에 맡긴다.
 
@@ -71,20 +73,25 @@ RULES = {                                                    # {이름: (읽을 
     "any": ("힘이 붙어 있어도 꺾이면", {"any": 1}),
     "w5": ("+0.5% 위에서 0.5% 꺾이면", {"fade_min": 0.005, "fade_gap": 0.005}),
     "w10": ("+1% 위에서 0.5% 꺾이면", {"fade_min": 0.01, "fade_gap": 0.005}),
+    "f1": ("+0.1% 위에서 0.3% 꺾이면", {"fade_min": 0.001}),                 # 0.1% = 양쪽 수수료, 곧 본전
+    "low": ("꺾이면 산 값 밑에서도", {"fade_min": -0.02}),                    # 10분째 제자리인 것도
+    "never": ("한 번도 본전에 못 간 것은 −1% 에", {"never": 0.01}),
     "old": ("예전처럼 +2% 에", {"fade_sec": 0}),
     "hold": ("4시간 그냥 들고", {"fade_sec": 0, "target": 99.0, "stop": 0.99}),
 }
 MAIN = "g8"                                                  # 으뜸 비교: 이것 대 now
+NEW, SINCE = ("f1", "low", "never"), 1798383600              # 뒤에 더한 셋은 이때(12/28 00:00 KST)부터 산 것으로만 센다
 TELL = ("now", MAIN, "s10", "hold")                          # 아침 줄에 적는 것
 
 
 # ---------------------------------------------------------------- 계산(파일 · 네트워크 없음)
 def leave(r, bb, entry, held, top, still, strong, g, bad):
     """파는 법 r 이면 지금 파나 → 까닭 또는 None. 손절 · 시간 · 꺾임은 실제로 쓰는 ob_pilot.exit_reason 그대로이고, 이익이 아닐 때 '힘이 빠졌다' 만 여기서 더한다.
-    g = 힘 게이지, bad = 점수가 아래 경계 밑인 채로 이어진 분."""
+    g = 힘 게이지, bad = 점수가 아래 경계 밑인 채로 이어진 분. never 는 산 뒤 한 번도 본전(산 값 + 양쪽 수수료)에 못 간 것에만 듣는다."""
     why = ob.exit_reason(bb, entry, held, r, top, still, strong and not r.get("any"))
     if why is None and bb < entry * (1 + r["fade_min"]) * (1 - ob.TOL) and (
-            g >= r.get("gauge", 1e9) or bad >= r.get("bad", 1e9) or (bad and bb <= entry * (1 - r.get("soft", 1.0)) * (1 + ob.TOL))):
+            g >= r.get("gauge", 1e9) or bad >= r.get("bad", 1e9) or (bad and bb <= entry * (1 - r.get("soft", 1.0)) * (1 + ob.TOL))
+            or (not strong and top < entry * (1 + 2 * FEE) * (1 - ob.TOL) and bb <= entry * (1 - r.get("never", 1.0)) * (1 + ob.TOL))):
         return "weak"
     return why
 
@@ -95,7 +102,7 @@ class Trace(object):
 
     def __init__(self, head, rules=None):
         self.head, self.lines, self.raw = head, [], True     # lines = 아직 파일에 안 쓴 줄, raw = 파일에 적고 있나
-        self.rules = {k: dict(BASE, **more) for k, (_name, more) in (rules or RULES).items()}
+        self.rules = {k: dict(BASE, **more) for k, (_name, more) in (rules or RULES).items() if k not in NEW or head["t"] >= SINCE}
         self.cuts, self.g, self.bad, self.t_on = None, 0.0, 0, head.get("t_on")
         self.top, self.low, self.t_top, self.t_low = 0.0, 1e18, 0.0, 0.0
         self.last, self.hole, self.n, self.minutes, self.full = head["from"], 0.0, 0, 0, False
@@ -486,8 +493,8 @@ def table(rows, rules):
         if not xs:
             continue
         up, dn, c = [x for x in xs if x > 0], [x for x in xs if x <= 0], compare(rows, k)
-        lines.append("  %s: 평균 %+.3f%% · 이김 %.0f%% · 이길 때 %s · 질 때 %s%s" % (
-            name, average(xs), 100.0 * len(up) / len(xs), "%+.2f%%" % average(up) if up else "-", "%+.2f%%" % average(dn) if dn else "-",
+        lines.append("  %s%s: 평균 %+.3f%% · 이김 %.0f%% · 이길 때 %s · 질 때 %s%s" % (
+            name, "" if len(xs) == len(rows) else "(%d번만)" % len(xs), average(xs), 100.0 * len(up) / len(xs), "%+.2f%%" % average(up) if up else "-", "%+.2f%%" % average(dn) if dn else "-",
             "" if k == "now" or not c else " · 지금보다 " + spread(c)))
     return lines
 
@@ -533,8 +540,8 @@ def parse_rule(text):
     more = {}
     for part in text.split(","):
         k, _, v = part.partition("=")
-        if k not in tuple(BASE) + ("gauge", "bad", "soft", "any"):
-            raise ValueError("모르는 이름 %r — %s" % (k, " · ".join(tuple(BASE) + ("gauge", "bad", "soft", "any"))))
+        if k not in tuple(BASE) + ("gauge", "bad", "soft", "never", "any"):
+            raise ValueError("모르는 이름 %r — %s" % (k, " · ".join(tuple(BASE) + ("gauge", "bad", "soft", "never", "any"))))
         more[k] = float(v)
     if more.get("hold_sec", 0) > PATH_SEC:
         raise ValueError("%d초까지만 적혀 있다" % PATH_SEC)
