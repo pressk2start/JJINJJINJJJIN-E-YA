@@ -910,17 +910,33 @@ class Score(Base):
         self.assertIn("🔴 [시범] KRW-AAA 매도(손절) %+.2f%% " % pct, first)
         self.assertTrue(first.endswith("원 (수수료 뺀 값)"))                                  # 산 뒤로 오른 적이 없으면 꼭대기는 적지 않는다
         self.assertLess(pct, 100 * (98.0 / 100.1 - 1))                                        # 수수료가 빠져 있다
-        self.assertTrue(second.startswith("지금까지 4건 중 1건 이김(25%%) · 평균 %+.2f%% · 누적 " % ((2 - 2 - 1 + pct) / 4)), second)
+        self.assertTrue(second.startswith("지금까지 4건 중 1건 이김(25%%) · 평균 %+.2f%%(이길 때 +2.00 · 질 때 %+.2f) · 누적 " % ((2 - 2 - 1 + pct) / 4, (-2 - 1 + pct) / 3)), second)
         self.assertIn("끝난 4건 중 1건 이김", ol.summary(self.dir))
 
     def test_a_sale_in_pieces_is_one_and_what_a_person_cleared_is_none(self):
         self.rows(self.sold("KRW-X", 5000, 5150, closed=False), self.sold("KRW-Y", 6000, 6060), self.sold("KRW-X", 5000, 4950),   # X: +100/10000 = +1%
                   self.sold("KRW-Z", 3000, 2000, closed=False), {"ev": "forget", "m": "KRW-Z", "pnl_krw": -3000.0}, self.sold("KRW-Z", 6000, 5940), '{"ev": "sell", "m"')
-        n, won, avg = ol.tally(self.dir)
-        self.assertEqual((n, won, round(avg, 9)), (3, 2, round(1 / 3, 9)))
+        self.assertEqual([round(x, 9) for x in ol.tally(self.dir)], [3, 2, round(1 / 3, 9), 1.0, -1.0])
 
     def test_nothing_sold_yet(self):
-        self.assertEqual((ol.tally(self.dir), ol.tally_text(self.dir), ol.peaks_text(self.dir, 0.0)), ((0, 0, 0.0), "", ""))
+        self.assertEqual((ol.tally(self.dir), ol.tally_text(self.dir), ol.peaks_text(self.dir, 0.0), ol.record_text(self.dir)), ((0, 0, 0.0, 0.0, 0.0), "", "", ""))
+
+    def test_what_was_really_won_and_lost(self):
+        """제3세션 12/28 "184건 전체의 실제 평균 이익과 평균 손실도 기존 장부로": 이길 때 · 질 때 · 손익비 · 본전이 되려면 · 번 것과 잃은 것 · 낙폭. 꺾이면 팔기(꼭대기가 적힌 것)부터는 따로 한 줄 더."""
+        self.rows(self.sold("KRW-X", 10000, 10100), self.sold("KRW-Y", 10000, 9800), self.sold("KRW-X", 5000, 5010, closed=False), self.sold("KRW-X", 5000, 5040),
+                  self.sold("KRW-Z", 10000, 9900, top=100.0), self.sold("KRW-X", 10000, 10000, top=100.0), self.sold("KRW-X", 10000, 10300, top=100.0))
+        self.assertEqual(ol.record_text(self.dir).split("\n"), [                                # +1% −2% +0.5% │ −1% 0% +3%. 돈: +100 −200 +50 −100 0 +300
+            "", "📊 실제로 끝난 6건: 이김 50%(본전은 40%부터) · 이길 때 +1.50% · 질 때 -1.00% · 손익비 1.50 · 번 것 +450원 · 잃은 것 -300원 · 가장 깊은 낙폭 -250원",
+            "· 그 가운데 꺾이면 팔기부터 3건: 이김 33%(본전은 14%부터) · 이길 때 +3.00% · 질 때 -0.50% · 손익비 6.00 · 번 것 +300원 · 잃은 것 -100원 · 가장 깊은 낙폭 -100원"])
+        self.assertIn("(이길 때 +1.50 · 질 때 -1.00) · ", ol.tally_text(self.dir))
+        self.setUp()
+        new = {"top": 103.5, "qty": 100.0, "hold_sec": 1.0, "why": "turn"}
+        self.rows(self.sold("KRW-X", 10000, 10100, **new), self.sold("KRW-X", 10000, 10300, **new))      # 진 것이 없으면 손익비를 댈 수 없고, 모두 꺾이면 팔기부터의 것이면 한 줄이다
+        self.assertEqual(ol.record_text(self.dir), "\n📊 실제로 끝난 2건: 이김 100% · 이길 때 +2.00% · 번 것 +400원 · 잃은 것 +0원 · 가장 깊은 낙폭 0원")
+        self.assertIn("이김(100%) · 평균 +2.00% · ", ol.tally_text(self.dir))
+        self.rows(self.sold("KRW-X", 10000, 10200))                                             # 시작 알림에는 두 줄, 아침 글에는 모두의 것 한 줄만
+        start, morning = (self.trader().peaks_text(0.0, *x).split("\n📈")[0].split("\n") for x in ((True,), ()))
+        self.assertEqual((len(start), start[:2], start[2].split(":")[0]), (3, morning, "· 그 가운데 꺾이면 팔기부터 2건"))
 
     def test_what_was_sold_is_split_by_how_high_it_had_been(self):
         """제3세션 12/28: 산 뒤의 꼭대기(거기서 팔았으면 수수료를 빼고 몇 %)로 나눠, 칸마다 몇 건 · 평균 · 합계, 그 가운데 손절된 것과 그 손실."""
@@ -949,7 +965,11 @@ class Score(Base):
         (Path(self.dir) / ol.STOP_NAME).touch()
         tr.startup(1000.0, " · 덧붙임")
         self.assertTrue(self.sent[-1].startswith("▶️ [시범] 실주문 시작 · "), self.sent[-1])
-        self.assertIn(" · 덧붙임 · STOP 파일이 있어 새로 사지 않음\n📈 산 뒤 꼭대기에서", self.sent[-1])
+        self.assertIn(" · 덧붙임 · STOP 파일이 있어 새로 사지 않음\n📊 실제로 끝난 1건: 이김 100% · 이길 때 +0.28% · ", self.sent[-1])
+        self.assertIn("낙폭 0원\n📈 산 뒤 꼭대기에서", self.sent[-1])
+        self.rows(self.sold("KRW-X", 6003.0, 5900.0, t=1.0, hold_sec=1.0))                     # 꼭대기를 재지 않던 때의 것이 섞이면 한 줄 더
+        tr.startup(1000.0)
+        self.assertRegex(self.sent[-1], r"\n📊 실제로 끝난 2건: 이김 50%.*\n· 그 가운데 꺾이면 팔기부터 1건: 이김 100% .*\n📈 산 뒤 꼭대기에서")
         self.rows(self.sold("KRW-X", 6003.0, 6020.0, top="x"))                                 # 뜻밖의 줄
         tr.startup(1000.0)
         self.assertTrue(self.sent[-1].endswith("\n📈 꼭대기로 나눈 표를 만들지 못했다(KeyError)"), self.sent[-1])
@@ -1223,6 +1243,30 @@ class Making(Base):
         self.assertIsInstance(tr.ex, hx.Upbit)
         self.assertEqual((tr.ex.access, tr.ex.secret, tr.ver), ("abc-access", "xyz-secret", "v1"))
         self.assertNotIn("xyz-secret", why)
+
+    def test_a_long_message_goes_out_in_parts(self):
+        """텔레그램은 4,096자를 넘는 글을 통째로 받지 않는다: 덩이(▶)나 줄이 끝나는 데서 나눠 차례로 보낸다. 짧은 글은 그대로고, 하나라도 못 갔으면 못 간 것이다."""
+        sent, answers = [], []
+        say = ol.in_parts(lambda t: (sent.append(t), answers.pop(0) if answers else True)[1])
+        def go(text, *more):
+            sent.clear()
+            answers[:] = more
+            return say(text), [len(x) for x in sent], [x[:3] for x in sent]
+        most = ol.TG_MOST
+        self.assertLess(most, 4096)
+        self.assertEqual([go("가" * most, x) for x in (True, False)], [(True, [most], ["가가가"]), (False, [most], ["가가가"])])
+        self.assertEqual(go("가" * (most + 1)), (True, [most, 1], ["가가가", "가"]))                         # 끊을 데가 없다
+        rows = lambda name, n: "▶ %s" % name + "".join("\n· %03d %s" % (i, "나" * 93) for i in range(n))          # 한 줄에 100자
+        text = "☀️ 머리\n" + "\n".join((rows("A", 10), rows("B", 20), rows("C", 15), rows("D", 45)))
+        self.assertEqual(go(text), (True, [3013, 1503, 3903, 599], ["☀️ ", "▶ C", "▶ D", "· 0"]))           # ▶ 앞에서, 한 덩이가 너무 길면 줄 끝에서
+        self.assertEqual("\n".join(sent), text)                                                            # 빠지거나 겹친 줄이 없다
+        for answers_, want in (((True, False), False), ((False, True), False), ((True, True), True)):
+            self.assertEqual(go(text, *answers_)[:2], (want, [3013, 1503, 3903, 599]))                      # 하나가 못 가도 나머지는 보낸다
+        with mock.patch.object(hx, "telegram_to", lambda token, chats: lambda t: sent.append(t) or True):
+            tr, _why = ol.make_trader(PARAMS, self.dir, environ={"OB_PILOT_ENV_FILE": "없음"}, exchange=self.ex)
+        sent.clear()
+        self.assertTrue(tr.notify(text))
+        self.assertEqual(len(sent), 4)
 
     def test_summary_and_reset_halt(self):
         self.assertEqual(ol.summary(self.dir), "")

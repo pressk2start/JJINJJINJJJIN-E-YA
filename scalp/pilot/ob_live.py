@@ -87,6 +87,7 @@ DUST_KRW = 1000
 ALERT_GAP_SEC = 3600
 SELL_RETRY_SEC = 60                             # 매도가 거절 · 체결 0 으로 끝나면 이만큼 뒤에 새 번호로 다시
 NOQUOTE_SEC = 300                               # 들고 있는 종목의 호가를 이만큼 못 읽으면 알린다
+TG_MOST = 4000                                  # 텔레그램이 한 번에 받는 길이는 4,096자인데 그림 글자는 두 자로 센다
 TOL = 1e-9                                      # 문턱 비교의 상대 여유(ob_pilot 과 같다 — 정확히 +1% 에 닿은 것을 놓치지 않게)
 LIVE_MAX = {"order_krw": 10000, "max_open": 3, "budget_krw": 100000, "max_entries_per_day": 200}     # 실주문이 따로 지키는 최대(ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
 BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")
@@ -210,10 +211,10 @@ class LiveTrader(object):
     def stop_text(self):
         return " · STOP 파일이 있어 새로 사지 않음" if (self.dir / STOP_NAME).exists() else ""
 
-    def peaks_text(self, now):
-        """알림에 붙이는 표. 탈이 나도 알림과 매매는 그대로 간다."""
+    def peaks_text(self, now, start=False):
+        """알림에 붙이는 성적과 표. 탈이 나도 알림과 매매는 그대로 간다. 시작 알림에는 성적이 한 줄 더 있다(아침 글은 텔레그램이 한 번에 받는 길이에 가깝다)."""
         try:
-            return peaks_text(self.dir, now)
+            return record_text(self.dir, start) + peaks_text(self.dir, now)
         except Exception as e:
             return "\n📈 꼭대기로 나눈 표를 만들지 못했다(%s)" % type(e).__name__
 
@@ -574,7 +575,7 @@ class LiveTrader(object):
         caps = " · ".join(text % self.p[k] for k, text in (("daily_loss_cap_krw", "그날 −%d원 멈춤"), ("loss_cap_krw", "누적 −%d원 멈춤")) if self.p[k]) or "손실 한도 없음"
         self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · %s · 누적 %+.0f원 · 열린 것 %d%s%s%s%s" % (
             self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], caps,
-            self.s["cum_pnl"], len(self.s["pos"]), " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note, self.stop_text(), self.peaks_text(now)))
+            self.s["cum_pnl"], len(self.s["pos"]), " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note, self.stop_text(), self.peaks_text(now, True)))
 
 
 def turn_text(s):
@@ -584,6 +585,18 @@ def turn_text(s):
 
 
 # ---------------------------------------------------------------- 만들기 · 사람이 쓰는 것
+def in_parts(send):
+    """긴 알림은 나눠 보낸다: TG_MOST 를 넘으면 텔레그램이 통째로 받지 않는다(아침 글이 그만큼 길 수 있다). 되도록 ▶ 로 시작하는 줄 앞에서, 아니면 줄이 끝나는 데서 끊는다. → 다 전해졌나."""
+    def say(text):
+        done = True
+        while text:
+            cut = len(text) if len(text) <= TG_MOST else next((at for at in (text.rfind(mark, 1, TG_MOST) for mark in ("\n▶", "\n")) if at > 0), TG_MOST)
+            done = send(text[:cut]) and done
+            text = text[cut:].lstrip("\n")
+        return done
+    return say
+
+
 def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_pids=None, sleep=time.sleep):
     """→ (LiveTrader, "") 또는 (None, 까닭). 키는 환경변수 → OB_PILOT_ENV_FILE 순으로 찾는다. 값은 찍지 않는다."""
     bad = over_limits(params)
@@ -598,7 +611,7 @@ def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_
             return None, "업비트 API 키가 없다(OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 또는 봇 .env 의 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY)"
         exchange = hx.Upbit(access, secret)
     token, chats = hx.telegram_settings(env)
-    return LiveTrader(params, exchange, state_dir, load_state(state_dir), notify=hx.telegram_to(token, chats), bot_pids=bot_pids,
+    return LiveTrader(params, exchange, state_dir, load_state(state_dir), notify=in_parts(hx.telegram_to(token, chats)), bot_pids=bot_pids,
                       sleep=sleep, version=version), ""
 
 
@@ -673,9 +686,30 @@ def finished(state_dir):
 
 
 def tally(state_dir):
-    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %). 수수료를 뺀 값이다."""
+    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %, 이긴 것들의 평균 %, 진 것들의 평균 %). 수수료를 뺀 값이고, 0 은 진 것으로 센다. 없는 것의 평균은 0."""
     got = [100 * pnl / cost for _e, pnl, cost in finished(state_dir)]
-    return len(got), sum(1 for x in got if x > 0), sum(got) / len(got) if got else 0.0
+    up, dn = [x for x in got if x > 0], [x for x in got if x <= 0]
+    return (len(got), len(up)) + tuple(sum(xs) / len(xs) if xs else 0.0 for xs in (got, up, dn))
+
+
+def odds(got):
+    """끝난 차례로 [(수익률 %, 손익 원)] → 이긴 비율, 이길 때와 질 때의 평균, 본전이 되려면 얼마나 이겨야 하나, 번 것과 잃은 것의 합, 가장 깊은 낙폭(제3세션 12/28: 자주 이겨도 질 때 크게 지면 남지 않는다)."""
+    up, dn, now, high, deep = [x for x in got if x[0] > 0], [x for x in got if x[0] <= 0], 0.0, 0.0, 0.0
+    for _x, pnl in got:
+        now += pnl
+        high = max(high, now)
+        deep = max(deep, high - now)
+    win, loss = (abs(sum(x for x, _p in xs) / len(xs)) if xs else 0.0 for xs in (up, dn))
+    out = ["이김 %.0f%%" % (100.0 * len(up) / len(got)) + ("(본전은 %.0f%%부터)" % (100.0 * loss / (win + loss)) if win and loss else "")]
+    out += (["이길 때 %+.2f%%" % win] if up else []) + (["질 때 %+.2f%%" % (0.0 - loss)] if dn else []) + (["손익비 %.2f" % (win / loss)] if win and loss else [])
+    return " · ".join(out + ["번 것 %+.0f원" % sum(p for _x, p in up), "잃은 것 %+.0f원" % sum(p for _x, p in dn), "가장 깊은 낙폭 %.0f원" % (0.0 - deep)])
+
+
+def record_text(state_dir, start=True):
+    """끝난 매매 모두의 성적. start 면 그 가운데 꺾이면 팔기부터의 것(장부에 꼭대기가 적힌 것)도 한 줄 더. 없으면 빈 글."""
+    got = [(100 * pnl / cost, pnl, e.get("top")) for e, pnl, cost in finished(state_dir)]
+    new = [x for x in got if x[2]]
+    return "".join("\n%s %d건: %s" % (name, len(xs), odds([x[:2] for x in xs])) for name, xs in (("📊 실제로 끝난", got), ("· 그 가운데 꺾이면 팔기부터", new if start and len(new) < len(got) else [])) if xs)
 
 
 def peaks_text(state_dir, now):
@@ -703,10 +737,10 @@ def peaks_text(state_dir, now):
 def tally_text(state_dir):
     """매도 알림에 붙이는 지금까지의 성적. 장부를 못 읽으면 빈 글 — 알림이 파는 일을 막지 않는다."""
     try:
-        n, won, avg = tally(state_dir)
+        n, won, avg, win, loss = tally(state_dir)
     except (OSError, ValueError):
         return ""
-    return "지금까지 %d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%% · " % (n, won, 100.0 * won / n, avg) if n else ""
+    return "지금까지 %d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%%%s · " % (n, won, 100.0 * won / n, avg, "(이길 때 %+.2f · 질 때 %+.2f)" % (win, loss) if 0 < won < n else "") if n else ""
 
 
 def summary(state_dir):
@@ -733,9 +767,9 @@ def summary(state_dir):
         la = [b["latency_sec"] for b in buys if b.get("latency_sec") is not None]
         out.append("  매수 미끄러짐(신호 때 매도 1호가 대비) 평균 %+.3f%% · 체결까지 평균 %.2f초" % (sum(sl) / len(sl) if sl else 0.0, sum(la) / len(la) if la else 0.0))
     if sells:
-        n, won, avg = tally(state_dir)
-        out.append("  매도 %d번: 끝난 %d건 중 %d건 이김 · 평균 %+.3f%% · 합 %+.0f원 · %s%s" % (
-            len(sells), n, won, avg, sum(e.get("pnl_krw") or 0 for e in sells),
+        n, won, avg, win, loss = tally(state_dir)
+        out.append("  매도 %d번: 끝난 %d건 중 %d건 이김 · 평균 %+.3f%% · 이길 때 %+.3f%% · 질 때 %+.3f%% · 합 %+.0f원 · %s%s" % (
+            len(sells), n, won, avg, win, loss, sum(e.get("pnl_krw") or 0 for e in sells),
             " / ".join("%s %d" % (nm, sum(1 for e in sells if e.get("why") == k)) for k, nm in WHY.items()), turn_text(st)))
     if st["skips"]:
         out.append("  안 산 까닭(분 단위 신호 수): " + ", ".join("%s %d" % kv for kv in sorted(st["skips"].items(), key=lambda kv: -kv[1])))
