@@ -11,11 +11,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scalp" / "pilot"))
+import ob_paths as op  # noqa: E402
 import ob_pilot as ob  # noqa: E402
 
 MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1], "score_cuts": [0.1, 0.8], "busy_cut": 5.0}
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
-NOW_ON = {"blind_ok": True, "max_entries_per_day": 200, "max_open": 3, "fade_sec": 600, "surge_pct": 3, "loss_cap_krw": 0, "daily_loss_cap_krw": 0}   # 다시 켜면: 하루 200번 · 동시 3종목 · 꺾이면 팔기 · 급등한 뒤 거르기 · 손실 한도 없음
+NOW_ON = {"blind_ok": True, "max_entries_per_day": 200, "max_open": 3, "fade_sec": 600, "surge_pct": 3, "stop": 0.01, "loss_cap_krw": 0, "daily_loss_cap_krw": 0}   # 다시 켜면: 하루 200번 · 동시 3종목 · 꺾이면 팔기 · 급등한 뒤 거르기 · 손절 −1% · 손실 한도 없음
 FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_paths.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_probe.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
 MADE = {"version": "auto-20261228", "made": "2026-12-28", "fit": {"value24": 1e9, "range": 3.0, "spread30": 0.25}, "markets": {"KRW-NEW": MC}, "pilot": NOW_ON}
 
@@ -71,7 +72,7 @@ class StartLive(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (KRW-DOS · 동시 3종목 · 하루 200번 · 손실 한도 없음)\n"), out)
+        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (KRW-DOS · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
         cfg = self.read("score.json")
         self.assertEqual(cfg, {"markets": {"KRW-DOS": MC}, "pilot": NOW_ON, "version": "server-20261222+DOS"})
         self.assertFalse(Path(self.td.name, "asked.json").exists())                             # 정해 준 종목만 산다: 평소를 새로 내지 않고, 날마다 내기도 끈다
@@ -93,7 +94,7 @@ class StartLive(unittest.TestCase):
     def test_the_usual_levels_are_made_before_the_start_and_every_day_after(self):
         self.go()                                                                               # DOS 만 켰다가
         out, calls = self.go(only="")
-        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음)\n"), out)
+        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
         self.assertEqual((self.read("score.json"), self.read("score_all10.json"), self.stopped()), (MADE, CFG, False))
         self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), MADE)     # 낸 뒤에 점검한다
         self.assertEqual(json.loads(Path(self.td.name, "asked.json").read_text(encoding="utf-8")), {**CFG, "made": "", "pilot": NOW_ON})
@@ -105,7 +106,7 @@ class StartLive(unittest.TestCase):
     def test_when_the_levels_cannot_be_made_the_ones_in_use_stay(self):
         out, _ = self.go(only="", BASE="fail")
         self.assertIn("그래서 쓰던 값으로 켠다", out)
-        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음)\n"), out)
+        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
         self.assertEqual(self.read("score.json"), {**CFG, "made": "", "pilot": NOW_ON})        # 아직 낸 적이 없으면 원래 10종목
         self.go(only="")
         self.go(only="", BASE="fail")
@@ -124,7 +125,7 @@ class StartLive(unittest.TestCase):
 
     def test_only_the_daily_count_and_the_fade_exit_change_and_the_count_can_be_set(self):
         out, _ = self.go(only="", count="20", BASE="fail")
-        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 20번 · 손실 한도 없음)\n"), out)
+        self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 20번 · 손절 −1% · 손실 한도 없음)\n"), out)
         p, old = ob.check_config(self.read("score.json")), ob.check_config(CFG)
         want = {"max_open": (1, 3), "fade_sec": (0, 600), "surge_pct": (0, 3), "loss_cap_krw": (5000, 0), "daily_loss_cap_krw": (1000, 0)}
         self.assertEqual({k: (old[k], p[k]) for k in p if p[k] != old[k]}, {**want, "max_entries_per_day": (10, 20)})
@@ -143,11 +144,28 @@ class StartLive(unittest.TestCase):
         self.go()
         self.assertEqual((self.read("score.json")["pilot"], self.read("score_all10.json")), ({**NOW_ON, "order_krw": 6000}, old))
 
+    def test_the_stop_is_one_percent_for_what_is_bought_from_now_on(self):
+        """사용자 12/28 "손절 1퍼센트로 변경": 설정 파일에 −2% 가 적혀 있어도 −1% 로 켜고, 나머지(목표 · 시간 · 금액)와 원본은 그대로다. 들고 있는 것은 살 때의 −2% 를 그대로 쓴다.
+        기록기가 '(지금)' 이라 적는 법이 그렇게 켠 것과 같다 — 다르면 견주는 글이 거짓말이 된다."""
+        old = {**CFG, "pilot": {"blind_ok": True, "order_krw": 6000, "target": 0.02, "stop": 0.02, "hold_sec": 14400}}
+        held = {"pos": {"KRW-O": {"qty": 1.0, "x": op.BASE}}, "orders": {}}
+        self.put("score.json", old)
+        self.put("state_live.json", held)
+        for _ in range(2):                                                                      # 두 번째는 원본(score_all10.json)에서 다시 만든다
+            out, _calls = self.go(only="")
+            self.assertIn("들고 있는 것: O (새 판이 이어서 판다)", out)
+            asked = json.loads(Path(self.td.name, "asked.json").read_text(encoding="utf-8"))["pilot"]
+            self.assertEqual(asked, {**NOW_ON, "order_krw": 6000, "target": 0.02, "hold_sec": 14400})
+            self.assertEqual((self.read("state_live.json"), self.read("score_all10.json")), (held, old))
+        p = ob.check_config({"pilot": asked})
+        self.assertEqual([{k: p[k] for k in op.BASE}], [dict(op.BASE, **more) for name, more in op.RULES.values() if "(지금)" in name])
+        self.assertEqual({k: v for k, v in p.items() if v != {**ob.check_config(old), **{k: NOW_ON[k] for k in NOW_ON if k != "stop"}}[k]}, {"stop": 0.01})      # 이번에 달라진 것은 손절 하나다
+
     def test_the_other_programs_failing_does_not_touch_live_trading(self):
         for env, want in (({"PROBE": "failed"}, "PROBE_FAIL"), ({"TIMER": "failed"}, "TIMER_FAIL")):
             out, _ = self.go(only="", **env)
             self.assertIn(want, out)
-            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
             self.assertFalse(self.stopped())
 
     def test_what_is_held_is_handed_over(self):
@@ -156,7 +174,7 @@ class StartLive(unittest.TestCase):
             self.put("state_live.json", st)
             out, _ = self.go(only="")
             self.assertIn(want, out)
-            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음)\n"), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
             self.assertEqual((self.read("state_live.json"), self.stopped()), (st, False))
 
     def test_a_stop_made_by_hand_stays_and_the_ones_made_here_go(self):
@@ -166,7 +184,7 @@ class StartLive(unittest.TestCase):
             self.calls.write_text("", encoding="utf-8")
             stop.write_text(text, encoding="utf-8")
             out, calls = self.go(only="")
-            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손실 한도 없음 · %s)\n" % said), out)
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1%% · 손실 한도 없음 · %s)\n" % said), out)
             self.assertEqual((stop.read_text(encoding="utf-8"), "restart ob-pilot-live" in calls), (text, True))
             self.calls.write_text("", encoding="utf-8")
             out, _ = self.go(only="", ACTIVE="active activating active")                        # 새 판이 켜지지 않아 되돌려도 그대로 남는다

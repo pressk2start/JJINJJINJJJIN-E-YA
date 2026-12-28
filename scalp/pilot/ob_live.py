@@ -214,7 +214,7 @@ class LiveTrader(object):
     def peaks_text(self, now, start=False):
         """알림에 붙이는 성적과 표. 탈이 나도 알림과 매매는 그대로 간다. 시작 알림에는 성적이 한 줄 더 있다(아침 글은 텔레그램이 한 번에 받는 길이에 가깝다)."""
         try:
-            return record_text(self.dir, start) + peaks_text(self.dir, now)
+            return record_text(self.dir, start, self.p.get("stop")) + peaks_text(self.dir, now)
         except Exception as e:
             return "\n📈 꼭대기로 나눈 표를 만들지 못했다(%s)" % type(e).__name__
 
@@ -403,7 +403,7 @@ class LiveTrader(object):
         self.log({"ev": "sell", "m": m, "t": now, "id": oid, "late": late, "why": info.get("why"), "qty": vol, "funds": round(funds, 4), "fee": round(fee, 4),
                   "avg": funds / vol, "bb": bb, "top": top, "slip_pct": round(100 * (funds / vol / bb - 1), 4) if bb else None, "pnl_krw": round(pnl, 2),
                   "pnl_pct": round(100 * pnl / cost_part, 4) if cost_part > 0 else None, "hold_sec": round(now - pos["t_in"], 1), "closed": done,
-                  "latency_sec": rec.get("latency_sec"), "ver": pos.get("ver", self.ver)})
+                  "latency_sec": rec.get("latency_sec"), "stop": (pos.get("x") or self.p).get("stop"), "ver": pos.get("ver", self.ver)})
         if info.get("why") == "turn" or pos.get("hit"):
             x = pos.get("x") or self.p
             self.s["ghosts"][oid] = {"m": m, "entry": pos["entry"], "t_in": pos["t_in"], "x": {k: x[k] for k in ("target", "stop", "hold_sec")},
@@ -573,9 +573,9 @@ class LiveTrader(object):
                 self.alert("reconcile_" + m, "%s 장부 %.8g 인데 계좌에 %.8g 뿐이다 — 밖에서 팔렸는지 확인" % (m, pos["qty"], cbal + clock), now, gap=0)
         self.keep(now)
         caps = " · ".join(text % self.p[k] for k, text in (("daily_loss_cap_krw", "그날 −%d원 멈춤"), ("loss_cap_krw", "누적 −%d원 멈춤")) if self.p[k]) or "손실 한도 없음"
-        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · %s · 누적 %+.0f원 · 열린 것 %d%s%s%s%s" % (
+        self.notify("▶️ [시범] 실주문 시작 · 한 번 %d원 · 동시 %d · 하루 %d번 · %s · 누적 %+.0f원 · 열린 것 %d · 손절 −%g%%%s%s%s%s" % (
             self.p["order_krw"], self.p["max_open"], self.p["max_entries_per_day"], caps,
-            self.s["cum_pnl"], len(self.s["pos"]), " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note, self.stop_text(), self.peaks_text(now, True)))
+            self.s["cum_pnl"], len(self.s["pos"]), 100 * self.p["stop"], " · 꼭대기에서 %g%% 꺾이면 판다" % (100 * self.p["fade_gap"]) if self.p.get("fade_sec") else "", note, self.stop_text(), self.peaks_text(now, True)))
 
 
 def turn_text(s):
@@ -705,11 +705,12 @@ def odds(got):
     return " · ".join(out + ["번 것 %+.0f원" % sum(p for _x, p in up), "잃은 것 %+.0f원" % sum(p for _x, p in dn), "가장 깊은 낙폭 %.0f원" % (0.0 - deep)])
 
 
-def record_text(state_dir, start=True):
-    """끝난 매매 모두의 성적. start 면 그 가운데 꺾이면 팔기부터의 것(장부에 꼭대기가 적힌 것)도 한 줄 더. 없으면 빈 글."""
-    got = [(100 * pnl / cost, pnl, e.get("top")) for e, pnl, cost in finished(state_dir)]
-    new = [x for x in got if x[2]]
-    return "".join("\n%s %d건: %s" % (name, len(xs), odds([x[:2] for x in xs])) for name, xs in (("📊 실제로 끝난", got), ("· 그 가운데 꺾이면 팔기부터", new if start and len(new) < len(got) else [])) if xs)
+def record_text(state_dir, start=True, stop=None):
+    """끝난 매매 모두의 성적. start 면 그 가운데 꺾이면 팔기부터의 것(장부에 꼭대기가 적힌 것)도 한 줄 더. stop = 지금의 손절 폭: 그 폭으로 산 것만의 성적도 한 줄(그 폭으로 바꾼 뒤 덜 잃는지 보게). 없으면 빈 글."""
+    got = [(100 * pnl / cost, pnl, e.get("top"), e.get("stop")) for e, pnl, cost in finished(state_dir)]
+    new, same = [x for x in got if x[2]], [x for x in got if x[3] == stop]
+    parts = [("📊 실제로 끝난", got)] + ([("· 그 가운데 꺾이면 팔기부터", new)] if start and len(new) < len(got) else []) + ([("· 그 가운데 손절 −%g%%로 산" % (100 * stop), same)] if stop and len(same) < len(got) else [])
+    return "".join("\n%s %d건: %s" % (name, len(xs), odds([x[:2] for x in xs])) for name, xs in parts if xs)
 
 
 def peaks_text(state_dir, now):

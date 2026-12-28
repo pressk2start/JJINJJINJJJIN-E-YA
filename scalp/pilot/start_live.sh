@@ -15,7 +15,8 @@
 # 손실 한도(그날 1천 원 · 누적 5천 원)는 없앤다 (사용자 12/27: "한도 걍 없애자"). 그 한도로 멈춰 있던 것도 새 판이 켜지면서 풀린다. 손실 때문에 저절로 멈추는 일은 이제 없다.
 # 하루 횟수는 10 → 60 → 200 (사용자 12/23 "한도 제한 풀자", 12/27). 200 은 코드가 허락하는 최대이고, 고장 나서 끝없이 사는 것만 막는 값이다.
 # 동시에 드는 종목은 1 → 3 (사용자 12/26: "종목 수도 여유 있게 늘리자". 3 은 코드가 허락하는 최대다).
-# 목표 · 손절 · 보유 시간, 한 번 금액은 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
+# 손절은 −2% → −1% (사용자 12/28 밤 "손절 1퍼센트로 변경"). 설정 파일에 무엇이 적혀 있든 stop_pct 로 쓴다. 들고 있던 것은 살 때의 −2% 를 그대로 쓰고, 켠 뒤에 산 것부터 −1% 다.
+# 목표 · 보유 시간, 한 번 금액은 설정 파일(score_all10.json)에 적힌 그대로 쓴다.
 # 꼭대기를 따라가다 꺾이면 팔기(사용자 12/26 "올라가고 있다 꺾이면 팔고 … 힘이 붙으면 놔둬야지")는 설정에 따로 적혀 있지 않으면 켠다(끄려면 ob_ready.py fade off).
 # 급등을 뒤늦게 타지 않기(사용자 12/27 "급등하는 걸 뒤늦게 타는 건 나도 반대")도 설정에 따로 적혀 있지 않으면 켠다(끄려면 surge_pct 0): 15분 사이에 3% 넘게 뛰고
 #   아직 그 위에 있는 종목은 한 시간 동안 새로 사지 않는다. 내려왔어도 그때의 신호가 꺼졌다 다시 켜지기 전에는 사지 않는다. 거른 것도 산 셈 치고 4시간씩 적어
@@ -59,7 +60,7 @@ back() {                                                             # 바꿔 �
 
 main() {
   local sha="${1:-}" only="${2:-}" count="${3:-200}" home="${PILOT_HOME:-/home/ubuntu}" wait="${PILOT_WAIT:-20}"
-  local base="$home/ob_pilot" state="$home/ob_pilot_state" units="${PILOT_UNITS:-/etc/systemd/system}" unit="ob-pilot-live.service" src out f was mine=""
+  local base="$home/ob_pilot" state="$home/ob_pilot_state" units="${PILOT_UNITS:-/etc/systemd/system}" unit="ob-pilot-live.service" stop_pct=1 src out f was mine=""
   local files="scalp/pilot/ob_live.py scalp/pilot/ob_pilot.py scalp/pilot/ob_paths.py scalp/pilot/ob_ready.py scalp/pilot/crash_live.py trend/h3_executor.py"
   [ "$only" = "all" ] && only=""
   [ -d "$base/trend" ] && [ -f "$state/score.json" ] || fail "예전 시범 파일이나 점수 설정이 없다"
@@ -94,8 +95,8 @@ if only:
 else:                                                                # 'made' 가 있으면 평소 값을 날마다 새로 내는 설정이다. 못 낼 때를 위해 마지막으로 낸 것에서 시작한다
     last = json.load(open(sys.argv[5], encoding='utf-8'))
     c.update({k: last[k] for k in ('markets', 'version', 'fit') if last.get('made')}, made='')
-c['pilot'] = dict({'fade_sec': 600, 'surge_pct': 3}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3, loss_cap_krw=0, daily_loss_cap_krw=0))
-json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" "$state/score.json" || fail "점수 설정에서 $only 를 꺼내지 못했다"
+c['pilot'] = dict({'fade_sec': 600, 'surge_pct': 3}, **dict(c.get('pilot') or {}, max_entries_per_day=int(sys.argv[4]), max_open=3, stop=float(sys.argv[6]) / 100, loss_cap_krw=0, daily_loss_cap_krw=0))
+json.dump(c, open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False)" "$src" "$TMP/score.json" "$only" "$count" "$state/score.json" "$stop_pct" || fail "점수 설정에서 $only 를 꺼내지 못했다"
   if [ -z "$only" ]; then
     echo "· 종목마다의 평소 값을 낸다(1 ~ 3분 걸린다)"
     OB_PILOT_STATE_DIR="$state" OB_WATCH_STATE_DIR="$home/ob_watch_state" OB_PILOT_CONFIG="$TMP/score.json" python3 "$TMP/ob_pilot/scalp/pilot/ob_ready.py" baseline \
@@ -146,7 +147,7 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
   sudo systemctl disable --now ob-watch 2>/dev/null
   if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
   if daily; then echo "TIMER_OK (날마다 평소 값 새로 내기)"; else echo "TIMER_FAIL (평소 값 새로 내기만 못 켰다. 실매매는 켜졌다)"; fi
-  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번 · 손실 한도 없음${mine:+ · $mine})"
+  echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번 · 손절 −$stop_pct% · 손실 한도 없음${mine:+ · $mine})"
 }
 
 main "$@"
