@@ -448,7 +448,24 @@ class ReviewFixes2(Base):
         self.assertIn("KRW-AAA", tr.s["pos"])
         self.ex.px["KRW-AAA"] = 99.0
         tr.step(1015.0, quotes(bb=99.0, ba=99.1), None)
-        self.assertEqual([e["why"] for e in self.ledger() if e["ev"] == "sell"], ["stop"])
+        self.assertEqual([(e["why"], e["stop"]) for e in self.ledger() if e["ev"] == "sell"], [("stop", 0.01)])      # 장부에도 살 때의 손절을 적는다
+
+    def test_what_was_held_when_the_stop_changed_keeps_its_own(self):
+        """사용자 12/28 "손절 1퍼센트로 변경": 바꾸기 전에 산 것은 −2% 에, 그 뒤에 산 것은 −1% 에 판다. 나란히 들고 있어도 섞이지 않는다."""
+        rule = {"target": 0.02, "hold_sec": 14400, "fade_sec": 600, "fade_min": 0.002, "fade_gap": 0.003, "max_open": 3, "max_entries_per_day": 200}
+        tr = self.trader(stop=0.02, **rule)
+        self.buy(tr, 1000.0, "KRW-OLD")
+        tr = self.trader(stop=0.01, **rule)
+        tr.s = ol.load_state(self.dir)
+        both = lambda bb: dict(quotes("KRW-OLD", bb, bb + 0.1), **quotes("KRW-NEW", bb, bb + 0.1))      # noqa: E731
+        self.ex.px["KRW-NEW"] = 100.1
+        tr.step(1005.0, both(100.0), [("KRW-NEW", SC)])
+        self.assertEqual({m: pos["x"]["stop"] for m, pos in tr.s["pos"].items()}, {"KRW-OLD": 0.02, "KRW-NEW": 0.01})
+        for t, bb, left in ((1010.0, 99.1, ["KRW-NEW", "KRW-OLD"]), (1015.0, 99.099, ["KRW-OLD"]), (1020.0, 98.099, ["KRW-OLD"]), (1025.0, 98.098, [])):      # 100.1 에 샀다: −1% = 99.099, −2% = 98.098
+            self.ex.px.update({"KRW-OLD": bb, "KRW-NEW": bb})
+            tr.step(t, both(bb), None)
+            self.assertEqual(sorted(tr.s["pos"]), left, bb)
+        self.assertEqual([(e["m"], e["why"], e["stop"]) for e in self.ledger() if e["ev"] == "sell"], [("KRW-NEW", "stop", 0.01), ("KRW-OLD", "stop", 0.02)])
 
     def test_numbers_that_are_not_numbers_are_refused(self):
         tr = self.trader()
@@ -560,6 +577,12 @@ class Uncertain(Base):
         for total, day, want in ((0, 0, "손실 한도 없음"), (5000, 1000, "그날 −1000원 멈춤 · 누적 −5000원 멈춤"), (0, 1000, "그날 −1000원 멈춤"), (5000, 0, "누적 −5000원 멈춤")):
             self.trader(loss_cap_krw=total, daily_loss_cap_krw=day, max_entries_per_day=200).startup(1000.0)
             self.assertIn(" · 하루 200번 · %s · 누적 +0원 · 열린 것 0" % want, self.sent[-1])
+
+    def test_the_start_message_names_the_stop(self):
+        for more, want in (({"stop": 0.01}, " · 열린 것 0 · 손절 −1%"), ({"stop": 0.02, "fade_sec": 600, "fade_min": 0.002, "fade_gap": 0.003}, " · 열린 것 0 · 손절 −2% · 꼭대기에서 0.3% 꺾이면 판다"),
+                           ({"stop": 0.007}, " · 열린 것 0 · 손절 −0.7%")):
+            self.trader(**more).startup(1000.0, " · 덧붙임")
+            self.assertTrue(self.sent[-1].endswith(want + " · 덧붙임"), self.sent[-1])
 
     def test_restart_warns_when_the_account_has_less_than_the_book(self):
         tr = self.trader()
@@ -937,6 +960,19 @@ class Score(Base):
         self.rows(self.sold("KRW-X", 10000, 10200))                                             # 시작 알림에는 두 줄, 아침 글에는 모두의 것 한 줄만
         start, morning = (self.trader().peaks_text(0.0, *x).split("\n📈")[0].split("\n") for x in ((True,), ()))
         self.assertEqual((len(start), start[:2], start[2].split(":")[0]), (3, morning, "· 그 가운데 꺾이면 팔기부터 2건"))
+
+    def test_what_was_bought_with_the_stop_in_use_has_its_own_line(self):
+        """손절을 바꾼 뒤(사용자 12/28) 덜 잃는지 보려면 그 폭으로 산 것만 따로 봐야 한다: 앞의 206건과 섞이면 평균이 움직이지 않는다."""
+        said = lambda *x, **p: self.trader(**p).peaks_text(0.0, *x).split("\n📈")[0].split("\n")[2:]      # noqa: E731
+        self.rows(self.sold("KRW-X", 10000, 9800), self.sold("KRW-X", 10000, 9750, stop=0.02))
+        self.assertEqual(said(stop=0.01), [])                                                   # 아직 없으면 적지 않는다
+        self.rows(self.sold("KRW-X", 5000, 4940, closed=False, stop=0.01), self.sold("KRW-X", 5000, 4940, stop=0.01), self.sold("KRW-Y", 10000, 10060, stop=0.01), self.sold("KRW-Y", 10000, 9750, stop=0.02))
+        line = "· 그 가운데 손절 −1%로 산 2건: 이김 50%(본전은 67%부터) · 이길 때 +0.60% · 질 때 -1.20% · 손익비 0.50 · 번 것 +60원 · 잃은 것 -120원 · 가장 깊은 낙폭 -120원"
+        self.assertEqual((said(stop=0.01), said(True, stop=0.01)), ([line], [line]))            # 아침 글과 시작 알림에 다 있다
+        self.assertEqual([x.split(":")[0] for x in said(stop=0.02)], ["· 그 가운데 손절 −2%로 산 2건"])
+        self.setUp()
+        self.rows(self.sold("KRW-X", 10000, 9900, stop=0.01))
+        self.assertEqual(said(stop=0.01), [])                                                   # 모두 그 폭이면 위의 줄과 같으므로 적지 않는다
 
     def test_what_was_sold_is_split_by_how_high_it_had_been(self):
         """제3세션 12/28: 산 뒤의 꼭대기(거기서 팔았으면 수수료를 빼고 몇 %)로 나눠, 칸마다 몇 건 · 평균 · 합계, 그 가운데 손절된 것과 그 손실."""

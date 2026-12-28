@@ -255,7 +255,7 @@ class EverySecond(unittest.TestCase):
         self.assertNotIn("1초마다", pb.report([row(9.0, 9.0, quick=None)], {}))
         wide = lambda slow, fast: {k: [9.0, slow, 8.0, fast] for k in op.STOPS}
         text = pb.report([row(0.1, 0.1, stops=x) for x in (dict(wide(-1.0, -0.8), s07=[9.0, -0.9, None, -0.5]), wide(-2.0, -2.2), wide(-1.5, -1.8), {k: v for k, v in wide(9.0, 9.0).items() if k != "stage"}, None)], {})
-        self.assertIn("\n  손절 폭마다 한 번 평균, 5초 → 1초(3건. 괄호는 1초 쪽이 더 비싸게 · 더 싸게 판 것)\n    −2%(지금): -1.500% → -1.600% (1 · 2)\n", text)      # 한 폭이라도 없는 것은 뺀다
+        self.assertIn("\n  손절 폭마다 한 번 평균, 5초 → 1초(3건. 괄호는 1초 쪽이 더 비싸게 · 더 싸게 판 것)\n    −2%(12/28 까지): -1.500% → -1.600% (1 · 2)\n", text)      # 한 폭이라도 없는 것은 뺀다
         self.assertIn("\n    −0.7%: -1.467% → -1.500% (1 · 2)\n    단계별: -1.500% → -1.600% (1 · 2)\n", text)
         self.assertNotIn("손절 폭마다", pb.report([row(0.1, 0.1)], {}))
 
