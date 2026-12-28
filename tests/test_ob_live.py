@@ -1006,6 +1006,17 @@ class Score(Base):
                          "· 0.2 ~ 0.5%%: 4건 · 평균 %+.2f%% · -304원 (손절 3건 -311원)" % pct(5876, 6010, 5872, 5950),
                          "· 0.5 ~ 1%%: 1건 · 평균 %+.2f%% · +17원" % pct(6020), "· 2%% 넘게: 1건 · 평균 %+.2f%% · +147원" % pct(6150)])
 
+    def test_how_many_never_reached_even_before_and_after_the_stop_changed(self):
+        """제3세션 12/29 "한 번도 본전에 못 간 매수의 비율" 을 −1% 로 바꾼 뒤에 산 것만 따로. 한쪽이 없으면 적지 않는다."""
+        one = lambda top, stop=None, m="KRW-X", t=1800000000.0: self.sold(m, 6003.0, 5930.0, t=t, qty=60.0, top=top, why="stop", hold_sec=100.0, **({"stop": stop} if stop else {}))      # noqa: E731
+        line = lambda *x: [y for y in ol.peaks_text(self.dir, 0.0, *x).split("\n") if "비율" in y]      # noqa: E731
+        self.rows(one(99.9), one(100.05, 0.02), one(100.4, 0.02))                               # 어느 폭인지 적지 않던 때의 것도 '그 앞의 것' 이다
+        self.assertEqual(line(0.01), [])
+        self.rows(one(100.0, 0.01), one(100.2, 0.01), one(101.5, 0.01), one(99.0, 0.01), dict(one(99.0, 0.01), top=None), one(99.0, 0.01, "KRW-DOS", ol.BLIND_FROM + 200))      # 꼭대기를 못 잰 것 · 1/14 까지 빼 둔 것은 세지 않는다
+        self.assertEqual(line(0.01), ["· 본전에도 못 간 비율: 손절 −1%로 산 것 50%(2/4) · 그 앞의 것 67%(2/3)"])
+        self.assertEqual((line(), line(0.015)), ([], []))
+        self.assertIn("비율: 손절 −1%로 산 것 50%(2/4)", self.trader(stop=0.01).peaks_text(0.0))
+
     def test_the_research_window_is_left_out_of_the_split(self):
         x = {"qty": 60.0, "top": 100.6, "why": "turn", "hold_sec": 100.0}
         self.rows(self.sold("KRW-DOS", 6003.0, 6020.0, t=ol.BLIND_FROM + 99, **x), self.sold("KRW-DOS", 6003.0, 6010.0, t=ol.BLIND_FROM + 100, **x), self.sold("KRW-X", 6003.0, 6005.0, t=ol.BLIND_FROM + 100, **x))

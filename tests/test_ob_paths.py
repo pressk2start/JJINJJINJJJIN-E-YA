@@ -1359,7 +1359,7 @@ class World(unittest.TestCase):
         for i in range(3000):
             top, pnl = r.choice((99.9, 100.2, 100.4, 100.8, 101.5, 103.0)), r.uniform(-130, 100)
             sold.append({"ev": "sell", "t": self.T0 - 90000 - 600 * i, "m": "KRW-DOS" if i % 5 == 0 else M, "funds": 6000.0 + pnl + 3, "fee": 3.0, "pnl_krw": pnl, "qty": 60.0, "top": top if i < 2000 else None, "hold_sec": 600.0,
-                         "why": "stop" if pnl < -80 else "turn", "closed": True})
+                         "why": "stop" if pnl < -80 else "turn", "closed": True, "stop": 0.02 if i % 2 else 0.01})
         for d in ("paths", "probe"):
             os.makedirs(os.path.join(self.dir, d))
         ob.append_lines(os.path.join(self.dir, "paths", "whatif.jsonl"), rows)
@@ -1371,7 +1371,7 @@ class World(unittest.TestCase):
         self.assertEqual((len(parts), [x[0] for x in parts], parts[1][:3] != "▶️ "), (2, ["☀", "▶"], True))
         self.assertLess(max(len(x.encode("utf-16-le")) // 2 for x in parts), 4096)
         text = "\n".join(parts)
-        for want in ["📊 실제로 끝난 3000건", "▶ 손실 쪽에서도 꺾임을 보면", "으뜸 '상승 실패 감지'", "▶ 손절 폭마다: ", "나눠 보면 한 번 평균 %", "▶ 다시 사는 것까지 넣으면", "으뜸 '−1% + 본전 지키기'", "📈", "📒", "들고 있는 것을 5초 대신", "5초 → 1초", "화살표는",
+        for want in ["📊 실제로 끝난 3000건", "· 그 가운데 손절 −2%로 산 1500건: ", "· 본전에도 못 간 비율: 손절 −2%로 산 것 ", "▶ 손실 쪽에서도 꺾임을 보면", "으뜸 '상승 실패 감지'", "▶ 손절 폭마다: ", "나눠 보면 한 번 평균 %", "▶ 다시 사는 것까지 넣으면", "으뜸 '−1% + 본전 지키기'", "📈", "📒", "들고 있는 것을 5초 대신", "5초 → 1초", "화살표는",
                      "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것", "산 것(", "안 산 신호(", "꼭대기가 0.5% 넘게("] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
                          "· %s: " % op.RULES[k][0] for k in op.TELL] + ["· %s: %s" % (x, how) for x in op.STOPS.values() for how in ("모두", "하루")] + ["· %s: 하루" % x for x in op.FALL.values()] + ["· " + x[0] for x in op.SIDES if x[5]]:
             self.assertIn(want, text)
@@ -2051,7 +2051,9 @@ class Report(unittest.TestCase):
             self.assertEqual({k: v[:2] for k, v in tr.out.items()}, {"a": [240, "weak"], "b": [20, "stop"]})
             self.assertEqual(op.parse_rule("wait=120")[1], {"wait": 120.0, "fast": 1.0})                     # 적지 않으면 급히 빠져도 기다린다
             self.assertIn("  fail=1,wait=60,fast=0.006,arm=0.005: 평균 -0.699%", run("--rule", "fail=1,wait=60,fast=0.006,arm=0.005")[1])
-            for bad in ("guage=2", "hold_sec=20000", "stop=x", "fail=1", "fast=0.006"):
+            for k in op.FALL:                                                                               # 손실 쪽의 꺾임도 숫자를 바꿔 가며 다시 돌려 볼 수 있다
+                self.assertEqual(op.parse_rule(",".join("%s=%r" % x for x in op.RULES[k][1].items()))[1], op.RULES[k][1])
+            for bad in ("guage=2", "hold_sec=20000", "stop=x", "fail=1", "fast=0.006", "deep=1"):
                 self.assertEqual(run("--rule", bad)[0], 2)
 
 
