@@ -125,7 +125,7 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
 
 쓰기
   python3 ob_paths.py                                       지금까지 모은 것의 표
-  python3 ob_paths.py --dir 받은폴더 --replay               raw 를 처음부터 다시 돌린 표. 서버에서 말고, 내려받은 PC 에서 한다
+  python3 ob_paths.py --dir 받은폴더 --replay               raw 를 처음부터 다시 돌린 표. 서버에서 말고, 내려받은 PC 에서 한다(윈도우면 python). 이 파일과 ob_pilot.py 가 한 폴더에 있으면 된다
   python3 ob_paths.py --dir 받은폴더 --rule gauge=6,stop=0.015 --rule wait=120     다른 파는 법도 함께(BASE 에서 다른 값만 적는다)
 """
 import argparse
@@ -140,8 +140,13 @@ import os
 import shutil
 import sys
 import time
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import fcntl  # noqa: F401
+except ImportError:                # 윈도우에는 없다. ob_pilot 이 매매를 하나만 띄우는 데 쓰는 것이라, 내려받은 PC 에서 표를 내는 데는 빈 것이면 된다
+    sys.modules["fcntl"] = types.ModuleType("fcntl")
 import ob_pilot as ob  # noqa: E402  (점수 · 파는 규칙을 그대로 불러 쓴다)
 
 PATH_SEC = 14400                   # 산 뒤 따라가는 시간
@@ -1458,6 +1463,8 @@ def main(argv=None):
     ap.add_argument("--replay", action="store_true", help="raw 를 처음부터 다시 돌린다")
     ap.add_argument("--rule", action="append", default=[], help="다시 돌려 볼 파는 법, 예: gauge=6,stop=0.015 (여러 번 적을 수 있다)")
     a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")          # 윈도우에서 표를 파일이나 다른 프로그램으로 받으면 cp949 라 '−' 에서 멈춘다
     try:
         rules = dict(RULES, **{t: parse_rule(t) for t in a.rule})
     except ValueError as e:

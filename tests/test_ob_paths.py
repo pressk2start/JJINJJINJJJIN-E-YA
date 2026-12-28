@@ -10,6 +10,8 @@ import itertools
 import json
 import os
 import random
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1886,14 +1888,33 @@ class Report(unittest.TestCase):
             ob.append_lines(os.path.join(td, "whatif.jsonl"), [dict(r, t=now - 86400 + i) for i, r in enumerate(self.some()[:2])])
             self.assertIn("(12/28 부터)\n▶ 들고 있는 것을 5초 대신", op.Recorder.day_text(rec, now))
 
+    def one_file(self, td):
+        """사서 4시간 내내 −0.6% 에 머문 것 하나의 파일."""
+        os.makedirs(os.path.join(td, "raw", "20270117"))
+        tr = op.Trace(head(t=1800147600.0))
+        lines = [{"head": tr.head}, {"cuts": CUTS}] + [x for k in range(1, 721) for x in (([{"v": [20 * k, 0, 1, 5, 0.15, 0, 0, 0], "mk": None}] if k % 3 == 0 else []) + [
+            [20 * k, 99.4, 99.5, 1, 1, 1, 1, 0, None]])] + [{"sell": {"t": 1800147600.0 + 14400, "why": "time", "bb": 99.4, "funds": 5964.0, "fee": 3.0, "pnl_krw": -42.0, "closed": True}}]
+        with gzip.open(os.path.join(td, "raw", "20270117", "b1.jsonl.gz"), "wt", encoding="utf-8") as f:
+            f.write("".join(json.dumps(x) + "\n" for x in lines))
+
+    def test_it_runs_on_a_windows_pc(self):
+        """내려받은 기록은 윈도우 PC 에서 다시 센다. 거기에는 fcntl 이 없고, 표를 파일이나 다른 프로그램으로 받으면 글자표가 cp949 다. 두 파일만 옮겨도 된다."""
+        windows = "\n".join(("import runpy, sys", "class No(object):", "    def find_spec(self, name, path=None, target=None):", "        if name == 'fcntl': raise ModuleNotFoundError(name)",
+                             "sys.meta_path.insert(0, No())", "sys.modules.pop('fcntl', None)", "sys.argv = sys.argv[1:]", "runpy.run_path(sys.argv[0], run_name='__main__')"))
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as code:
+            self.one_file(td)
+            for name in ("ob_paths.py", "ob_pilot.py"):
+                shutil.copy(os.path.join(HERE, "..", "scalp", "pilot", name), code)
+            got = subprocess.run([sys.executable, "-c", windows, os.path.join(code, "ob_paths.py"), "--dir", td, "--replay"], capture_output=True, timeout=100,
+                                 env=dict(os.environ, PYTHONIOENCODING="cp949"))
+            self.assertEqual((got.returncode, got.stderr), (0, b""))
+            text = got.stdout.decode("utf-8")
+            self.assertIn("■ 손절 폭을 바꿨다면: 산 것과 안 산 신호 1번을", text)
+            self.assertIn("  −2%(지금): 모두 -42원", text)
+
     def test_other_ways_can_be_tried_later_from_the_files(self):
         with tempfile.TemporaryDirectory() as td:
-            os.makedirs(os.path.join(td, "raw", "20270117"))
-            tr = op.Trace(head(t=1800147600.0))
-            lines = [{"head": tr.head}, {"cuts": CUTS}] + [x for k in range(1, 721) for x in (([{"v": [20 * k, 0, 1, 5, 0.15, 0, 0, 0], "mk": None}] if k % 3 == 0 else []) + [
-                [20 * k, 99.4, 99.5, 1, 1, 1, 1, 0, None]])] + [{"sell": {"t": 1800147600.0 + 14400, "why": "time", "bb": 99.4, "funds": 5964.0, "fee": 3.0, "pnl_krw": -42.0, "closed": True}}]
-            with gzip.open(os.path.join(td, "raw", "20270117", "b1.jsonl.gz"), "wt", encoding="utf-8") as f:
-                f.write("".join(json.dumps(x) + "\n" for x in lines))
+            self.one_file(td)
 
             def run(*args):
                 with contextlib.redirect_stdout(io.StringIO()) as buf:
