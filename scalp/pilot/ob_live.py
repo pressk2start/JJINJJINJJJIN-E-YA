@@ -716,7 +716,8 @@ def record_text(state_dir, start=True, stop=None):
 def peaks_text(state_dir, now, stop=None):
     """끝난 매매를 산 뒤의 꼭대기로 나눈 글(제3세션 12/28: 올라가 본 적이 있는 것과 처음부터 내린 것을 나눠 본다). 장부에 꼭대기(top)가 적힌 것 — 꺾이면 팔기부터 — 만 센다.
     기존 10종목의 급락 연구 검증 구간인 것은 그 구간이 끝날 때까지 빼고, 몇 건인지만 적는다. 셀 것이 없으면 빈 글.
-    stop = 지금의 손절 폭: 본전에도 못 간 것의 비율을 그 폭으로 산 것과 그 앞의 것으로 나눠 한 줄 더(제3세션 12/29). 손절이 좁으면 본전에 닿기 전에 잘리는 것이 있어 사는 것이 그대로여도 조금 는다."""
+    stop = 지금의 손절 폭: 본전에도 못 간 것의 비율을 그 폭으로 산 것과 그 앞의 것으로 나눠 한 줄 더(제3세션 12/29). 손절이 좁으면 본전에 닿기 전에 잘려
+    사는 것이 그대로여도 는다(가짜 시장에서 −2% 4% → −1% 23%). 사는 쪽이 나아졌는지는 이 비율이 아니라, 파는 법과 상관없이 재는 4시간의 기록(ob_paths)으로 본다."""
     got, hidden, never = [[] for _ in PEAK_NAMES], 0, {}
     for e, pnl, cost in finished(state_dir):
         if not e.get("top"):
@@ -735,7 +736,7 @@ def peaks_text(state_dir, now, stop=None):
             out.append("\n· %s: %d건 · 평균 %+.2f%% · %+.0f원%s" % (name, len(xs), sum(x for x, _p, _s in xs) / len(xs), sum(p for _x, p, _s in xs),
                                                             " (손절 %d건 %+.0f원)" % (len(cut), sum(cut)) if cut else ""))
     if stop and len(never) == 2:
-        out.append("\n· 본전에도 못 간 비율: 손절 −%g%%로 산 것 %s · 그 앞의 것 %s" % ((100 * stop,) + tuple("%.0f%%(%d/%d)" % (100.0 * sum(never[x]) / len(never[x]), sum(never[x]), len(never[x])) for x in (True, False))))
+        out.append("\n· 본전에도 못 간 비율: 손절 −%g%%로 산 것 %s · 그 앞의 것 %s (손절이 좁으면 저절로 는다)" % ((100 * stop,) + tuple("%.0f%%(%d/%d)" % (100.0 * sum(never[x]) / len(never[x]), sum(never[x]), len(never[x])) for x in (True, False))))
     return "\n📈 산 뒤 꼭대기에서 팔았으면 얼마였나로 나눈 것(꺾이면 팔기부터 %d건%s) → 실제로 끝난 값%s" % (
         sum(map(len, got)), " · 1/14 까지 빼 둔 것 %d" % hidden if hidden else "", "".join(out)) if out or hidden else ""
 

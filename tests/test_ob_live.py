@@ -1013,7 +1013,7 @@ class Score(Base):
         self.rows(one(99.9), one(100.05, 0.02), one(100.4, 0.02))                               # 어느 폭인지 적지 않던 때의 것도 '그 앞의 것' 이다
         self.assertEqual(line(0.01), [])
         self.rows(one(100.0, 0.01), one(100.2, 0.01), one(101.5, 0.01), one(99.0, 0.01), dict(one(99.0, 0.01), top=None), one(99.0, 0.01, "KRW-DOS", ol.BLIND_FROM + 200))      # 꼭대기를 못 잰 것 · 1/14 까지 빼 둔 것은 세지 않는다
-        self.assertEqual(line(0.01), ["· 본전에도 못 간 비율: 손절 −1%로 산 것 50%(2/4) · 그 앞의 것 67%(2/3)"])
+        self.assertEqual(line(0.01), ["· 본전에도 못 간 비율: 손절 −1%로 산 것 50%(2/4) · 그 앞의 것 67%(2/3) (손절이 좁으면 저절로 는다)"])
         self.assertEqual((line(), line(0.015)), ([], []))
         self.assertIn("비율: 손절 −1%로 산 것 50%(2/4)", self.trader(stop=0.01).peaks_text(0.0))
 
