@@ -87,6 +87,7 @@ DUST_KRW = 1000
 ALERT_GAP_SEC = 3600
 SELL_RETRY_SEC = 60                             # 매도가 거절 · 체결 0 으로 끝나면 이만큼 뒤에 새 번호로 다시
 NOQUOTE_SEC = 300                               # 들고 있는 종목의 호가를 이만큼 못 읽으면 알린다
+TG_MOST = 4000                                  # 텔레그램이 한 번에 받는 길이는 4,096자인데 그림 글자는 두 자로 센다
 TOL = 1e-9                                      # 문턱 비교의 상대 여유(ob_pilot 과 같다 — 정확히 +1% 에 닿은 것을 놓치지 않게)
 LIVE_MAX = {"order_krw": 10000, "max_open": 3, "budget_krw": 100000, "max_entries_per_day": 200}     # 실주문이 따로 지키는 최대(ob_pilot.HARD_MAX 와 같아야 한다 — 검사)
 BLIND_MARKETS = ("KRW-PIEVERSE", "KRW-SANC", "KRW-EUL", "KRW-O", "KRW-CASHCAT", "KRW-VANA", "KRW-CP", "KRW-DOS", "KRW-BARD", "KRW-TRUMP")
@@ -584,6 +585,18 @@ def turn_text(s):
 
 
 # ---------------------------------------------------------------- 만들기 · 사람이 쓰는 것
+def in_parts(send):
+    """긴 알림은 나눠 보낸다: TG_MOST 를 넘으면 텔레그램이 통째로 받지 않는다(아침 글이 그만큼 길 수 있다). 되도록 ▶ 로 시작하는 줄 앞에서, 아니면 줄이 끝나는 데서 끊는다. → 다 전해졌나."""
+    def say(text):
+        done = True
+        while text:
+            cut = len(text) if len(text) <= TG_MOST else next((at for at in (text.rfind(mark, 1, TG_MOST) for mark in ("\n▶", "\n")) if at > 0), TG_MOST)
+            done = send(text[:cut]) and done
+            text = text[cut:].lstrip("\n")
+        return done
+    return say
+
+
 def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_pids=None, sleep=time.sleep):
     """→ (LiveTrader, "") 또는 (None, 까닭). 키는 환경변수 → OB_PILOT_ENV_FILE 순으로 찾는다. 값은 찍지 않는다."""
     bad = over_limits(params)
@@ -598,7 +611,7 @@ def make_trader(params, state_dir, version="", environ=None, exchange=None, bot_
             return None, "업비트 API 키가 없다(OB_PILOT_ACCESS_KEY · OB_PILOT_SECRET_KEY, 또는 봇 .env 의 UPBIT_ACCESS_KEY · UPBIT_SECRET_KEY)"
         exchange = hx.Upbit(access, secret)
     token, chats = hx.telegram_settings(env)
-    return LiveTrader(params, exchange, state_dir, load_state(state_dir), notify=hx.telegram_to(token, chats), bot_pids=bot_pids,
+    return LiveTrader(params, exchange, state_dir, load_state(state_dir), notify=in_parts(hx.telegram_to(token, chats)), bot_pids=bot_pids,
                       sleep=sleep, version=version), ""
 
 

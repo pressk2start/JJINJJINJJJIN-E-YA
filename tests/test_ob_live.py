@@ -1244,6 +1244,30 @@ class Making(Base):
         self.assertEqual((tr.ex.access, tr.ex.secret, tr.ver), ("abc-access", "xyz-secret", "v1"))
         self.assertNotIn("xyz-secret", why)
 
+    def test_a_long_message_goes_out_in_parts(self):
+        """텔레그램은 4,096자를 넘는 글을 통째로 받지 않는다: 덩이(▶)나 줄이 끝나는 데서 나눠 차례로 보낸다. 짧은 글은 그대로고, 하나라도 못 갔으면 못 간 것이다."""
+        sent, answers = [], []
+        say = ol.in_parts(lambda t: (sent.append(t), answers.pop(0) if answers else True)[1])
+        def go(text, *more):
+            sent.clear()
+            answers[:] = more
+            return say(text), [len(x) for x in sent], [x[:3] for x in sent]
+        most = ol.TG_MOST
+        self.assertLess(most, 4096)
+        self.assertEqual([go("가" * most, x) for x in (True, False)], [(True, [most], ["가가가"]), (False, [most], ["가가가"])])
+        self.assertEqual(go("가" * (most + 1)), (True, [most, 1], ["가가가", "가"]))                         # 끊을 데가 없다
+        rows = lambda name, n: "▶ %s" % name + "".join("\n· %03d %s" % (i, "나" * 93) for i in range(n))          # 한 줄에 100자
+        text = "☀️ 머리\n" + "\n".join((rows("A", 10), rows("B", 20), rows("C", 15), rows("D", 45)))
+        self.assertEqual(go(text), (True, [3013, 1503, 3903, 599], ["☀️ ", "▶ C", "▶ D", "· 0"]))           # ▶ 앞에서, 한 덩이가 너무 길면 줄 끝에서
+        self.assertEqual("\n".join(sent), text)                                                            # 빠지거나 겹친 줄이 없다
+        for answers_, want in (((True, False), False), ((False, True), False), ((True, True), True)):
+            self.assertEqual(go(text, *answers_)[:2], (want, [3013, 1503, 3903, 599]))                      # 하나가 못 가도 나머지는 보낸다
+        with mock.patch.object(hx, "telegram_to", lambda token, chats: lambda t: sent.append(t) or True):
+            tr, _why = ol.make_trader(PARAMS, self.dir, environ={"OB_PILOT_ENV_FILE": "없음"}, exchange=self.ex)
+        sent.clear()
+        self.assertTrue(tr.notify(text))
+        self.assertEqual(len(sent), 4)
+
     def test_summary_and_reset_halt(self):
         self.assertEqual(ol.summary(self.dir), "")
         tr = self.trader()

@@ -19,6 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scalp" / "pilot"))
 sys.path.insert(0, str(ROOT / "tests"))
+import ob_paths as op  # noqa: E402
 import ob_pilot as ob  # noqa: E402
 import ob_probe as pb  # noqa: E402
 from test_ob_live import PARAMS, SC, FakeEx, ol, quotes  # noqa: E402
@@ -189,12 +190,74 @@ class EverySecond(unittest.TestCase):
                 seen[got["why"]] = seen.get(got["why"], 0) + 1
         self.assertTrue(min(seen.get(k, 0) for k in ("turn", "stop", "time")) >= 5, seen)
 
+    HEAD = {"id": "b1", "kind": "buy", "m": M, "t": 1000.0, "from": 0.0, "entry": 100.3, "paid": 100.35, "t_on": None, "again": 1, "at": {"mk": [None, 0.0, 0.0, 1.0]}}
+
+    def widths(self, px, five, signals=(), **over):
+        """px = 1002초부터 1초마다의 값, five = 적힌 5초마다의 줄 [(초, 값)], signals = [(초, 켜졌나)] → stops()."""
+        rows = sorted([(sec, 1, [sec, bb, bb + 0.1, 1, 1, 1, 1, 0, None]) for sec, bb in five] + [(sec, 0, {"v": [sec, int(on), 1, 5], "mk": None}) for sec, on in signals], key=lambda x: x[:2])
+        tr = dict({"id": "b1", "orders": {"b1": {"t_send": 1000.4}}, "snaps": [book(1002.0 + i, p, p + 0.1) for i, p in enumerate(px)]}, **over)
+        return pb.stops(tr, self.BUY, [json.dumps(x) for x in [{"head": self.HEAD}, {"cuts": [0.0, 1.0, 0.0]}] + [x for _sec, _k, x in rows]])
+
+    def test_every_width_is_seen_every_five_seconds_and_every_second(self):
+        """제3세션 12/28 밤 "1초와 5초 호가 감시 차이를 비교한다": 1초에 0.2 씩 내려간다. 산 값 100.3 의 −0.7% = 99.598, −0.8% = 99.498, −1% = 99.297, −1.2% = 99.096, −1.5% = 98.796, −2% = 98.294."""
+        px = [100.0 - 0.2 * i for i in range(12)]                                                           # 2초 100.0 … 13초 97.8
+        got = self.widths(px, [(5.0, 99.4), (10.0, 98.4), (15.0, 97.4)])
+        want = {"s07": (5, 99.4, 5, 99.4), "s08": (5, 99.4, 5, 99.4), "s10": (10, 98.4, 6, 99.2), "s12": (10, 98.4, 7, 99.0), "s15": (10, 98.4, 9, 98.6), "now": (15, 97.4, 11, 98.2), "stage": (5, 99.4, 5, 99.4), "s10be": (10, 98.4, 6, 99.2)}
+        self.assertEqual(got, {k: [float(a), self.net(b), float(c), self.net(d)] for k, (a, b, c, d) in want.items()})
+        self.assertEqual(list(got), list(op.STOPS))
+        got = self.widths(px[:6], [(5.0, 99.4), (10.0, 98.4)])                                             # 5초 쪽이 아직 안 판 것(−2%)은 없고, 1초 쪽이 걸리지 않은 것은 마지막에 본 값(99.0)이다
+        self.assertEqual((got["s10"], got["s15"], "now" in got), ([10.0, self.net(98.4), 6.0, self.net(99.2)], [10.0, self.net(98.4), None, self.net(99.0)], False))
+        path, five = [100.4] * 8 + [103.0, 102.8, 102.6, 101.5, 101.5], [(5.0, 100.4), (10.0, 103.0), (15.0, 101.5)]
+        self.assertEqual(self.widths(path, five)["now"], [15.0, self.net(101.5), 12.0, self.net(102.6)])   # 꺾이면 파는 것도
+        self.assertEqual(self.widths(path, five, [(4.0, True), (12.5, False)])["now"], [15.0, self.net(101.5), 13.0, self.net(101.5)])      # 신호가 꺼진 것을 안 때부터
+        for more in (dict(partial=True), dict(orders={}), dict(orders={"b1": {"t_send": None}}), dict(snaps=[])):
+            self.assertIsNone(self.widths(px, [(5.0, 99.4)], **more), more)
+        tr = {"id": "b1", "orders": {"b1": {"t_send": 1000.4}}, "snaps": [book(1002.0, 100.0, 100.1)]}
+        self.assertEqual([pb.stops(tr, self.BUY, x) for x in ([], ['{"cuts": [1, 2, 3]}'], ["[5.0, 1, 1]"], ['{"head'])], [None] * 4)
+
+    def test_every_width_against_the_other_calculations(self):
+        """5초 쪽은 4시간 기록이 적은 것(ob_paths)과 같고, 1초 쪽의 −2% 는 quick 과, 다른 폭은 '그 폭에 닿은 첫 읽기와 지금처럼 파는 때 가운데 먼저' 와 같다."""
+        r, early = random.Random(9), 0
+        for n in range(60):
+            px, px1, sec, signals, on = 100.3, [], 0, [], None
+            while sec < 1500:
+                sec += 1
+                px = round(px * (1 + r.gauss(0, 0.06) / 100), 2)
+                px1.append((sec, px))
+                if sec % 60 == 30:
+                    signals.append((sec + 0.5, r.random() < 0.5))
+            five = [(float(sec), bb) for sec, bb in px1 if sec % 5 == 0]
+            seen = [(sec, bb) for sec, bb in px1 if sec >= 2]
+            got = self.widths([bb for _sec, bb in seen], five, signals)
+            rows = [(sec, 0, {"v": [sec, int(on), 1, 5], "mk": None}) for sec, on in signals] + [(sec, 1, [sec, bb, bb + 0.1, 1, 1, 1, 1, 0, None]) for sec, bb in five]
+            paper = op.Trace(dict(self.HEAD))
+            for _sec, _k, x in sorted(rows, key=lambda x: x[:2]):
+                paper.feed(x)
+            self.assertEqual({k: v[:2] for k, v in got.items()}, {k: paper.out[k][::2] for k in op.STOPS if k in paper.out}, n)
+            tr = {"id": "b1", "x": self.X, "orders": {"b1": {"t_send": 1000.4}}, "snaps": [book(1000.0 + sec, bb, bb + 0.1) for sec, bb in seen]}
+            one = pb.quick(tr, self.BUY, [{"bb": 100.0}], (1000.0, [(sec, on) for sec, on in signals]))
+            if "now" in got:
+                self.assertEqual(got["now"][2:], [None if one["why"] == "open" else one["sec"], one["net"]], n)
+            end = one["sec"] if one["why"] != "open" else 1e9
+            for k, width in (("s07", 0.7), ("s08", 0.8), ("s10", 1.0), ("s12", 1.2), ("s15", 1.5)):
+                hit = next(((float(sec), bb) for sec, bb in seen if 100 * (bb / 100.3 - 1) <= -width + 1e-7), (1e9, None))
+                if k in got:
+                    want = [hit[0], self.net(hit[1])] if hit[0] <= end else [end, one["net"]] if end < 1e9 else [None, self.net(seen[-1][1])]
+                    self.assertEqual(got[k][2:], want, (n, k))
+                    early += got[k][2] is not None and got[k][2] < got[k][0]
+        self.assertGreater(early, 60)
+
     def test_it_is_in_the_report(self):
         row = lambda net, slow, **more: dict({"closed": True, "real": 0.1, "buy": {"after": {}, "drift": None, "impact": None, "spread": None, "wait_send": None, "top_krw": None},
                                               "sell": {"after": {}, "drift": None, "impact": None, "spread": None, "wait_send": None, "top_krw": None}, "quick": {"net": net, "slow": slow}}, **more)
         text = pb.report([row(1.0, 0.5), row(0.7, 0.4), row(0.2, 0.4), row(0.3, 0.3), row(9.0, 9.0, quick=None)], {})
         self.assertIn("  파는 법은 그대로 두고 1초마다 봤다면 +0.550% (4건)\n  그 건들을 5초마다 본 지금 +0.400% (4건)\n  1초마다 본 쪽이 비싸게 판 것 2건 · 싸게 판 것 1건\n", text)
         self.assertNotIn("1초마다", pb.report([row(9.0, 9.0, quick=None)], {}))
+        wide = lambda slow, fast: {k: [9.0, slow, 8.0, fast] for k in op.STOPS}
+        text = pb.report([row(0.1, 0.1, stops=x) for x in (dict(wide(-1.0, -0.8), s07=[9.0, -0.9, None, -0.5]), wide(-2.0, -2.2), wide(-1.5, -1.8), {k: v for k, v in wide(9.0, 9.0).items() if k != "stage"}, None)], {})
+        self.assertIn("\n  손절 폭마다 한 번 평균, 5초 → 1초(3건. 괄호는 1초 쪽이 더 비싸게 · 더 싸게 판 것)\n    −2%(지금): -1.500% → -1.600% (1 · 2)\n", text)      # 한 폭이라도 없는 것은 뺀다
+        self.assertIn("\n    −0.7%: -1.467% → -1.500% (1 · 2)\n    단계별: -1.500% → -1.600% (1 · 2)\n", text)
+        self.assertNotIn("손절 폭마다", pb.report([row(0.1, 0.1)], {}))
 
 
 class WithTheRealTrader(unittest.TestCase):
@@ -269,27 +332,45 @@ class WithTheRealTrader(unittest.TestCase):
         for want in ("끝난 매매 1건", "실제 %+.3f%%" % r["real"], "탈 난 것: 없음"):
             self.assertIn(want, text)
 
+    def path_of(self, oid, where):
+        """ob_paths 가 적는 파일: 5초마다 본 쪽은 1.5초에 −1.2% 를 읽었다."""
+        folder = self.live / "paths" / where
+        folder.mkdir(parents=True)
+        with (open if where == "open" else gzip.open)(folder / (oid + (".jsonl" if where == "open" else ".jsonl.gz")), "wt", encoding="utf-8") as f:
+            f.write(json.dumps({"head": dict(EverySecond.HEAD, t=self.placed_at, entry=100.1, paid=100.1 * 1.0005)}) + "\n[1.5, 98.9, 99.0, 1, 1, 1, 1, 0, null]\n")
+
+    def test_what_was_cleared_by_hand_is_not_compared(self):
+        """사람이 앱에서 정리한 것은 1초 호가가 거기서 끊기는데 5초 쪽은 4시간을 이어 간다: 견주면 1초 쪽만 못 본 것이 된다."""
+        self.step(100.0, 100.1, 100.1, [(M, SC)])
+        self.path_of(self.probe.trades[0]["id"], "open")
+        self.probe.trades[0]["snaps"].append(book(time.time() + 1.0, 100.0, 100.1))
+        self.tr.s["pos"].clear()
+        self.tr.save()
+        self.see()
+        r, = self.finish()
+        self.assertFalse({"quick", "stops"} & set(r))
+        self.assertNotIn("failed", r)
+
     def test_every_second_is_added_when_the_path_is_there(self):
-        """ob_paths 가 적고 있는 파일(open)이나 눌러 담은 것(raw)이 있을 때만 quick 이 붙는다. 다른 값은 그대로다."""
+        """ob_paths 가 적고 있는 파일(open)이나 눌러 담은 것(raw)이 있을 때만 quick · stops 가 붙는다. 다른 값은 그대로다."""
         rows = {}
         for where in (None, "open", "raw/20260101"):
             self.step(100.0, 100.1, 100.1, [(M, SC)])
             oid = self.probe.trades[0]["id"]
             if where:
-                folder = self.live / "paths" / where
-                folder.mkdir(parents=True)
-                with (open if where == "open" else gzip.open)(folder / (oid + (".jsonl" if where == "open" else ".jsonl.gz")), "wt", encoding="utf-8") as f:
-                    f.write(json.dumps({"head": {"t": self.placed_at, "t_on": None}}) + "\n")
+                self.path_of(oid, where)
             for tr in self.probe.trades:
                 tr["snaps"] = [s for s in tr["snaps"] if s[0] <= time.time()]
             self.probe.trades[0]["snaps"].append(book(time.time() + 1.0, 101.9, 102.0))                 # 그사이 1초 호가: +1% 위에 닿았다
             self.step(101.7, 101.8, 101.6)
             rows[where] = self.finish()[-1]
-        self.assertNotIn("quick", rows[None])
+        self.assertFalse({"quick", "stops"} & set(rows[None]))
+        net = lambda bb: round(100 * (bb * 0.9995 / (100.1 * 1.0005) - 1), 4)
         for where in ("open", "raw/20260101"):
             q = rows[where]["quick"]
             self.assertEqual((q["why"], q["net"], q["slow"]), ("target", round(100 * (101.9 * 0.9995 / (100.1 * 1.0005) - 1), 4), round(100 * (101.7 * 0.9995 / (100.1 * 1.0005) - 1), 4)))
-            self.assertEqual(set(rows[where]) - {"quick"}, set(rows[None]))
+            self.assertEqual(rows[where]["stops"], {k: [1.5, net(98.9), None, net(101.9)] for k in ("s10", "s08", "s07", "stage", "s10be")})      # 아직 팔지 않은 폭은 없다
+            self.assertEqual(set(rows[where]) - {"quick", "stops"}, set(rows[None]))
 
     def test_a_refused_buy_is_written_with_its_reason(self):
         self.ex.fail = "reject"
