@@ -929,8 +929,9 @@ class Score(Base):
         self.ex.px["KRW-AAA"] = 98.0
         tr.step(1005.0, quotes(bb=98.0, ba=98.1), None)
         pct = [json.loads(x) for x in open(self.dir + "/ledger_live.jsonl", encoding="utf-8")][-1]["pnl_pct"]
-        first, second = self.sent[-1].split("\n")
+        first, new, second = self.sent[-1].split("\n")
         self.assertIn("🔴 [시범] KRW-AAA 매도(손절) %+.2f%% " % pct, first)
+        self.assertEqual(new, "손절 −1%%로 산 것 1건 중 0건 이김(0%%) · 평균 %+.2f%%" % pct)      # 앞의 셋은 어느 폭으로 샀는지 적히지 않은 것이다
         self.assertTrue(first.endswith("원 (수수료 뺀 값)"))                                  # 산 뒤로 오른 적이 없으면 꼭대기는 적지 않는다
         self.assertLess(pct, 100 * (98.0 / 100.1 - 1))                                        # 수수료가 빠져 있다
         self.assertTrue(second.startswith("지금까지 4건 중 1건 이김(25%%) · 평균 %+.2f%%(이길 때 +2.00 · 질 때 %+.2f) · 누적 " % ((2 - 2 - 1 + pct) / 4, (-2 - 1 + pct) / 3)), second)
@@ -970,9 +971,27 @@ class Score(Base):
         line = "· 그 가운데 손절 −1%로 산 2건: 이김 50%(본전은 67%부터) · 이길 때 +0.60% · 질 때 -1.20% · 손익비 0.50 · 번 것 +60원 · 잃은 것 -120원 · 가장 깊은 낙폭 -120원"
         self.assertEqual((said(stop=0.01), said(True, stop=0.01)), ([line], [line]))            # 아침 글과 시작 알림에 다 있다
         self.assertEqual([x.split(":")[0] for x in said(stop=0.02)], ["· 그 가운데 손절 −2%로 산 2건"])
+        self.assertEqual([ol.tally_text(self.dir, x) for x in (0.01, 0.015, None)], [            # 매도 알림에는 그 폭의 것을 앞에
+            "손절 −1%로 산 것 2건 중 1건 이김(50%) · 평균 -0.30%(이길 때 +0.60 · 질 때 -1.20)\n지금까지 5건 중 1건 이김(20%) · 평균 -1.52%(이길 때 +0.60 · 질 때 -2.05) · "]
+                         + ["지금까지 5건 중 1건 이김(20%) · 평균 -1.52%(이길 때 +0.60 · 질 때 -2.05) · "] * 2)
         self.setUp()
         self.rows(self.sold("KRW-X", 10000, 9900, stop=0.01))
-        self.assertEqual(said(stop=0.01), [])                                                   # 모두 그 폭이면 위의 줄과 같으므로 적지 않는다
+        self.assertEqual((said(stop=0.01), ol.tally_text(self.dir, 0.01)), ([], "지금까지 1건 중 0건 이김(0%) · 평균 -1.00% · "))      # 모두 그 폭이면 위의 줄과 같으므로 적지 않는다
+
+    def test_the_sell_notice_puts_the_stop_in_use_first(self):
+        """제3세션 12/29 "기존 227건의 성적과 섞으면 개선 여부를 판단하기 어렵습니다": 둘째 줄에 지금의 폭으로 산 것만, 셋째 줄에 지금까지의 것. 바꾸기 앞에 산 것이 팔리면 셋째 줄에만 든다."""
+        self.rows(self.sold("KRW-X", 10000, 9800, stop=0.02), self.sold("KRW-X", 10000, 10060, stop=0.01))
+        old = self.trader(stop=0.02)
+        self.buy(old)                                                                           # −2% 로 산 것을 들고 −1% 로 다시 띄웠다
+        tr = self.trader(stop=0.01)
+        tr.s = ol.load_state(self.dir)
+        self.ex.px["KRW-AAA"] = 97.5
+        tr.step(2005.0, quotes(bb=97.5, ba=97.6), None)
+        pct = [json.loads(x) for x in open(self.dir + "/ledger_live.jsonl", encoding="utf-8")][-1]["pnl_pct"]
+        first, second, third = self.sent[-1].split("\n")
+        self.assertIn("🔴 [시범] KRW-AAA 매도(손절) %+.2f%% " % pct, first)
+        self.assertEqual(second, "손절 −1%로 산 것 1건 중 1건 이김(100%) · 평균 +0.60%")
+        self.assertTrue(third.startswith("지금까지 3건 중 1건 이김(33%%) · 평균 %+.2f%%(이길 때 +0.60 · 질 때 %+.2f) · 누적 " % ((-2 + 0.6 + pct) / 3, (-2 + pct) / 2)), third)
 
     def test_what_was_sold_is_split_by_how_high_it_had_been(self):
         """제3세션 12/28: 산 뒤의 꼭대기(거기서 팔았으면 수수료를 빼고 몇 %)로 나눠, 칸마다 몇 건 · 평균 · 합계, 그 가운데 손절된 것과 그 손실."""

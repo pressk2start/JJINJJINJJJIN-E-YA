@@ -421,7 +421,7 @@ class LiveTrader(object):
         slid = " · 팔기로 한 때의 값이면 %+.2f%%" % (100 * (vol * bb * (1 - hx.FEE) / cost_part - 1)) if bb and cost_part > 0 and abs(funds / vol / bb - 1) > 1e-6 else ""      # 팔리는 사이 밀린 몫
         self.notify("%s [시범] %s 매도(%s)%s %+.0f원 (수수료 뺀 값%s)\n%s누적 %+.0f원" % (
             "🔵" if pnl >= 0 else "🔴", m, WHY.get(info.get("why"), info.get("why")), " %+.2f%%" % (100 * pnl / cost_part) if cost_part > 0 else "", pnl,
-            peak + slid, tally_text(self.dir), self.s["cum_pnl"]))
+            peak + slid, tally_text(self.dir, self.p.get("stop")), self.s["cum_pnl"]))
         if not done:
             self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
         if day_over:
@@ -685,9 +685,9 @@ def finished(state_dir):
                 yield e, pnl, cost
 
 
-def tally(state_dir):
-    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %, 이긴 것들의 평균 %, 진 것들의 평균 %). 수수료를 뺀 값이고, 0 은 진 것으로 센다. 없는 것의 평균은 0."""
-    got = [100 * pnl / cost for _e, pnl, cost in finished(state_dir)]
+def tally(state_dir, stop=None):
+    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %, 이긴 것들의 평균 %, 진 것들의 평균 %). 수수료를 뺀 값이고, 0 은 진 것으로 센다. 없는 것의 평균은 0. stop 을 주면 그 손절 폭으로 산 것만."""
+    got = [100 * pnl / cost for e, pnl, cost in finished(state_dir) if stop is None or e.get("stop") == stop]
     up, dn = [x for x in got if x > 0], [x for x in got if x <= 0]
     return (len(got), len(up)) + tuple(sum(xs) / len(xs) if xs else 0.0 for xs in (got, up, dn))
 
@@ -735,13 +735,15 @@ def peaks_text(state_dir, now):
         sum(map(len, got)), " · 1/14 까지 빼 둔 것 %d" % hidden if hidden else "", "".join(out)) if out or hidden else ""
 
 
-def tally_text(state_dir):
-    """매도 알림에 붙이는 지금까지의 성적. 장부를 못 읽으면 빈 글 — 알림이 파는 일을 막지 않는다."""
+def tally_text(state_dir, stop=None):
+    """매도 알림에 붙이는 지금까지의 성적. 장부를 못 읽으면 빈 글 — 알림이 파는 일을 막지 않는다.
+    stop = 지금의 손절 폭: 그 폭으로 산 것만의 성적을 앞에 한 줄 더(제3세션 12/29: 앞의 227건과 섞으면 바꾼 뒤 나아졌는지 알 수 없다). 모두 그 폭이거나 하나도 없으면 적지 않는다."""
     try:
-        n, won, avg, win, loss = tally(state_dir)
+        every, same = tally(state_dir), tally(state_dir, stop) if stop else (0,)
     except (OSError, ValueError):
         return ""
-    return "지금까지 %d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%%%s · " % (n, won, 100.0 * won / n, avg, "(이길 때 %+.2f · 질 때 %+.2f)" % (win, loss) if 0 < won < n else "") if n else ""
+    said = lambda n, won, avg, win, loss: "%d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%%%s" % (n, won, 100.0 * won / n, avg, "(이길 때 %+.2f · 질 때 %+.2f)" % (win, loss) if 0 < won < n else "")      # noqa: E731
+    return ("손절 −%g%%로 산 것 %s\n" % (100 * stop, said(*same)) if 0 < same[0] < every[0] else "") + "지금까지 %s · " % said(*every) if every[0] else ""
 
 
 def summary(state_dir):
