@@ -920,7 +920,39 @@ class Score(Base):
         self.assertEqual((n, won, round(avg, 9)), (3, 2, round(1 / 3, 9)))
 
     def test_nothing_sold_yet(self):
-        self.assertEqual((ol.tally(self.dir), ol.tally_text(self.dir)), ((0, 0, 0.0), ""))
+        self.assertEqual((ol.tally(self.dir), ol.tally_text(self.dir), ol.peaks_text(self.dir, 0.0)), ((0, 0, 0.0), "", ""))
+
+    def test_what_was_sold_is_split_by_how_high_it_had_been(self):
+        """제3세션 12/28: 산 뒤의 꼭대기(거기서 팔았으면 수수료를 빼고 몇 %)로 나눠, 칸마다 몇 건 · 평균 · 합계, 그 가운데 손절된 것과 그 손실."""
+        def one(top, got, why="turn", cost=6003.0, qty=60.0, **more):                          # 100원에 60개를 샀다(수수료 3원)
+            return self.sold("KRW-X", cost, got, **dict({"qty": qty, "top": top, "why": why, "t": 1800000000.0, "hold_sec": 100.0}, **more))
+        self.rows(one(99.9, 5870.0, "stop"), one(100.05, 5880.0, "stop"), one(100.3, 5876.0, "stop"), one(100.5, 6010.0), one(100.55, 5872.0, "stop"), one(100.9, 6020.0), one(103.0, 6150.0),
+                  one(None, 9999.0), {k: v for k, v in one(1, 9999.0).items() if k != "top"},      # 꼭대기를 재지 않던 때의 것
+                  one(100.4, 3000.0, cost=3001.5, qty=30.0, closed=False), one(100.4, 2950.0, "stop", cost=3001.5, qty=30.0))      # 두 번에 나눠 팔린 것은 한 건
+        pct = lambda *gots: sum(100 * (g / 6003.0 - 1) for g in gots) / len(gots)
+        self.assertEqual(ol.peaks_text(self.dir, 0.0).split("\n"), ["", "📈 산 뒤 꼭대기에서 팔았으면 얼마였나로 나눈 것(꺾이면 팔기부터 8건) → 실제로 끝난 값",
+                         "· 본전에도 못 간 것: 2건 · 평균 %+.2f%% · -256원 (손절 2건 -256원)" % pct(5870, 5880),
+                         "· 0.2 ~ 0.5%%: 4건 · 평균 %+.2f%% · -304원 (손절 3건 -311원)" % pct(5876, 6010, 5872, 5950),
+                         "· 0.5 ~ 1%%: 1건 · 평균 %+.2f%% · +17원" % pct(6020), "· 2%% 넘게: 1건 · 평균 %+.2f%% · +147원" % pct(6150)])
+
+    def test_the_research_window_is_left_out_of_the_split(self):
+        x = {"qty": 60.0, "top": 100.6, "why": "turn", "hold_sec": 100.0}
+        self.rows(self.sold("KRW-DOS", 6003.0, 6020.0, t=ol.BLIND_FROM + 99, **x), self.sold("KRW-DOS", 6003.0, 6010.0, t=ol.BLIND_FROM + 100, **x), self.sold("KRW-X", 6003.0, 6005.0, t=ol.BLIND_FROM + 100, **x))
+        self.assertIn("꺾이면 팔기부터 2건 · 1/14 까지 빼 둔 것 1)", ol.peaks_text(self.dir, ol.BLIND_UNTIL - 1))
+        self.assertIn("꺾이면 팔기부터 3건)", ol.peaks_text(self.dir, ol.BLIND_UNTIL))
+
+    def test_the_split_comes_with_the_start_and_never_stops_it(self):
+        tr = self.trader()
+        tr.startup(1000.0)
+        self.assertNotIn("📈", self.sent[-1])
+        self.rows(self.sold("KRW-X", 6003.0, 6020.0, t=1.0, hold_sec=1.0, qty=60.0, top=100.6, why="turn"))
+        (Path(self.dir) / ol.STOP_NAME).touch()
+        tr.startup(1000.0, " · 덧붙임")
+        self.assertTrue(self.sent[-1].startswith("▶️ [시범] 실주문 시작 · "), self.sent[-1])
+        self.assertIn(" · 덧붙임 · STOP 파일이 있어 새로 사지 않음\n📈 산 뒤 꼭대기에서", self.sent[-1])
+        self.rows(self.sold("KRW-X", 6003.0, 6020.0, top="x"))                                 # 뜻밖의 줄
+        tr.startup(1000.0)
+        self.assertTrue(self.sent[-1].endswith("\n📈 꼭대기로 나눈 표를 만들지 못했다(KeyError)"), self.sent[-1])
 
 
 class Turn(Base):
