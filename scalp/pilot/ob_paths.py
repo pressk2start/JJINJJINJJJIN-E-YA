@@ -20,13 +20,22 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
   다시 띄운 뒤 30분은 사는 신호가 켜져 있는지 **모른다**. 모르는 것은 일찍 팔 까닭으로 치지 않는다(leave). 12/28 아침까지의 판은 꺼진 것으로 쳐서, 산 지 155초에 다시 띄우면
   그대로 +0.70% 인 것을 −0.90% 로 적었다(제3세션). raw 에는 다시 띄운 곳이 적혀 있어 --replay 하면 바로잡힌다.
 
+신호가 종목을 잘 고르나 (사용자 12/28 "오르지도 못할 걸 사는 것 같다", 제3세션 12/28 "가장 중요한 연구"): 손실이 시장이 함께 내려서인지, 신호가 하필 내릴 종목을 골라서인지 가른다.
+  신호가 켜진 그 읽기에서 **그때 살 수 있었지만 신호가 없던 종목들**(others)의 값을 머리에 적어 두고, VS 분 뒤마다 이 종목이 움직인 %와 그 종목들이 움직인 %의 평균을 나란히 적는다(vs).
+  둘 다 1호가의 가운데로 재고 비용은 빼지 않는다. 살 수 있었다 = 그 분에 직전 조건에 맞고, 급등한 뒤가 아니고, 호가 차이가 한도 안이다 — 신호만 켜졌으면 샀을 것들이다. 급락 연구의 검증
+  구간에는 기존 10종목을 넣지 않는다. 산 것 · 안 산 신호 · 거른 것을 저마다 견준다.
+  재기 전에 정한 것(2026-12-28 11시): 으뜸은 산 것과 안 산 신호를 합친 **30분 뒤의 차이** 하나다(연구도 30분으로 쟀다). 나머지 때와 무리는 참고다. 말하는 기준은 아래와 같다(14일 · 30번 · 오차의 세 배).
+    뚜렷이 위       신호가 종목을 고른다. 다만 그 차이가 왕복 비용(0.3% 안팎)보다 커야 그것만으로 남는다.
+    뚜렷이 아래     신호가 거꾸로 고른다. 14일이 지나도 0 과 가려지지 않으면 고른다는 증거가 없는 것이다. 어느 쪽이든 파는 법보다 사는 신호를 다시 보는 것이 먼저다.
+  거래가 많은 것과 호가 점수 가운데 무엇이 듣는지는 판단 줄(decisions_*.jsonl)에 종목마다 분마다 남아 있어 갈라 볼 수 있다(서버에는 14일치만 있다. 지워지기 전에 내려받아야 한다).
+
 사는 쪽도 견준다 (사용자 2026-12-27 "처음부터 사서 떨어질 확률을 낮춰야지", 12/28 "오르지도 못할 걸 사는 것 같다"): 살 때의 모습(SIDES)으로 갈라 두 물음에 따로 답한다 —
   '지금처럼' 판 한 번 평균, 그리고 산 뒤 EARLY 분 안에 떨어진 비율(+0.5% 에 한 번도 못 가 보고 −1% 로 간 것). 가르는 값은 결과를 보기 전에 정했다. **으뜸 비교는 첫 줄(급등한 뒤인가)
   하나뿐이다.** 나머지는 참고다: 여럿 가운데 하나는 우연으로도 좋아 보인다. 아침 글에는 다섯을 적는다 — 급등을 4시간 기억하면, 호가 차이 0.2%, 30분 전보다 내려 있나, 점수 1.2, 신호가 1분 더 이어지나.
   '내리던 것은 사지 않는다' 가 나을 것 같지만 닷새치 연구에서는 그렇지 않았다: 신호 앞의 한 시간 동안 오르던 것은 한 번 평균 −0.30 ± 0.10%, 내리던 것은 −0.22 ± 0.12% (records.md).
   그래서 미리 거르지 않고 재어 본다.
   up = 바로 사지 않고 **오르는 것을 보고** 산다: 신호 뒤 SEE_SEC 안에 매수 1호가가 본전(산 값 + 양쪽 수수료)에 닿을 때, 그때의 매도 1호가로. 못 닿으면 사지 않는다. 더 비싸게 사는 대신 못 오르는 것을 뺀다.
-  한 번에 얼마가 아니라 모두 얼마가 되는지는 자리 셋에 차례대로 사 본다(lined): 거르지 않기 · 급등만 거르기 · 내려오는 중까지 거르기 · 네 시간까지 기억해 거르기 · 호가 차이까지 거르기. 거른 자리에
+  한 번에 얼마가 아니라 모두 얼마가 되는지는 자리 셋에 차례대로 사 본다(Line): 거르지 않기 · 급등만 거르기 · 내려오는 중까지 거르기 · 네 시간까지 기억해 거르기 · 호가 차이까지 거르기. 거른 자리에
   다른 것을 사는 것까지 들어간다. 네 시간은 2026-12-27 밤 HOLO 를 급등한 지 61분 만에 산 일에서 나왔다(1년치 분봉에서 3% 뛴 뒤에 사면 한 시간 뒤 −0.39%, 여섯 시간 뒤 −1.23%). 막히는 때가
   곱절이 넘어 바로 켜지 않고 견준다. 급등한 뒤 계속 내려오는 중인가 같은 다른 가르기는 raw 의 past 로 나중에 해 볼 수 있다(제3세션 12/28).
   이 견주기의 틀(떨어진 때를 나눠 보기, 두 물음을 따로 판정하기, 양쪽 무리가 다 넉넉할 때만 말하기, 차례대로 사 보기)은 제3세션의 검토(12/27)를 따랐다.
@@ -55,7 +64,13 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
              "더 허용" 이라고만 있어 1.0% 는 쓰기 세션이 정했다).
   가짜 시장 12가지로 미리 안 것(일곱, 같은 날 08:45): 본전에서 자주 팔수록 이기는 비율이 72% → 29 ~ 67% 로 떨어져 한 번 평균은 조금 나빴고(−0.01 ~ −0.07%p), 팔고 곧 다시 사는 비용까지
   넣은 하루 합은 열두 가지 모두에서 나빴다(below 가 가장 덜, step 이 가장 많이). 위와 같은 까닭으로 실제 기록으로 본다.
-  먼저 판 것은 막은 손실만 세지 않는다: 놓친 이익, 판 뒤 다시 오른 것(again), 신호가 다시 켜져 또 산 값(back)까지 적는다(sooner_text).
+  먼저 판 것은 막은 손실만 세지 않는다: 놓친 이익, 판 뒤 산 값 +0.2% 위로 돌아온 것(came), 신호가 다시 켜져 또 산 값(back)까지 적는다(sooner_text).
+
+손절 −1% 는 따로 본다(Cut. 제3세션 12/28 의 표대로): 산 것과 안 산 신호를 나눠 막은 손실의 합 · 놓친 이익의 합 · 한 번 평균, 다시 사고 그 자리에 다른 것을 사는 것까지 넣은 하루 손익, 나은 날의 수,
+  가장 많이 나은 날을 뺀 평균. 12/30 은 중간에 들여다보는 날이지 바꾸는 날이 아니다. 여기서 무엇이 나와도 저절로 바뀌지 않는다: 모두 나아야 사용자에게 묻고, 모자라면 14일을 채운다.
+  처음에 쓰기 세션은 '판 뒤 다시 오른 것이 열에 셋보다 적으면 바꾼다' 고 했는데 틀린 기준이었다. 1,000 → 990 → 980 → 1,002원이면 지금 방식도 980원에 이미 팔았는데 '다시 올랐다' 로 셌고,
+  1,000 → 990 → 998원이면 지금 방식이 나은데 세지 않았다. 이제 지금 방식이 아직 들고 있을 때 돌아온 것과 이미 판 뒤에 오른 것을 나눠 세고, 어느 쪽도 참고로만 적는다.
+
   힘 게이지: 산 때 0. 1분마다 점수가 위 경계를 넘으면(사는 신호의 점수) 0 으로, 아니면 (아래 경계 − 점수) ÷ (위 경계 − 아래 경계) 만큼 움직인다(한 번에 +1 까지,
   0 밑으로는 안 간다). 호가가 나쁠수록 빨리 차고 좋아지면 준다. 값을 못 낸 분에는 그대로다. 차 있어도 +0.2% 위에서는 꺾이면 팔기에 맡긴다.
 
@@ -67,9 +82,11 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
                                  읽을 때마다(5초). 초는 산 때부터 센 것이라 사기 전은 −, 사기 30분 전부터 있다. 못 읽은 때는 줄이 없다.
       {"v": [초, 신호, 직전 조건, 30분 거래대금, 점수, 매수 순위, 매도 순위, 쏠림 순위], "mk": [BTC 값, 1분 변화, 30분 변화, 30분 동안 오른 종목의 %]}
                                  1분마다. 변화는 모든 종목의 가운데값(%). v 가 짧으면 그 분에 값을 못 낸 것이다.
+      {"vs": [분, 이 종목이 움직인 %, 견줄 종목들의 평균 %, 그 가운데 이 종목보다 덜 오른 것의 %, 그 수]}   신호 뒤 VS 분마다. 신호 때의 값은 머리에 있다: mid = 이 종목, rest = 견줄 종목들
       {"cuts": [아래 경계, 위 경계, 거래 많음 경계]}   그 종목의 경계가 바뀔 때마다 · {"sell": …} 실제로 판 줄(장부 그대로) · {"restart": 1} 프로그램을 다시 띄운 곳
   open/<번호>.jsonl              따라가는 중인 것. 다시 띄우면 이것을 처음부터 먹여 이어 간다 — 상태를 따로 두지 않는다.
-  whatif.jsonl                   끝난 것마다 한 줄: 파는 법마다 [초, 까닭, 수수료 뺀 %], 꼭대기에서 얼마나 내려와 팔았고 판 뒤 4시간까지 얼마나 더 올랐나(far), 먼저 판 뒤 신호가 다시 켜진 첫 분(back),
+  whatif.jsonl                   끝난 것마다 한 줄: 파는 법마다 [초, 까닭, 수수료 뺀 %], 꼭대기에서 얼마나 내려와 팔았고 판 뒤 4시간까지 얼마나 더 올랐나(far), 그 가운데 '지금처럼' 팔 때까지의 것(till),
+                                 먼저 판 뒤 신호가 다시 켜진 첫 분(back), 같은 때 다른 종목과 견준 것(vs),
                                  오르는 것을 보고 샀으면(up), 실제로 판 것, 가장 높고 낮았던 때, 몇 분 뒤의 값, 몇 분 안에 가장 높고 낮았던 값(soon), 어디까지 내려갔다 돌아왔나.
   raw 는 KEEP_DAYS 지나면 지운다(남은 디스크가 MIN_FREE_MB 의 두 배 밑이면 30일). MIN_FREE_MB 밑이면 새로 만들지 않는다. whatif.jsonl 은 지우지 않는다.
 
@@ -86,6 +103,7 @@ import argparse
 import bisect
 import datetime
 import gzip
+import heapq
 import json
 import math
 import os
@@ -105,6 +123,7 @@ HOLE = ob.DEFAULTS["gap_tol_sec"]  # 읽기가 이보다 오래(초) 끊겼으�
 TELL_DAYS = 60                     # 아침 글은 이만큼의 것으로 센다(서버에서 다 들고 있지 않으려고)
 FEE = ob.DEFAULTS["fee"]
 MARKS = (1, 3, 5, 10, 20, 30, 60, 120, 180, 240)             # 산 뒤 몇 분의 값을 적나
+VS, VS_TELL, VS_MAIN, VS_LEAST = (1, 5, 15, 30, 60, 240), (5, 30, 240), 30, 3      # 신호 뒤 몇 분에 다른 종목과 견주나 · 아침 글에 적는 것 · 으뜸 · 견줄 종목이 이보다 적으면 세지 않는다
 SOON, EARLY = (1, 3, 5, 15, 30), 30                          # 산 뒤 몇 분 안에 가장 높고 낮았던 값을 적나. '처음부터 떨어졌다' 는 EARLY 분 안의 것만(사는 신호를 고른 길이다)
 LEVELS = (-3, -2, -1.5, -1, -0.5, 0.5, 1, 2, 3, 5)           # 산 값에서 이만큼(%) 간 적이 있나
 BASE = {"target": 0.02, "stop": 0.02, "hold_sec": PATH_SEC, "fade_sec": 600, "fade_min": 0.002, "fade_gap": 0.003}       # 2026-12-27 에 쓰는 파는 법(#681)
@@ -139,12 +158,13 @@ RULES = {                                                    # {이름: (읽을 
     "hold": ("4시간 그냥 들고", {"fade_sec": 0, "target": 99.0, "stop": 0.99}),
 }
 MAIN = "g8"                                                  # 으뜸 비교: 이것 대 now
+CUT, WON = "s10", 60.0                                       # 따로 보는 것(Cut) · 1% 가 몇 원인가(한 번에 6,000원씩 산 셈)
 STEPS = ((0.02, 0.01), (0.01, 0.005), (0.005, 0.003))        # step: 꼭대기가 수수료를 빼고 이만큼 넘었으면, 이만큼 꺾일 때 판다. 그 밑에서는 본전만 지킨다
 START = 1798416000                                           # 12/28 09:00 KST. 이때부터 산 것으로만 센다(맨 위)
 WATCH = 180                                                  # gone: 산 뒤 이만큼(초)은 지켜보기만 한다
 SEE_SEC = 300                                                # '오르는 것을 보고 산다' 가 기다리는 시간
 MORE = ("gauge", "bad", "soft", "never", "gone", "keep", "off", "long", "dip", "steps", "any", "wait", "fast", "fail", "arm")       # BASE 에 없지만 --rule 로 적을 수 있는 이름
-TELL = (MAIN, "s10", "gone", "f1", "low", "be", "beoff", "be30", "below", "be3", "be3off", "step", "arm", "h60", "turn")          # 아침 글에 적는 파는 법. 나머지는 표에
+TELL = (MAIN, "gone", "f1", "low", "be", "beoff", "be30", "below", "be3", "be3off", "step", "arm", "h60", "turn")          # 아침 글에 한 줄씩 적는 파는 법. 나머지는 표에
 KINDS = ("산 것", "안 산 신호", "급등해서 거른 것", "호가 차이로 거른 것")      # 뒤의 둘 = 머리의 skip 1 · 2
 SIDES = (                                                    # 살 때의 모습으로 가르기: (이런 것, 그 밖, 값, 경계, 함께 세는 거른 것, 아침 글에 적나). 값이 경계 이상이면 이런 것
     ("급등한 뒤", "그 밖", lambda r: {"": 0, "surge": 1, "after": 1}.get(r.get("late")), 1, 1, False),     # 아침 글에서는 '급등해서 거른 것' 줄에 붙인다
@@ -253,6 +273,7 @@ class Trace(object):
         self.real, self.closed, self.cumv = None, False, None
         self.soon, self.j = {}, 0                            # {분: [그 안에 가장 높았던 값, 가장 낮았던 값](산 값에서 %)}
         self.t_even, self.back, self.up = None, {}, None     # t_even = 본전 밑으로 내려온 때, back = {'지금처럼' 보다 먼저 판 법: 그 뒤 사는 신호가 처음 켜져 있던 [초, 매도 1호가]}, up = 오르는 것을 보고 산 것
+        self.till, self.vs = {}, {}                          # till = {'지금처럼' 보다 먼저 판 법: 판 뒤 '지금처럼' 팔 때까지 가장 높았던 값}, vs = {분: 같은 때 다른 종목과 견준 것}
 
     def add(self, x):
         self.lines.append(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -265,6 +286,8 @@ class Trace(object):
             self.minute(x["v"])
         elif "cuts" in x:
             self.cuts = x["cuts"]
+        elif "vs" in x:
+            self.vs[str(x["vs"][0])] = x["vs"][1:]
         elif "sell" in x:
             self.sell(x["sell"])
         elif "restart" in x:
@@ -315,6 +338,8 @@ class Trace(object):
                         0.0 if self.t_even is None else sec - self.t_even)
             if why:
                 self.out[k], self.far[k] = [sec, why, round(self.net(bb), 4)], [self.top, bb, bb]
+                if k == "now":
+                    self.till = {j: max(f[1], bb) for j, f in self.far.items() if j != k}
         self.watch(sec, bb, x[2], strong)
         up = round(100.0 * (bb / entry - 1), 4)
         for k in LEVELS:                                     # 거기까지 처음 간 때와, 그 뒤 4시간 안에 가장 좋았던(올랐던 것은 가장 나빴던) 값
@@ -328,6 +353,16 @@ class Trace(object):
                 self.marks[str(MARKS[self.k])] = round(self.net(bb), 4)
             self.k += 1
         self.full = sec >= PATH_SEC
+
+    def versus(self, sec, mids):
+        """신호 뒤 sec 초에 부른다. mids = 지금 모든 종목의 1호가 가운데 → 적을 줄 {"vs": …}, 견줄 때가 아니면 None. 그 분을 못 읽었으면 다음 분의 것으로 한다."""
+        rest, k = self.head.get("rest"), int(round(sec / 60.0))
+        h = next((h for h in VS if h <= k <= h + 1 and str(h) not in self.vs), None)
+        if not rest or h is None or self.head["m"] not in mids:
+            return None
+        went = lambda m, px: round(100.0 * (mids[m] / px - 1), 6)      # noqa: E731
+        own, xs = went(self.head["m"], self.head["mid"]), [went(m, px) for m, px in rest.items() if m in mids]
+        return {"vs": [h, round(own, 4), round(average(xs), 4), round(100.0 * average([(x < own) + 0.5 * (x == own) for x in xs]), 1), len(xs)]} if xs else None
 
     def watch(self, sec, bb, ba, strong):
         """바로 사지 않고 오르는 것을 보고 샀으면: 신호 뒤 SEE_SEC 안에 매수 1호가가 (바로 샀을 때의) 본전에 닿는 첫 읽기에 그때의 매도 1호가로 산 셈 치고, 지금 파는 법으로 판다.
@@ -356,11 +391,13 @@ class Trace(object):
 
     def row(self):
         """끝난 것의 한 줄."""
-        out = {k: v for k, v in self.head.items() if k not in ("from", "t_on")}
+        out = {k: v for k, v in self.head.items() if k not in ("from", "t_on", "mid", "rest")}
         out.update(out=self.out, far={k: [round(100.0 * (at / top - 1), 4), round(100.0 * (after / at - 1), 4)] for k, (top, after, at) in self.far.items()},
                    best=[self.t_top, self.pct(self.top)] if self.n else None, worst=[self.t_low, self.pct(self.low)] if self.n else None,
                    marks=self.marks, soon=self.soon, lv=self.lv, n=self.n, minutes=self.minutes, hole=round(self.hole, 1), raw=self.raw,
-                   back=self.back)
+                   back=self.back, till={k: round(100.0 * (v / self.far[k][2] - 1), 4) for k, v in self.till.items()})
+        if self.head.get("rest"):
+            out["vs"] = self.vs
         if not self.up or self.up["out"]:                    # 끝까지 못 본 것이면 적지 않는다
             out["up"] = self.up and {k: self.up[k] for k in ("sec", "entry", "fell", "out")}
         if self.head["kind"] == "buy":
@@ -411,7 +448,7 @@ class Recorder(object):
         self.at = os.path.getsize(self.ledger) if os.path.exists(self.ledger) else 0      # 켜기 전의 줄은 보지 않는다
         self.open, d = {}, os.path.join(self.dir, "open")    # {번호: Trace}
         self.todo = sorted(os.listdir(d)) if os.path.isdir(d) else []            # 앞 프로그램이 따라가던 것들. 읽는 것은 처음 부를 때부터 — 파는 일이 먼저다
-        self.t_flush, self.seen = 0.0, (None, None)          # seen = (시각, 그때의 market)
+        self.t_flush, self.seen, self.rest = 0.0, (None, None), (None, None)      # seen = (시각, 그때의 market), rest = (시각, 그때의 others)
         self.probe = os.path.expanduser(os.environ.get("OB_PROBE_DIR", "~/ob_probe_state"))      # 탐지기가 매매마다 적는 줄(1초마다 봤다면). 읽기만 한다
 
     def file(self, tr):
@@ -490,9 +527,21 @@ class Recorder(object):
         self.seen = now, ([btc, r4(middle(one)), r4(middle(half.values())), round(100.0 * sum(x > 0 for x in half.values()) / len(half), 1) if half else None], half)
         return self.seen[1]
 
+    def others(self, now, lead):
+        """지금 살 수 있지만 사는 신호가 없는 종목들 → {종목: 1호가의 가운데}(맨 위 '신호가 종목을 잘 고르나'). 급등한 뒤이거나 호가 차이가 한도를 넘는 것은 신호가 켜져도 사지 않으므로 뺀다."""
+        if self.rest[0] != now:
+            out, p, hide = {}, lead.p, self.blind[0] if self.blind[1] <= now < self.blind[2] else ()
+            for m in lead.near:
+                s, q = lead.series.get(m), lead.last_quotes.get(m)
+                if s is not None and q and m not in lead.t_on and m not in hide and 200.0 * (q[1] - q[0]) / (q[1] + q[0]) <= p["max_spread_pct"] and s.surge() + 100 * ob.TOL < (p["surge_pct"] or ob.SURGE_PCT):
+                    out[m] = (q[0] + q[1]) / 2.0
+            self.rest = now, out
+        return self.rest[1]
+
     def minute(self, now, lead):
         if not self.open:
             return
+        mids = {m: (q[0] + q[1]) / 2.0 for m, q in lead.last_quotes.items()}
         (mk, _), near, p, seen = self.market(now, lead), set(lead.near), lead.p, {}      # seen = {종목: (경계, 값들)}. 한 종목을 여럿 따라갈 수도 있어 한 번만 센다
         for tr in self.open.values():
             m = tr.head["m"]
@@ -509,6 +558,9 @@ class Recorder(object):
             if cuts and cuts != tr.cuts:
                 tr.add({"cuts": cuts})
             tr.add({"v": [round(now - tr.head["t"], 2)] + v, "mk": mk})
+            line = tr.versus(now - tr.head["t"], mids)
+            if line:
+                tr.add(line)
 
     def begin(self, now, lead, cands, held, skips):
         """장부에 새로 적힌 것(산 것 · 판 것)을 적힌 차례대로 옮기고, 사지 못한 신호와 거른 신호(skips)를 시작한다 → 새로 적힌 것이 있나."""
@@ -551,6 +603,9 @@ class Recorder(object):
                        "btc30": round(half["KRW-BTC"], 4) if "KRW-BTC" in half else None, "mk": mk}}
         if skip:
             head["skip"] = skip
+        q, rest = lead.last_quotes.get(m), {k: v for k, v in self.others(now, lead).items() if k != m}
+        if q and rest:
+            head.update(mid=(q[0] + q[1]) / 2.0, rest=rest)
         if m in self.blind[0] and self.blind[1] <= t_in < self.blind[2]:
             head["blind_until"] = self.blind[2]
         os.makedirs(os.path.join(self.dir, "open"), exist_ok=True)
@@ -715,9 +770,17 @@ def sooner(r, k):
     return k in r["out"] and r["out"][k][0] < r["out"]["now"][0]
 
 
-def again(r, k):
-    """k 로 판 뒤 (산 때부터 4시간 안에) 판 값보다 높은 데로, 그리고 산 값 +0.2% 위로 갔나."""
-    return r["far"][k][1] > 0 and price(r, r["out"][k][2]) * (1 + r["far"][k][1] / 100.0) >= r["entry"] * 1.002 * (1 - 1e-5)
+def came(r, k):
+    """k 로 먼저 판 뒤 매수 1호가가 산 값 +0.2% 위로(판 값보다도 위로) 돌아왔나 → "held" 지금 방식이 아직 들고 있을 때 · "gone" 지금 방식도 이미 판 뒤에야(4시간 안에) · "" 돌아오지 않았다 ·
+    None 언제인지 모른다(12/28 낮까지의 판이 적은 줄에는 till 이 없다. raw 로 다시 돌리면 안다). 많이 돌아왔다고 일찍 판 것이 손해인 것은 아니다: 손해인지는 두 값의 차이로만 안다."""
+    over = lambda up: up > 0 and price(r, r["out"][k][2]) * (1 + up / 100.0) >= r["entry"] * 1.002 * (1 - 1e-5)      # noqa: E731
+    return "" if not over(r["far"][k][1]) else None if "till" not in r else "held" if over(r["till"][k]) else "gone"
+
+
+def rebuy(r, k):
+    """k 로 먼저 판 뒤 '지금처럼' 팔 때까지 사는 신호가 다시 켜졌으면, 그때의 매도 1호가에 또 사서 '지금처럼' 팔 때 함께 판 셈 → (처음 산 때부터 몇 초에, 순이익 %). 없으면 None."""
+    at = r.get("back", {}).get(k)
+    return at and (at[0], 100.0 * (price(r, net(r)) * (1 - FEE) / (at[1] * (1 + FEE)) - 1))
 
 
 def peak(r):
@@ -772,9 +835,79 @@ def kind_of(r):
     return KINDS[1 + r["skip"]] if r.get("skip") else KINDS[r["kind"] != "buy"]
 
 
+class Versus(object):
+    """신호가 고른 종목 ↔ 같은 때 살 수 있었지만 신호가 없던 종목들(맨 위 '신호가 종목을 잘 고르나'). 하나씩 더하고(add) 글로 낸다(lines)."""
+
+    def __init__(self):
+        self.by = {}                                         # {(무리, 분): [이 종목이 움직인 %, 다른 종목들의 평균, 둘의 차이, 덜 오른 다른 종목의 %]}
+
+    def add(self, r):
+        for h, (own, rest, less, n) in r.get("vs", {}).items():
+            for who in ((kind_of(r),) if r.get("skip") else (kind_of(r), "모두")) if n >= VS_LEAST else ():
+                for p, x in zip(self.by.setdefault((who, int(h)), (Pile(), Pile(), Pile(), Pile())), (own, rest, own - rest, less)):
+                    p.add(r["t"], x)
+
+    def lines(self, full=False):
+        """full = 표(때마다의 차이까지). 아니면 아침 글."""
+        out, span = [], lambda h: "%d분" % h if h < 60 else "%d시간" % (h // 60)      # noqa: E731
+        for who in KINDS + ("모두",):
+            part = [(h, self.by[who, h]) for h in (VS if full else VS_TELL) if (who, h) in self.by]
+            if part and who != "모두":
+                out.append("%s %s %d번: %s" % (" " if full else "·", who, max(len(p[0]) for _h, p in part), " · ".join("%s %+.2f ↔ %+.2f" % (span(h), p[0].mean(), p[1].mean()) for h, p in part)))
+            elif part:
+                out += ["%s 산 것과 안 산 신호를 합쳐 %s 뒤: 신호 쪽이 %s · 다른 종목의 %.0f%% 보다 나았다" % (
+                    " " if full else "·", span(h), verdict(p[2].error() + (len(p[2]),), "신호가 잘 고른다", "신호가 거꾸로 고른다", 2), p[3].mean()) for h, p in part if full or h == VS_MAIN]
+        return ["%s 신호가 종목을 잘 고르나: 신호 뒤 값이 움직인 %% ↔ 같은 때 살 수 있었지만 신호가 없던 종목들의 평균(비용 빼기 전)" % ("■" if full else "▶")] + out if out else []
+
+
+class Cut(object):
+    """손절 −1%(CUT)를 지금과 견준 것(맨 위). 산 것과 안 산 신호를 하나씩 더하고(add) 글로 낸다(lines)."""
+
+    def __init__(self):
+        self.gap, self.back = {}, []                         # {무리: (차이 모두, 먼저 판 것이 막은 손실, 놓친 이익)}(%p), 먼저 판 것의 came 들
+        self.now, self.cut = Line(), Line()                  # 차례대로 산 셈: 지금 방식, −1%
+
+    def add(self, r):
+        if CUT not in r["out"] or "now" not in r["out"]:
+            return
+        d, first = r["out"][CUT][2] - net(r), sooner(r, CUT)
+        for who in (kind_of(r), "모두"):
+            for p, x in zip(self.gap.setdefault(who, (Pile(), Pile(), Pile())), (d, max(d, 0.0), min(d, 0.0))[:3 if first else 1]):
+                p.add(r["t"], x)
+        self.back += [came(r, CUT)] if first else []
+        self.now.add(brief(r))
+        self.cut.add(brief(r, CUT))
+
+    def sign(self):
+        return sure(self.gap["모두"][0].error() + (len(self.gap["모두"][0]),)) if self.gap else 0
+
+    def lines(self, full=False):
+        """full = 표(날마다까지). 아니면 아침 글."""
+        if not self.gap:
+            return []
+        won, days = (lambda x: "%+.0f원" % (WON * x)), sorted(self.gap["모두"][0].by)      # noqa: E731
+        now, cut = (by_day(line.done(), days) for line in (self.now, self.cut))
+        more, dot = [cut[d] - now[d] for d in days], " " if full else "·"
+        out = ["%s 손절을 −1%% 로 했다면(6,000원씩 산 셈. 견주기만 한다 — 저절로 바뀌지 않는다)%s" % ("■" if full else "▶", ("", " → 더 낫다", " → 더 나쁘다")[self.sign()])]
+        for who in KINDS[:2]:
+            if who in self.gap:
+                every, less, lost = self.gap[who]
+                out.append("%s %s %d번 가운데 %d번을 먼저 판다: 막은 손실 %s · 놓친 이익 %s → 한 번에 %s" % (
+                    dot, who, len(every), len(less), won(less.total()), won(lost.total()), verdict(every.error() + (len(every),)) if full else "%+.2f%%p" % every.mean()))
+        out.append("%s 자리 셋에 차례로, 다시 사고 대신 사는 것까지 넣으면: 하루에 %s → %s(%s) · 나은 날 %d/%d%s" % (
+            dot, won(average(list(now.values()))), won(average(list(cut.values()))), won(average(more)), sum(x > 1e-9 for x in more), len(days),
+            " · 가장 많이 나은 날을 빼면 %s" % won((sum(more) - max(more)) / (len(days) - 1)) if len(days) > 1 else ""))
+        if self.back:
+            out.append("%s 참고: 먼저 판 뒤 산 값 +0.2%% 위로 돌아온 것 — %s" % (dot, back_text(self.back)))
+        for d in days if full else ():
+            out.append("  %s: %s · 차례로 샀으면 %s → %s" % (day_of({"t": 86400 * d}), " · ".join("%s %d번 %+.2f%%p" % (who, n, x / n) for who in KINDS[:2] if who in self.gap for n, x, _xx in [self.gap[who][0].by.get(d, (0, 0, 0))] if n),
+                                                    won(now[d]), won(cut[d])))
+        return out
+
+
 def tell(rows, now):
     """아침 글. rows 는 하나씩 한 번만 훑는다. 산 것 · 안 산 신호 · 거른 신호를 섞지 않는다(제3세션 12/28). 끝난 것이 없으면 빈 글."""
-    seen, hidden = {}, 0
+    seen, hidden, vs, cut = {}, 0, Versus(), Cut()
 
     def put(t, x, *key):
         seen.setdefault(key, Pile()).add(t, x)
@@ -788,14 +921,14 @@ def tell(rows, now):
         for key in [(kind,)] + [(i, v >= x[3]) for i, x in enumerate(SIDES) if x[5] or not i for v in [x[2](r) if skip in (None, x[4]) else None] if v is not None]:
             put(t, got, *key + ("net",))
             put(t, fell(r), *key + ("fell",))
+        vs.add(r)
         if skip:                                             # 파는 법은 사지 않을 것으로 고르지 않는다
             continue
+        cut.add(r)
         for k in TELL:
             if k in r["out"]:
                 put(t, r["out"][k][2] - got, kind, k)
                 put(t, r["out"][k][2] - got, "모두", k)
-                if sooner(r, k):
-                    put(t, again(r, k), "다시", k)
         if "up" in r:
             put(t, 0.0, "본 것")
             if r["up"]:
@@ -813,26 +946,23 @@ def tell(rows, now):
     def said(i, name="앞의 것이"):
         words = [w for w in (("", "더 낫다", "더 나쁘다")[signs.get((i, "net"), 0)], ("", "더 잘 떨어진다", "덜 떨어진다")[signs.get((i, "fell"), 0)]) if w]
         return " → %s %s" % (name, " · ".join(words)) if words else ""
-    out = ["📒 산 뒤 4시간을 끝까지 본 것끼리 견주기(%s 부터)%s" % (day_of({"t": START}), " — 1/14 까지 빼 둔 것 %d" % hidden if hidden else ""),
-           "▶ 사는 쪽: 지금처럼 팔았을 때 한 번 평균 · %d분 안에 −1%% 로 떨어진 비율" % EARLY]
+    out = ["📒 산 뒤 4시간을 끝까지 본 것끼리 견주기(%s 부터)%s" % (day_of({"t": START}), " — 1/14 까지 빼 둔 것 %d" % hidden if hidden else "")] + vs.lines()
+    out.append("▶ 사는 쪽: 지금처럼 팔았을 때 한 번 평균 · %d분 안에 −1%% 로 떨어진 비율" % EARLY)
     out += ["· %s %s%s" % (kind, look(kind), said(0, "위의 것보다") if kind == KINDS[2] else "") for kind in KINDS if (kind, "net") in seen]
     if any(parts):                                           # 0 = 급등(바로 위의 줄)
         out.append("산 것과 안 산 신호를 나눠 보면")
         out += ["· %s %s ↔ %s %s%s" % (SIDES[i][0], look(i, True), SIDES[i][1], look(i, False), said(i)) for i in parts if i]
     if ("up", "net") in seen:
         out.append("· %d분 안에 본전까지 오르는 것을 보고 샀으면: %d번 가운데 %s" % (SEE_SEC // 60, len(seen["본 것",]), look("up")))
+    out += cut.lines()
     if sells:
         who = [kind for kind in KINDS[:2] if (kind, "net") in seen]
-        out.append("▶ 파는 쪽: 지금보다 한 번에 몇 %%p (%s). 괄호는 지금보다 먼저 판 것 가운데 그 뒤 산 값 +0.2%% 위로 다시 오른 것" % " / ".join(who))
-        for k in sells:
-            back = seen.get(("다시", k))
-            out.append("· %s: %s%s%s" % (RULES[k][0], " / ".join("%+.2f" % seen[kind, k].mean() if (kind, k) in seen else "-" for kind in who),
-                                         " (%d 중 %d)" % (len(back), back.total()) if back else "", ("", " → 더 낫다", " → 더 나쁘다")[signs[k]]))
-    less, more = (seen.get(("be", x), ()) for x in (True, False))
-    if less or more:
-        out.append("+0.2%% 갔다가 본전 밑으로 온 %d번을 바로 팔았으면: " % (len(less) + len(more)) + " · ".join(
-            "%s %d번(평균 %+.2f%%p)" % (name, len(x), x.mean()) for name, x in (("덜 잃는 것", less), ("덜 버는 것", more)) if x))
-    out.append("화살표는 산 것과 안 산 신호를 합쳐 셈한 것이고, 없는 것은 아직 모른다" if any(signs.values()) else "아직은 다 우연일 수 있다(%d일 · %d번을 넘고, 차이가 우연으로 나는 폭보다 커야 말한다)" % (MIN_DAYS, MIN_EACH))
+        out.append("▶ 파는 쪽: 지금보다 한 번에 몇 %%p (%s)" % " / ".join(who))
+        out += ["· %s: %s%s" % (RULES[k][0], " / ".join("%+.2f" % seen[kind, k].mean() if (kind, k) in seen else "-" for kind in who), ("", " → 더 낫다", " → 더 나쁘다")[signs[k]]) for k in sells]
+    less, more = (seen.get(("be", x), Pile()) for x in (True, False))
+    if len(less) + len(more):
+        out.append("+0.2%% 갔다가 본전 밑으로 온 %d번을 바로 팔았으면: 막은 손실 %+.0f원 · 놓친 이익 %+.0f원" % (len(less) + len(more), WON * less.total(), WON * more.total()))
+    out.append("화살표는 산 것과 안 산 신호를 합쳐 셈한 것이고, 없는 것은 아직 모른다" if any(signs.values()) or cut.sign() else "아직은 다 우연일 수 있다(%d일 · %d번을 넘고, 차이가 우연으로 나는 폭보다 커야 말한다)" % (MIN_DAYS, MIN_EACH))
     return "\n" + "\n".join(out)
 
 
@@ -864,6 +994,11 @@ def table(rows, rules):
     return lines
 
 
+def back_text(back):
+    """came 들 → '지금 방식이 아직 들고 있을 때 1 · 이미 판 뒤 2'."""
+    return "지금 방식이 아직 들고 있을 때 %d · 이미 판 뒤 %d" % (back.count("held"), back.count("gone")) + (" · 언제인지 모르는 것 %d" % back.count(None) if None in back else "")
+
+
 def sooner_text(rows, rules):
     """지금보다 먼저 판 것들: 막은 손실과 놓친 이익, 판 뒤 다시 올랐나, 신호가 다시 켜져 또 샀으면 그 값까지(제3세션 12/28)."""
     out = []
@@ -872,17 +1007,11 @@ def sooner_text(rows, rules):
         cut = [r for r in xs if sooner(r, k)]
         if not cut:
             continue
-        gap = [r["out"][k][2] - net(r) for r in cut]
+        gap, back = [r["out"][k][2] - net(r) for r in cut], [came(r, k) for r in cut]
         less, more = [x for x in gap if x > 0], [x for x in gap if x < 0]
-
-        def twice(r):
-            """먼저 판 뒤 '지금처럼' 팔 때까지 사는 신호가 다시 켜졌으면 그때의 매도 1호가에 또 사서 '지금처럼' 팔 때 함께 판 셈."""
-            at = r.get("back", {}).get(k)
-            return r["out"][k][2] - net(r) + (100.0 * (price(r, net(r)) * (1 - FEE) / (at[1] * (1 + FEE)) - 1) if at else 0.0)
-        p = pile(xs, twice)
-        out.append("  %s: 먼저 판 것 %d — 덜 잃은 것 %d%s · 덜 번 것 %d%s · 판 뒤 +0.2%% 위로 다시 간 것 %d · 신호가 다시 켜진 것 %d. 또 산 것까지 넣으면 지금보다 %s" % (
-            name, len(cut), len(less), "(평균 %+.2f%%p)" % average(less) if less else "", len(more), "(평균 %+.2f%%p)" % average(more) if more else "", sum(again(r, k) for r in cut),
-            sum(k in r.get("back", ()) for r in cut), spread(p.error() + (len(p),))))
+        p = pile(xs, lambda r: r["out"][k][2] - net(r) + (rebuy(r, k) or (0, 0.0))[1])
+        out.append("  %s: 먼저 판 것 %d — 덜 잃은 것 %d(모두 %+.2f%%p) · 덜 번 것 %d(모두 %+.2f%%p) · 신호가 다시 켜진 것 %d. 또 산 것까지 넣으면 지금보다 %s · 산 값 +0.2%% 위로 돌아온 것 %s" % (
+            name, len(cut), len(less), sum(less), len(more), sum(more), sum(k in r.get("back", ()) for r in cut), spread(p.error() + (len(p),)), back_text(back)))
     return ["■ 지금보다 먼저 판 것"] + out if out else []
 
 
@@ -893,8 +1022,8 @@ def peaks_text(rows):
         xs = [r for r in rows if bisect.bisect_right(PEAKS, peak(r) + 0.0025) == i]
         if xs:
             stop, back = sum(r["out"]["now"][1] == "stop" for r in xs), [r for r in xs if r["out"].get("be", ("", ""))[1] == "even"]
-            out.append("  %s %d: 평균 %+.3f%% · 손절 %d%s" % (name, len(xs), average([net(r) for r in xs]), stop, " · 본전 밑으로 내려온 것 %d 가운데 +0.2%% 위로 다시 간 것 %d" % (
-                len(back), sum(again(r, "be") for r in back)) if back else ""))
+            out.append("  %s %d: 평균 %+.3f%% · 손절 %d%s" % (name, len(xs), average([net(r) for r in xs]), stop, " · 본전 밑으로 내려온 것 %d 가운데 +0.2%% 위로 돌아온 것 %s" % (
+                len(back), back_text([came(r, "be") for r in back])) if back else ""))
     return ["■ 꼭대기에서 팔았으면 얼마였나(수수료를 뺀 값)로 나누면 — '%s' 판 결과" % RULES["now"][0]] + out if out else []
 
 
@@ -932,16 +1061,55 @@ def soon_text(rows, aside):
     return ["■ 산 뒤 그때까지 가장 높았던 값/가장 낮았던 값의 평균(괄호는 +0.5% 에 못 가 보고 −1% 로 떨어진 것)"] + out if out else []
 
 
-def lined(rows, ok, slots=3):
-    """차례대로 산 셈: 자리가 비었고 그 종목을 들고 있지 않을 때만, 같은 분에는 점수 높은 것부터 → [(시각, 순이익 %)].
-    신호가 켜진 처음만 적혀 있어, 자리가 나기를 기다렸다 산 것은 세지 못한다(견주는 것이 다 그렇다)."""
-    got, held = [], {}
-    for r in sorted(rows, key=lambda r: (int(r["t"] // 60), -((r.get("sig") or {}).get("score") or 0.0))):
-        held = {m: t for m, t in held.items() if t > r["t"]}
-        if ok(r) and r["m"] not in held and len(held) < slots:
-            held[r["m"]] = r["t"] + r["out"]["now"][0]
-            got.append((r["t"], net(r)))
-    return got
+def brief(r, k="now"):
+    """Line 이 쓰는 것만 → (산 때, 종목, 점수, 파는 때, 순이익 %, 또 산 것 = (산 때, 파는 때, 순이익 %) 또는 None). k = 파는 법."""
+    t, more = r["t"], rebuy(r, k) if sooner(r, k) else None
+    return t, r["m"], (r.get("sig") or {}).get("score") or 0.0, t + r["out"][k][0], r["out"][k][2], more and (t + more[0], t + r["out"]["now"][0], more[1])
+
+
+class Line(object):
+    """차례대로 산 셈: 자리가 비었고 그 종목을 들고 있지 않을 때만, 같은 분에는 점수 높은 것부터. brief 를 하나씩 더하면(add) done 이 [(산 때, 순이익 %)] 를 낸다.
+    일찍 파는 법이면 빈 자리에 다른 것을 사고, 신호가 다시 켜진 첫 분에 같은 것을 또 산다. 또 산 것은 '지금처럼' 팔 때 함께 판다 — 그 뒤의 신호는 따로 적혀 있다. 한 신호에서 나온 것이라
+    때는 처음 산 때로 적는다(09:00 을 넘겨 또 샀어도 같은 날의 것이다).
+    신호가 켜진 처음만 적혀 있어, 자리가 나기를 기다렸다 산 것은 세지 못한다(견주는 것이 다 그렇다).
+    끝난 차례로 적혀 있어 산 차례와 조금 어긋난다: 하루치만 들고 있다가 차례를 맞춘다(두 달치를 다 들고 있으면 서버의 메모리를 20MB 쯤 더 쓴다)."""
+
+    def __init__(self, slots=3):
+        self.slots, self.held, self.line, self.got, self.n = slots, {}, [], [], 0      # held = {종목: 파는 때}, line = 아직 차례가 안 온 것들
+
+    def add(self, x):
+        self.n += 1
+        heapq.heappush(self.line, (int(x[0] // 60), 0, -x[2], x[1], self.n, x[0], x))
+        self.run(x[0] / 60 - 1440)
+
+    def run(self, until):
+        while self.line and self.line[0][0] < until:
+            _, _, _, m, n, first, (t, _m, _score, end, x, more) = heapq.heappop(self.line)
+            self.held = {one: at for one, at in self.held.items() if at > t}
+            if m not in self.held and len(self.held) < self.slots:
+                self.held[m] = end
+                self.got.append((first, x))
+                if more:
+                    heapq.heappush(self.line, (int(more[0] // 60), 1, 0.0, m, n, first, (more[0], m, 0.0, more[1], more[2], None)))      # 같은 분이면 새 신호가 먼저
+
+    def done(self):
+        self.run(float("inf"))
+        return self.got
+
+
+def lined(xs, slots=3):
+    line = Line(slots)
+    for x in xs:
+        line.add(x)
+    return line.done()
+
+
+def by_day(got, days):
+    """→ {날: 순이익 % 의 합}. 산 것이 없는 날도 0 으로 둔다."""
+    out = dict.fromkeys(days, 0.0)
+    for t, x in got:
+        out[int(t // 86400)] += x
+    return out
 
 
 def lines_text(rows, aside):
@@ -949,9 +1117,8 @@ def lines_text(rows, aside):
     known, out, first = [r for r in rows + aside if r.get("late") is not None and "now" in r["out"]], [], None
     for name, ok in (("거르지 않기", lambda r: True), ("급등만 거르기(3% 안으로 내려오면 바로 산다)", lambda r: r["late"] != "surge"), ("내려오는 중까지 거르기", lambda r: not r["late"]),
                      ("네 시간까지 기억해 거르기", lambda r: not (r["late"] or r.get("late4"))), ("내려오는 중까지, 그리고 호가 차이 0.2% 넘는 것도 거르기", lambda r: not r["late"] and (wide(r) or 0) <= 0.2))[:5 if known else 0]:
-        got, by = lined(known, ok), {int(r["t"] // 86400): 0.0 for r in known}
-        for t, x in got:
-            by[int(t // 86400)] += x
+        got = lined(brief(r) for r in known if ok(r))
+        by = by_day(got, {int(r["t"] // 86400) for r in known})
         first = first or by
         c = Pile((86400.0 * d, by[d] - first[d]) for d in by).error()
         out.append("  %s: %d번 · 한 번 %+.3f%% · 모두 %+.1f%%%s" % (name, len(got), average([x for _t, x in got]) or 0.0, sum(x for _t, x in got), "" if by is first else " · 거르지 않기보다 하루에 " + spread(c, 2)))
@@ -972,6 +1139,12 @@ def report(rows, hidden, rules=None):
     if done:
         same = sum(1 for r in done if r["real"]["why"] == r["out"]["now"][1] and abs(r["real"]["sec"] - r["out"]["now"][0]) < 1)
         out.append("  적은 것이 맞나 — 실제로 판 때 · 까닭이 '%s' 과 같은 것 %d/%d · 실제 평균 %+.3f%%" % (RULES["now"][0], same, len(done), average([r["real"]["net"] for r in done])))
+    vs, cut = Versus(), Cut()
+    for r in rows + aside:
+        vs.add(r)
+        if not r.get("skip"):
+            cut.add(r)
+    out += vs.lines(True) + cut.lines(True)
     for name, part in (("산 것", mine), ("사지 못한 신호", [r for r in rows if r["kind"] != "buy"])):
         if part:
             out += ["■ %s %d — 수수료를 뺀 값, ± 는 우연으로도 나는 폭" % (name, len(part))] + table(part, rules) + ([] if "now" not in rules else peaks_text(part) + sooner_text(part, rules))
