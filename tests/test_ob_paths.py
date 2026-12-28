@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ob_paths(산 뒤 4시간의 기록) 검사 — 견준 결과가 따로 쓴 셈과 같은가, 적어 둔 파일만으로 같은 결과가 다시 나오는가, 다시 띄워도 이어지는가,
 산 것과 사지 못한 신호를 빠짐없이 따라가는가, 사고파는 데 아무 영향이 없는가, 표와 아침 글의 수가 맞는가."""
+import collections
 import contextlib
 import datetime
 import gzip
@@ -107,6 +108,30 @@ def by_hand(name, more, entry, ticks, minutes, t_on, restarts=()):
     return None
 
 
+def again_by_hand(name, fresh, ticks, minutes, first, on, restarts):
+    """판 뒤 다시 사고판 것들을 따로 쓴 셈: 살 때마다 그때를 0초로 옮겨 by_hand 에 맡긴다. ticks = [(초, 매수 1호가, 매도 1호가)], minutes = [(초, 신호, 점수, 급등한 뒤인가)], first = 처음 것을 판 (초, 순이익),
+    on = 처음 신호가 사기 몇 초 앞에 켜졌나(None = 모른다)."""
+    out, (sold, net), px = [], first, {sec: (bb, ask) for sec, bb, ask in ticks}
+    lost = sold if net <= 0 else None
+    for sec, lit, score, late in minutes:
+        if sec < sold or sec >= 14400 or not lit or late or sec not in px or 100 * (px[sec][1] - px[sec][0]) / ((px[sec][0] + px[sec][1]) / 2) > 0.5:
+            continue
+        cold = max([x for x in restarts if x <= sec], default=None)
+        known = [m for m in minutes if m[0] <= sec and (cold is None or m[0] >= cold)]                     # 다시 띄운 뒤로 값을 낸 분들
+        dark = [i for i, m in enumerate(known) if not m[1]]
+        run = known[dark[-1] + 1][0] if dark else known[0][0] if on is None or cold is not None else -on    # 꺼져 있던 마지막 분의 다음 분
+        if fresh and lost is not None and run < lost:
+            continue
+        ask, later = px[sec][1], [(at - sec, bb) for at, bb, _ask in ticks if at > sec]
+        end = by_hand(name, op.RULES[name][1], ask, later, [(at - sec, is_on, sc) for at, is_on, sc, _late in minutes if cold is None or at >= cold], None, [x - sec for x in restarts if x > sec])
+        at, why, bb = end or ((later[-1][0], "end", later[-1][1]) if later else (0.0, "end", px[sec][0]))
+        sold = round(sec + at, 2) if why != "end" else 1e9
+        net = round(100 * (bb * 0.9995 / (ask * 1.0005) - 1), 4)
+        out.append([sec, ask, round(sec + at, 2), why, net, run, round(score, 4)])
+        lost = sold if net <= 0 else lost
+    return out
+
+
 BEND = ("h60", "turn", "turn0", "arm")                                                                     # 꺾임을 달리 보는 넷
 
 
@@ -201,10 +226,73 @@ class Rules(unittest.TestCase):
         self.assertEqual({k: v for k, v in seen.items() if k in ("now", "old", "hold", "g8", "f1", "never", "gone", "step")},
                          {"now": three, "old": {"target", "stop", "time"}, "hold": {"time"}, "g8": three | {"weak"}, "f1": three, "never": three | {"weak"}, "gone": three | {"weak"},
                           "step": three | {"weak", "even"}})
-        for k in ("be", "beoff", "be30", "below", "be3", "be3off"):
+        for k in ("be", "beoff", "be30", "below", "be3", "be3off", "s10be", "s10beoff", "s10be30"):
             self.assertEqual(seen[k], three | {"even"}, k)
+        self.assertEqual(seen["s10step"], three | {"weak", "even"})
         self.assertIn("turn", seen["low"])
         self.assertEqual({k: seen[k] for k in BEND}, {k: {"turn", "stop", "time"} for k in BEND})
+
+    def test_selling_and_buying_again_is_followed_to_the_end(self):
+        """제3세션 12/28 "재매수까지 반영한다": 판 뒤에도 신호를 따라 다시 사고판 것들이, 살 때마다 처음부터 따로 센 것과 같다. 손해 보고 판 뒤에는 새로 켜진 신호만 보는 것까지."""
+        r, seen, differ = random.Random(11), collections.Counter(), 0
+        for n in range(70):
+            on, vol, px, state, sec = r.choice((None, 0, 60)), r.choice((0.05, 0.1, 0.2)), 100.0, 0.5, 0.0
+            ticks, minutes, restarts = [], [], []
+            tr = op.Trace(head(t_on=0.0, again=1, at={"mk": [None, 0.0, -0.1, 40.0], "on": on}))
+            tr.add({"cuts": CUTS})
+            while sec < 14400:
+                sec = round(sec + r.choice((19.0, 19.03, 20.0, 45.0 if r.random() < 0.9 else 600.0)), 2)
+                if r.random() < 0.004:
+                    restarts.append(sec)
+                    tr.add({"restart": 1})
+                state = 0.96 * state + r.gauss(0, 0.2)
+                if r.random() < 0.5:
+                    sc = round(0.7 + state, 5)
+                    late = sc > CUTS[1] and r.random() < 0.2
+                    minutes.append((sec, sc > CUTS[1], sc, late))
+                    tr.add(dict({"v": [sec, int(sc > CUTS[1]), 1, 5, sc, 0.5, 0.5, 0.5], "mk": None}, **({"late": 1} if late else {})))
+                    if r.random() < 0.05:                                                                  # 그 분의 호가는 못 읽었다
+                        continue
+                px = round(px * (1 + r.gauss(0, vol) / 100), 2)
+                ask = round(px + r.choice((0.1, 0.1, 0.1, 0.6)), 2)                                        # 0.6% 는 살 수 있는 한도 밖이다
+                ticks.append((sec, px, ask))
+                tr.add([sec, px, ask, 1.0, 1.0, 1.0, 1.0, 0, None])
+            row = tr.row()
+            for k in op.WAYS:
+                for fresh in (False, True):
+                    want = again_by_hand(k, fresh, ticks, minutes, row["out"][k][::2], on, restarts) if k in row["out"] else []
+                    self.assertEqual(row["again"][k][fresh], want, (n, k, fresh))
+                    seen.update((k, x[3]) for x in want)
+                differ += row["again"][k][0] != row["again"][k][1]
+        self.assertEqual({k: {why for name, why in seen if name == k} for k in op.WAYS}, dict({k: {"stop", "turn", "even", "end"} for k in op.WAYS}, now={"stop", "turn", "end"}, s10={"stop", "turn", "end"},
+                                                                                              s10step={"stop", "turn", "even", "end", "weak"}))
+        self.assertGreater(min(seen[k, "turn"] + seen[k, "stop"] for k in op.WAYS), 50)
+        self.assertGreater(differ, 150)
+        for minute, want in ((239, [[14340.0, 98.1, 14400.0, "end", round(100 * (98.0 * 0.9995 / (98.1 * 1.0005) - 1), 4), 14340.0, 1.5]]), (240, [])):      # 4시간이 되는 그 읽기에는 사지 않는다
+            tr = op.Trace(head(t_on=0.0, again=1))
+            tr.add({"cuts": CUTS})
+            for k in range(1, 241):
+                tr.add({"v": [60.0 * k, int(k >= minute), 1, 5, 1.5 if k >= minute else 0.6, 0.5, 0.5, 0.5], "mk": None})
+                tr.add([60.0 * k, 98.0, 98.1, 1.0, 1.0, 1.0, 1.0, 0, None])
+            self.assertEqual(tr.row()["again"], {k: [want, want] for k in op.WAYS})
+        self.assertNotIn("again", op.Trace(head(again=1), {"old": op.RULES["old"]}).row())                 # 따라갈 것이 없으면 머리의 표시도 옮기지 않는다
+        self.assertNotIn("again", op.Trace(head()).row())                                                  # 앞 판이 적기 시작한 것은 급등한 뒤인 분이 적혀 있지 않아 이어 가지 않는다
+
+    def test_both_together_sell_at_whichever_comes_first(self):
+        """합친 넷 = 산 값에서 −1% 가 되는 것과 그 짝(be · beoff · be30 · step) 가운데 먼저. 둘 다 같은 때면 까닭은 손절이다."""
+        r, first = random.Random(3), collections.Counter()
+        for n in range(120):
+            px, path = 100.0, []
+            for _ in range(721):
+                px = round(px * (1 + r.gauss(0, 0.12) / 100), 2)
+                path.append(px)
+            scores = [r.choice((0.2, 0.6, 0.95)) for _ in range(241)]
+            out = self.walk(lambda m: path[round(m * 3)], lambda k: scores[k]).out
+            stop = next(([20 * i, "stop", round(100 * (bb * 0.9995 / 100.05 - 1), 4)] for i, bb in enumerate(path) if i and bb <= 99.0), [1e9])
+            for both, one in (("s10be", "be"), ("s10beoff", "beoff"), ("s10be30", "be30"), ("s10step", "step")):
+                self.assertEqual(out[both], stop if stop[0] <= out[one][0] else out[one], (n, both))
+                first[both, "stop" if stop[0] <= out[one][0] else out[one][1]] += 1
+        self.assertGreater(min(first["s10" + one, why] for one in ("be", "beoff", "be30", "step") for why in ("stop", "even", "turn")), 5, first)
 
     def test_how_a_turn_is_seen(self):
         """5초마다 읽은 매수 1호가 → 몇 번째 읽기에 얼마에 파나. 산 값 1000(한 칸 1원): +0.2% = 1002, +0.5% = 1005. 끝 값이 그대로 이어진다."""
@@ -322,7 +410,7 @@ class Rules(unittest.TestCase):
                     tr.add({"v": [sec] + ([int(scores(minute) > CUTS[1]), 1, 5, scores(minute), 0.5, 0.5, 0.5] if not restart or sec < restart or minute >= known else []), "mk": None})
                 bb = 100.4 if minute < 1 else 100.0 if minute < 3 else max(98.4, 100.0 - 0.4 * (minute - 3)) if minute < 10 else min(101.0, 98.4 + 0.13 * (minute - 10))
                 tr.add([sec, round(bb, 4), round(bb, 4) + 0.1, 1.0, 1.0, 1.0, 1.0, 0, None])
-            return {k: v[:2] for k, v in tr.out.items() if k != "be" and k != "be3"}                       # 둘은 신호를 묻지 않는다
+            return {k: v[:2] for k, v in tr.out.items() if k not in ("be", "be3") and "stop" not in op.RULES[k][1]}      # 신호를 묻지 않고 파는 것들은 뺀다
         early = {k for k, (_n, more) in op.RULES.items() if set(more) & {"gauge", "bad", "soft", "never", "gone", "keep", "arm", "off"}} | {"f1"}
         whole = go(None)
         self.assertEqual({k: whole[k] for k in early if k in whole}, {k: whole["now"] for k in early if k in whole})      # 신호가 내내 켜져 있으면 모두 '지금처럼' 과 같다
@@ -622,6 +710,37 @@ class World(unittest.TestCase):
         self.assertEqual(got, [31.0, 34.0])
         first = next(r for r in self.rows() if r["m"] == "KRW-BBB" and r["t"] == self.T0 + 31 * 60)
         self.assertEqual((first["out"]["now"][1], 120 < first["out"]["now"][0] < 180, first["at"]["room"]), ("stop", True, 0))
+
+    def test_what_is_bought_again_is_followed_from_what_the_program_writes(self):
+        """31분에 사서 34분에 손절되고, 신호가 그대로라 그 읽기에 또 산다(실제로도 그렇게 산다). 46분쯤 꺾여 팔고, 60분부터 4% 뛴 뒤의 신호(67 · 68분)에는 사지 않고, 180분의 새 신호에 산다.
+        첫 기록이 이어 간 것이 실제로 새로 산 것의 기록과 같다. 손해 보고 판 뒤 새 신호에만 다시 사면 180분의 것뿐이다. 사이에 프로그램을 다시 띄워도 같다."""
+        path = [(0, 100.0), (33, 100.0), (34, 97.5), (44, 98.5), (47, 97.9), (60, 98.0), (65, 102.0), (999, 102.0)]
+        seen = []
+        for stops in ((), (100,)):
+            self.setUpAgain() if seen else None
+            self.coin(M, path, strong=set(range(31, 37)) | {67, 68, 180, 181})
+            for until in stops + (480,):
+                self.run_main(until, surge_pct=3)
+            self.assertEqual(self.buys(), [(31.0, M), (34.0, M), (180.0, M)])
+            a, b, late, c = sorted(self.rows(), key=lambda r: r["t"])
+            self.assertEqual([(r["t"] - self.T0) / 60 for r in (a, b, late, c)], [31.0, 34.0, 67.0, 180.0])
+            self.assertEqual((a["out"]["now"][:2], b["out"]["now"][1], late["skip"]), ([180.0, "stop"], "turn", 1))
+            first, last = a["again"]["now"][0]
+            self.assertEqual(first, [180.0, b["entry"], 180.0 + b["out"]["now"][0], "turn", b["out"]["now"][2], 0.0, b["sig"]["score"]])
+            self.assertEqual(last, [8940.0, c["entry"], 14400.0, "end", round(100 * (102.0 * 0.9995 / (102.1 * 1.0005) - 1), 4), 8940.0, c["sig"]["score"]])
+            self.assertEqual(a["again"]["now"][1], [last])                                                 # 손절된 그 신호에는 다시 사지 않는다
+            self.assertEqual([x[0] for x in b["again"]["now"][0]], [8760.0])
+            path_a, lines = self.raw(a)
+            self.assertEqual([round((a["t"] - self.T0 + x["v"][0]) / 60) for x in lines if isinstance(x, dict) and x.get("late")], [67, 68])
+            self.assertEqual((lines[0]["head"]["again"], op.load(path_a).row()), (1, a))                   # 적은 파일만으로 같은 결과
+            self.assertEqual({k: len(x[0]) for k, x in a["again"].items()}.keys(), op.WAYS.keys())
+            seen.append([r["again"] for r in (a, b, c)])
+        self.assertEqual(seen[0], seen[1])
+        self.setUpAgain()                                                                                  # 거르지 않으면 급등한 뒤에도 산다: 그 분들에 표시가 없다
+        self.coin(M, path, strong=set(range(31, 37)) | {67, 68})
+        self.run_main(290)
+        a = min(self.rows(), key=lambda r: r["t"])
+        self.assertEqual(([x[0] for x in a["again"]["now"][0]], any(isinstance(x, dict) and "late" in x for x in self.raw(a)[1])), ([180.0, 2160.0], False))
 
     def test_a_slow_climb_is_bought_however_far_it_has_come(self):
         """사용자 12/27 "한 시간 전보다 2% 올랐다고 안 사는 건 아닌 것 같아": 한 시간에 +7% 라도 15분에 +2% 안이면 산다."""
@@ -1088,7 +1207,9 @@ class World(unittest.TestCase):
         self.assertEqual((real["top"], 0.5 < 100 * (top * 0.9995 / row["paid"] - 1) < 1), (top, True))
         self.assertIn("· 산 것 1번 %+.2f%% · 0%%\n· 5분 안에 본전까지 오르는 것을 보고 샀으면: 1번 가운데 1번 %+.2f%% · 0%%\n▶ 손절을 −1%% 로 했다면(6,000원씩 산 셈. 견주기만 한다 — 저절로 바뀌지 않는다)\n"
                       "· 산 것 1번 가운데 0번을 먼저 판다: 막은 손실 +0원 · 놓친 이익 +0원 → 한 번에 +0.00%%p\n"
-                      "· 자리 셋에 차례로, 다시 사고 대신 사는 것까지 넣으면: 하루에 %+.0f원 → %+.0f원(+0원) · 나은 날 0/1\n▶ 파는 쪽" % (now, row["up"]["out"][2], 60 * now, 60 * now), text)
+                      "· 자리 셋에 차례로, 다시 사고 대신 사는 것까지 넣으면: 하루에 %+.0f원 → %+.0f원(+0원) · 나은 날 0/1\n▶ 덜 잃는 법을 합치면(신호 1번을 자리 셋에 차례로, 다시 사고 대신 사는 것까지)\n%s"
+                      "· 손해 보고 판 종목은 새 신호에만 다시 사면 하루: 지금처럼 %+.0f원 · 둘 다 %+.0f원\n· 으뜸 '둘 다': 지금보다 하루 +0원 · 나은 날 0/1 · 먼저 팔아 막은 손실/놓친 이익 산 것 +0원/+0원\n▶ 파는 쪽" % (
+                          (now, row["up"]["out"][2], 60 * now, 60 * now, "".join("· %s: 하루 %+.0f원 · 이김 100%% · 이길 때 %+.2f%% · 낙폭 +0원\n" % (x, 60 * now, now) for x in op.WAYS.values())) + (60 * now,) * 2), text)
         h = {k: v[:2] for k, v in row["vs"].items()}
         self.assertIn("(12/28 부터)\n▶ 신호가 종목을 잘 고르나: 신호 뒤 값이 움직인 % ↔ 같은 때 살 수 있었지만 신호가 없던 종목들의 평균(비용 빼기 전)\n"
                       + "· 산 것 1번: 5분 %+.2f ↔ %+.2f · 30분 %+.2f ↔ %+.2f · 4시간 %+.2f ↔ %+.2f\n" % tuple(h["5"] + h["30"] + h["240"])
@@ -1118,12 +1239,13 @@ class World(unittest.TestCase):
                 if k != "now":
                     row["out"][k], row["far"][k] = [90.0, "even", net + r.uniform(-0.2, -0.1)], [-0.4, 3.0]
             row["vs"] = {str(h): [r.uniform(-12, -11), r.uniform(-12, -11), 47.0, 9] for h in op.VS}
+            row["again"] = {k: [[[200.0, 100.0, 5000.0, "stop", r.choice((-1.13, 0.4)), 200.0, 1.1]] for _ in (0, 1)] for k in op.WAYS}
             if i % 3:
                 row["till"] = {"s10": r.choice((0.0, 3.0))}
             rows.append(row)
         for i in range(3000):
             top, pnl = r.choice((99.9, 100.2, 100.4, 100.8, 101.5, 103.0)), r.uniform(-130, 100)
-            sold.append({"ev": "sell", "t": self.T0 - 90000 - 600 * i, "m": "KRW-DOS" if i % 5 == 0 else M, "funds": 6000.0 + pnl + 3, "fee": 3.0, "pnl_krw": pnl, "qty": 60.0, "top": top, "hold_sec": 600.0,
+            sold.append({"ev": "sell", "t": self.T0 - 90000 - 600 * i, "m": "KRW-DOS" if i % 5 == 0 else M, "funds": 6000.0 + pnl + 3, "fee": 3.0, "pnl_krw": pnl, "qty": 60.0, "top": top if i < 2000 else None, "hold_sec": 600.0,
                          "why": "stop" if pnl < -80 else "turn", "closed": True})
         for d in ("paths", "probe"):
             os.makedirs(os.path.join(self.dir, d))
@@ -1132,7 +1254,7 @@ class World(unittest.TestCase):
         ob.append_lines(os.path.join(self.dir, "probe", "probe.jsonl"), [{"m": M, "t": self.T0 - 9000, "quick": {"net": 0.5, "slow": 0.4, "sec": 9.0, "why": "turn"}}])
         self.run_main(3)
         (text,) = [x for x in self.said if "지난 하루" in x]
-        for want in ["📈", "📒", "들고 있는 것을 5초 대신", "화살표는", "+0.2% 갔다가 본전 밑으로 온"] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + ["· %s: " % op.RULES[k][0] for k in op.TELL] + [
+        for want in ["📊 실제로 끝난 3000건", "▶ 덜 잃는 법을 합치면", "으뜸 '둘 다'", "📈", "📒", "들고 있는 것을 5초 대신", "화살표는", "+0.2% 갔다가 본전 밑으로 온"] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + ["· %s: " % op.RULES[k][0] for k in op.TELL] + ["· %s: 하루 " % x for x in op.WAYS.values()] + [
                 "· " + x[0] for x in op.SIDES if x[5]] + ["▶ 신호가 종목을", "합쳐 30분 뒤", "▶ 손절을 −1%", "나은 날", "이미 판 뒤", "언제인지 모르는 것"]:
             self.assertIn(want, text)
         self.assertLess(len(text), 3700)                                                                   # 넉넉히
@@ -1217,9 +1339,9 @@ class Report(unittest.TestCase):
         text = op.report(rows, 2)
         for want in ("끝난 것 4 (산 것 3 · 사지 못한 신호 1) · 01/15 ~ 01/15 · 따로: 거른 신호 2\n  급락 연구의 검증 구간이라 1/14 까지 빼 둔 것 2\n", "같은 것 2/3 · 실제 평균 -0.507%\n",
                      "■ 산 것 3 — 수수료를 뺀 값, ± 는 우연으로도 나는 폭\n"
-                     "  지금처럼: 평균 -0.467% · 이김 67% · 이길 때 +0.35% · 질 때 -2.10%(가장 나쁜 것 -2.10%) · 꼭대기에서 0.30% 내려와 팔고 그 뒤 4시간까지 +1.00% 더 갔다\n"
-                     "  힘이 다 빠지면: 평균 -0.100% · 이김 67% · 이길 때 +0.35% · 질 때 -1.00%(가장 나쁜 것 -1.00%) · 꼭대기에서 0.20% 내려와 팔고 그 뒤 4시간까지 +0.00% 더 갔다 · 지금보다 +0.367%p\n"
-                     "  +0.2% 갔다가 본전 밑이면(1번만): 평균 -0.100% · 이김 0% · 이길 때 - · 질 때 -0.10%(가장 나쁜 것 -0.10%) · 꼭대기에서 0.40% 내려와 팔고 그 뒤 4시간까지 +0.50% 더 갔다 · 지금보다 +2.000%p\n",
+                     "  지금처럼: 평균 -0.467% · 이김 67%(본전은 86%부터) · 이길 때 +0.35% · 질 때 -2.10% · 손익비 0.17 · 번 것 ÷ 잃은 것 0.33 · 가장 나쁜 것 -2.10% · 꼭대기에서 0.30% 내려와 팔고 그 뒤 4시간까지 +1.00% 더 갔다\n"
+                     "  힘이 다 빠지면: 평균 -0.100% · 이김 67%(본전은 74%부터) · 이길 때 +0.35% · 질 때 -1.00% · 손익비 0.35 · 번 것 ÷ 잃은 것 0.70 · 가장 나쁜 것 -1.00% · 꼭대기에서 0.20% 내려와 팔고 그 뒤 4시간까지 +0.00% 더 갔다 · 지금보다 +0.367%p\n"
+                     "  +0.2% 갔다가 본전 밑이면(1번만): 평균 -0.100% · 이김 0% · 질 때 -0.10% · 가장 나쁜 것 -0.10% · 꼭대기에서 0.40% 내려와 팔고 그 뒤 4시간까지 +0.50% 더 갔다 · 지금보다 +2.000%p\n",
                      "■ 사지 못한 신호 1 — 수수료를 뺀 값, ± 는 우연으로도 나는 폭\n  지금처럼: 평균 +0.100%",
                      "모두 4: +0.350%p — 아직 모른다", "산 때 시장이 내리고 있던 것 3: +0.100%p", "산 때 시장이 오르고 있던 것 1: +1.100%p", "앞 절반 2: +0.550%p", "뒤 절반 2: +0.150%p",
                      "+0.5% 0%", "-1% 까지 내려간 것 1(25%) — 그 뒤 +0.2% 위로 돌아온 것 100%", "5분 -0.20%"):
@@ -1417,39 +1539,89 @@ class Report(unittest.TestCase):
         rows = [one("A", 0, (60, -2.1), (20, -1.1), back=(25, 99.0)), one("B", 10, (30, 0.5), (30, 0.5)), one("C", 25, (90, 1.2), (90, 1.2)), one("A", 60, (70, 0.3), (70, 0.3)),
                 one("B", 61, (80, -2.1), (75, -1.1), back=(76, 100.0))]
         twice, more = (100 * (100.05 * (1 - 0.021) / (px * 1.0005) - 1) for px in (99.0, 100.0))             # 99.0 · 100.0 에 또 사서, 처음 것이 −2.1% 가 되는 값에 팔았다
-        go = lambda k, slots: [(int(t - t0) // 60, round(x, 4)) for t, x in op.lined([op.brief(r, k) for r in rows], slots)]
+        go = lambda k, slots: [(int(t - t0) // 60, round(x, 4)) for t, x in op.lined([op.brief(r, k, False) for r in rows], slots)]
         self.assertEqual(go("now", 1), [(0, -2.1), (60, 0.3)])                                              # 자리 하나: A 를 들고 있는 동안 B · C 를 못 산다. 60분에는 판 바로 그때 다시 산다
         self.assertEqual(go("s10", 1), [(0, -1.1), (25, 1.2)])                                              # 20분에 자리가 나서 25분에 C 를 산다. 같은 분의 A 는 다시 살 자리가 없다(새 신호가 먼저)
         self.assertEqual(go("now", 2), [(0, -2.1), (10, 0.5), (60, 0.3), (61, -2.1)])                       # 25분의 C 는 자리가 없다
         self.assertEqual(go("s10", 2), [(0, -1.1), (10, 0.5), (25, 1.2), (60, 0.3)])                        # A 를 다시 사려 할 때(25분) B 와 새로 산 C 가 자리를 채웠다
         self.assertEqual(go("s10", 3), [(0, -1.1), (10, 0.5), (25, 1.2), (0, round(twice, 4)), (60, 0.3), (61, -1.1), (61, round(more, 4))])      # 또 산 것의 때는 처음 산 때
-        self.assertEqual((op.brief(rows[1], "s10")[5], op.brief(rows[0])[5], op.brief(rows[0], "s10")[5]), (None, None, (t0 + 1500, t0 + 3600, twice)))
+        self.assertEqual([op.brief(*x)[6] for x in ((rows[1], "s10", False), (rows[0], "now", False), (rows[0], "s10"), (rows[0], "s10", False))], [[], [], [], [(t0 + 1500, 0.0, t0 + 3600, twice, t0 + 1500)]])
         self.assertEqual(op.lined([]), [])
-        mixed = [op.brief(r, "s10") for r in (rows[1], rows[0], rows[4], rows[2], rows[3])]                 # 끝난 차례로 적혀 있어 산 차례와 다를 수 있다
-        self.assertEqual(op.lined(mixed), op.lined([op.brief(r, "s10") for r in rows]))
+        mixed = [op.brief(r, "s10", False) for r in (rows[1], rows[0], rows[4], rows[2], rows[3])]          # 끝난 차례로 적혀 있어 산 차례와 다를 수 있다
+        self.assertEqual(op.lined(mixed), op.lined([op.brief(r, "s10", False) for r in rows]))
+
+    def test_buying_again_as_it_was_followed(self):
+        """끝까지 따라가 적은 것(again)이면 그것들을 저마다 제때 차례에 넣는다. 0분에 산 A 를 10분에 팔고 12 · 40분에, 45분에 새로 적기 시작한 A 는 그때 또 산 것과 같은 것이다."""
+        t0 = 1800057600.0
+        leg = lambda at, end, net, run, score=1.0: [60 * at, 100.0, 60 * end, "x", net, 60 * run, score]
+        def one(m, minute, end, net, legs, fresh, score=1.0, on=0):
+            row = dict(self.row(0, 0.0), id=m, m=m, t=t0 + 60 * minute, sig={"score": score}, out={"now": [60 * end, "x", net]}, again={"now": [legs, fresh]})
+            return dict(row, at=dict(row["at"], on=60 * on))
+        a = one("A", 0, 10, -1.1, [leg(12, 30, -0.2, 0), leg(45, 240, 0.9, 44)], [leg(44, 240, 0.7, 44)])
+        b = one("A", 45, 100, 0.6, [leg(110, 120, 0.3, 105)], [leg(110, 120, 0.4, 105)], on=1)              # 145분에 팔고 155분에 또 산다. 그 신호는 150분에 켜졌다
+        go = lambda rows, slots=3, fresh=False: [round(x, 2) for _t, x in op.lined([op.brief(r, "now", fresh) for r in rows], slots, fresh)]
+        self.assertEqual(go([a]), [-1.1, -0.2, 0.9])
+        self.assertEqual(go([a, b]), [-1.1, -0.2, 0.6, 0.3])                                                # 45분의 둘은 하나다. 뒤에 적기 시작한 것을 쓴다(앞의 것은 240분까지밖에 못 봤다)
+        self.assertEqual(go([a, b], fresh=True), [-1.1, 0.7])                                               # 손해 보고 판 뒤 새로 켜진 신호(44분)에. 45분의 것은 그때 들고 있어 사지 않는다
+        self.assertEqual(go([dict(b, at=dict(b["at"], on=60 * 40)), a], fresh=True), [-1.1, 0.7])
+        self.assertEqual(go([one("A", 0, 10, -1.1, [], []), dict(b, at=dict(b["at"], on=60 * 40))], fresh=True), [-1.1, 0.4])      # 5분에 켜진 신호 그대로라 45분에는 사지 않고, 새로 켜진 것에 산다
+        self.assertEqual(go([one("A", 0, 10, 0.5, [], []), dict(b, at=dict(b["at"], on=60 * 40))], fresh=True), [0.5, 0.6, 0.4])   # 이익에 판 뒤에는 그대로 산다
+        e, f = one("A", 0, 10, 0.5, [leg(30, 60, 0.4, 5)], [leg(30, 60, 0.4, 5)]), one("A", 12, 8, -1.0, [], [])
+        self.assertEqual([go([e, f], fresh=x) for x in (False, True)], [[0.5, -1.0, 0.4], [0.5, -1.0]])      # 30분에 다시 살 것도 20분에 손해 보고 팔기 전(5분)에 켜진 신호면 사지 않는다
+        c, d = one("C", 0, 11, 0.1, [], [], score=2.0), one("D", 12, 20, 0.2, [], [], score=2.0)
+        self.assertEqual(go([c, a, d], 2), [0.1, -1.1, 0.2, -0.2, 0.9])                                     # 12분: 새 신호 D 의 점수가 높지만 자리가 둘이라 A 도 다시 산다
+        self.assertEqual(go([a, d], 1), [-1.1, 0.2, 0.9])                                                   # 자리 하나면 D 가 먼저다
+        self.assertEqual(go([c, a], 1), [0.1])                                                              # 처음 것을 자리가 없어 못 샀으면 그 뒤의 것도 넣지 않는다
 
     def test_buying_in_turn_holds_only_a_day_in_memory(self):
-        """두 달치를 하나하나 들고 있지 않는다. 그래도 한꺼번에 센 것과 같다."""
-        rng, line, most, xs = random.Random(5), op.Line(), 0, []
-        for i in range(3000):                                                                               # 하루 50 개쯤, 두 달
-            t = 1800057600.0 + i * 1728 + rng.uniform(0, 600)
-            back = (t + 1000, t + 6000, rng.gauss(-0.2, 1)) if rng.random() < 0.3 else None
-            xs.append((t, "C%d" % rng.randrange(12), rng.choice((0.0, 0.5, 1.0)), t + rng.uniform(5, 900 if back else 14400), rng.gauss(-0.2, 1), back))
-        for x in xs:
-            line.add(x)
-            most = max(most, len(line.line))
-        held, want, todo = [], [], sorted([(int(x[0] // 60), 0, -x[2], x[1], i, x[0], x[3], x[4]) for i, x in enumerate(xs)])                      # 따로 쓴 셈: 다 늘어놓고 하나씩
-        while todo:
-            minute, again, _s, m, i, t, end, x = todo.pop(0)
-            held = [(one, until) for one, until in held if until > t]
-            if len(held) < 3 and m not in [one for one, _until in held]:
-                held.append((m, end))
-                want.append((xs[i][0], x))
-                if xs[i][5] and not again:
-                    a, b, c = xs[i][5]
-                    todo = sorted(todo + [(int(a // 60), 1, 0.0, m, i, a, b, c)])
-        self.assertEqual(line.done(), want)
-        self.assertEqual((most < 70, len(want) > 500, any(t == u for (t, _x), (u, _y) in zip(want, sorted(want)[1:]))), (True, True, True))
+        """두 달치를 하나하나 들고 있지 않는다. 그래도 다 늘어놓고 한꺼번에 센 것과 같다: 산 차례 · 이긴 수 · 번 것과 잃은 것 · 낙폭 · 날마다의 합."""
+        for fresh in (False, True):
+            rng, line, most, xs = random.Random(5), op.Line(fresh=fresh), 0, []
+            for i in range(3000):                                                                           # 하루 50 개쯤, 두 달. 반은 판 뒤 하나나 둘을 다시 샀다
+                t = 1800057600.0 + i * 1728 + rng.uniform(0, 600)
+                end = t + rng.uniform(5, 5000)
+                more, at = [], end
+                for _ in range(rng.choice((0, 0, 1, 2))):
+                    at += rng.uniform(0, 3000)
+                    more.append((at, rng.choice((0.0, 0.5, 1.0)), at + rng.uniform(5, 4000), rng.gauss(-0.2, 1), at - rng.choice((0, 60, 6000))))
+                    at = more[-1][2]
+                m = "C%d" % rng.randrange(12)
+                if more and rng.random() < 0.3:                                                             # 다시 산 바로 그때 새로 적기 시작한 것도 있다
+                    k = more[0]
+                    xs.append((k[0], m, k[1], k[0] + rng.uniform(5, 9000), rng.gauss(-0.2, 1), k[4], []))
+                xs.append((t, m, rng.choice((0.0, 0.5, 1.0)), end, rng.gauss(-0.2, 1), t - rng.choice((0, 60, 6000)), more))
+            line.got = []
+            for x in xs:
+                line.add(x)
+                most = max(most, len(line.line))
+            todo, held, lost, got, sold = collections.defaultdict(list), {}, {}, [], []                      # 따로 쓴 셈
+            for i, (t, m, score, end, x, run, more) in enumerate(xs):
+                todo[(t + 1) // 60].append((t, i, m, score, t, end, x, run, more))
+            while todo:
+                now, pick = todo.pop(min(todo)), {}
+                for one in sorted(now):
+                    pick[one[2]] = one                                                                      # 늦게 적기 시작한 것이 남는다
+                for day, i, m, score, t, end, x, run, more in sorted(pick.values(), key=lambda one: (-one[3], one[2])):
+                    for name in [name for name in held if held[name][0] <= t]:
+                        until, was = held.pop(name)
+                        lost.update({name: until} if was <= 0 else {})
+                    if m in held or len(held) < 3:
+                        if m not in held and not (fresh and m in lost and run < lost[m] - 1):
+                            held[m] = end, x
+                            got.append((day, x))
+                            sold.append((end, m, day, x))
+                        for at, sc, until, y, on in more:
+                            todo[(at + 1) // 60].append((day, i, m, sc, at, until, y, on, ()))
+            score = line.done()
+            self.assertEqual(line.got, got)
+            sold = [(day, x) for _end, _m, day, x in sorted(sold)]
+            total = [0.0] + list(itertools.accumulate(x for _day, x in sold))
+            self.assertEqual((score.n, score.won), (len(sold), sum(x > 0 for _d, x in sold)))
+            for have, want in ((score.up, sum(x for _d, x in sold if x > 0)), (score.dn, -sum(x for _d, x in sold if x < 0)), (score.deep, max(top - x for top, x in zip(itertools.accumulate(total, max), total)))):
+                self.assertAlmostEqual(have, want, places=6)
+            for day in {int(d // 86400) for d, _x in sold}:
+                self.assertAlmostEqual(score.by[day], sum(x for d, x in sold if int(d // 86400) == day), places=6)
+            self.assertEqual((most < 250, len(got) > 1000, set(lost) == {"C%d" % i for i in range(12)}), (True, True, True), most)
 
     def test_a_tighter_stop_is_judged_by_what_it_saves_and_costs(self):
         """제3세션 12/28 의 표: 산 것과 안 산 신호를 나눠 막은 손실의 합 · 놓친 이익의 합 · 한 번 평균, 다시 사고 대신 사는 것까지 넣은 하루, 나은 날, 가장 많이 나은 날을 뺀 것. 돌아온 비율은 참고다."""
@@ -1487,6 +1659,67 @@ class Report(unittest.TestCase):
             text = said(many(n, d))
             self.assertIn("저절로 바뀌지 않는다)%s\n" % want, text, (n, d))
             self.assertEqual(text.endswith("없는 것은 아직 모른다"), bool(want))
+
+    def test_a_day_without_a_purchase_counts_and_the_stop_block_buys_again_too(self):
+        """첫날 끝에 손해 보고 판 A 의 신호가 다음 날까지 켜져 있다: 새 신호에만 다시 사면 다음 날은 산 것이 없는 날(0)로 센다. 손절 −1% 덩이의 하루 손익에도 두 방식이 다시 산 것이 들어간다."""
+        t0 = 1800057600.0 + 86400 - 600                                                                     # 하루가 바뀌기 10분 전
+        def one(i, t, on, now, both, legs):
+            row = dict(self.row(i, 0.0), t=t, m="A", id="r%d" % i, out={k: [60.0, "x", now if k in ("now", "be") else both] for k in op.WAYS}, far={k: [-0.3, 0.0] for k in op.WAYS}, again={k: [legs, []] for k in op.WAYS})
+            return dict(row, at=dict(row["at"], on=on))
+        leg = [120.0, 100.0, 180.0, "x", -0.5, 0.0, 1.0]
+        rows = [one(0, t0, 0, -2.0, -1.0, [leg]), one(1, t0 + 900, 900, 0.8, 0.6, [])]
+        ways, cut = op.Ways(True), op.Cut()
+        for r in rows:
+            ways.add(r)
+            cut.add(r)
+        self.assertEqual([(round(x[0][0], 6), x[1]) for x in (ways.better("s10be"), ways.better("s10be", True), ways.better("now", True))], [(0.4, 1), (0.35, 1), (-0.15, 1)])      # (+1.0 −0.2)/2 · (+1.5 −0.8)/2 · (+0.5 −0.8)/2
+        self.assertIn("하루에 -51원 → -27원(+24원) · 나은 날 1/2", "\n".join(cut.lines()))                  # (−2.5 +0.8)/2 → (−1.5 +0.6)/2
+
+    def test_a_score_by_hand(self):
+        """판 차례로 +1 · 0 · −3 · (다음 날) +1.5: 0 은 이긴 것이 아니다."""
+        s = op.Score([(0.0, 1.0), (10.0, 0.0), (20.0, -3.0), (86400.0, 1.5)])
+        self.assertEqual((s.n, s.won, s.up, s.dn, s.deep, s.by), (4, 2, 2.5, 3.0, 3.0, {0: -2.0, 1: 1.5}))
+        self.assertEqual(s.odds(), "이김 50%(본전은 55%부터) · 이길 때 +1.25% · 질 때 -1.50% · 손익비 0.83 · 번 것 ÷ 잃은 것 0.83")
+        self.assertEqual([op.Score((0.0, x) for x in xs).odds(False) for xs in ((1.0, 2.0), (0.0,), (-1.0, 3.0))],
+                         ["이김 100% · 이길 때 +1.50%", "이김 0% · 질 때 +0.00%", "이김 50%(본전은 25%부터) · 이길 때 +3.00% · 질 때 -1.00% · 손익비 3.00"])
+
+    def test_the_ways_to_lose_less_and_both_together(self):
+        """제3세션 12/28 오후의 표: 하루 손익 · 이김 · 이길 때와 질 때 · 손익비 · 본전이 되려면 · 번 것 ÷ 잃은 것 · 낙폭. 다시 산 것까지 차례로, 손해 보고 판 뒤 새 신호에만 다시 산 것은 따로."""
+        t0 = 1800057600.0                                                                                   # 1/16 09:00 KST
+        leg = lambda at, end, net, run: [60.0 * at, 100.0, 60.0 * end, "x", net, 60.0 * run, 1.0]
+        def one(i, minute, m, now, both, kind="buy", legs=((), ()), **more):
+            """now · both = (파는 분, 순이익 %). 본전 지키기만 한 것은 '지금처럼', 나머지는 both 와 같다."""
+            outs = {k: [60 * x[0], "x", x[1]] for k in op.WAYS for x in [now if k in ("now", "be") else both]}
+            row = dict(self.row(i, 0.0, kind=kind, **more), t=t0 + 60 * minute, m=m, out=outs, far={k: [-0.3, 0.0] for k in outs}, again={k: [[], []] if k in ("now", "be") else [list(x) for x in legs] for k in op.WAYS})
+            return dict(row, at=dict(row["at"], on=0))
+        rows = [one(0, 0, "A", (60, -2.1), (20, -1.1), legs=([leg(25, 40, -0.3, 0)], [])), one(1, 5, "B", (30, 0.5), (10, -0.1), "signal"), one(2, 1440, "C", (50, -2.1), (15, -0.1)),
+                {k: v for k, v in one(3, 1500, "D", (9, 9.0), (9, 9.0)).items() if k != "again"},           # 이 판 앞에 적기 시작한 것
+                one(4, 1510, "E", (9, 9.0), (9, 9.0), "signal", late="surge", skip=1)]                      # 거른 것
+        now = "하루 -111원 · 이김 33%(본전은 81%부터) · 이길 때 +0.50% · 질 때 -2.10% · 손익비 0.24 · 낙폭 -252원"      # −2.1 + 0.5 − 2.1. 30분에 +0.5 가 가장 높았고 거기서 −3.7 까지
+        both = "하루 -48원 · 이김 0% · 질 때 -0.40% · 낙폭 -96원"                                             # −1.1 − 0.1 − 0.3 · −0.1
+        best = "으뜸 '둘 다': 지금보다 하루 +63원(±171) · 나은 날 2/2 · 먼저 팔아 막은 손실/놓친 이익 산 것 +180원/+0원 · 안 산 신호 +0원/-36원\n"      # +0.1 · +2.0
+        text = said(rows)
+        self.assertIn("\n▶ 덜 잃는 법을 합치면(신호 3번을 자리 셋에 차례로, 다시 사고 대신 사는 것까지)\n· 지금처럼: %s\n· 손절 −1%%: %s\n· 본전 지키기: %s\n· 둘 다: %s\n· 둘 다(본전은 신호가 꺼졌을 때만): %s\n"
+                      "· 둘 다(본전은 꺼진 채 30초면): %s\n· 손절 −1%% + 단계별: %s\n· 손해 보고 판 종목은 새 신호에만 다시 사면 하루: 지금처럼 -111원 · 둘 다 -39원\n· %s▶ 파는 쪽" % (
+                          (now, both, now) + (both,) * 4 + (best,)), text)
+        table = op.report(rows, 0)
+        self.assertIn("\n■ 덜 잃는 법을 합치면(신호 3번을 자리 셋에 차례로, 다시 사고 대신 사는 것까지)\n"
+                      "  지금처럼: 하루 -111원 · 3번 · 이김 33%(본전은 81%부터) · 이길 때 +0.50% · 질 때 -2.10% · 손익비 0.24 · 번 것 ÷ 잃은 것 0.12 · 가장 깊은 낙폭 -252원\n"
+                      "    손해 보고 판 종목은 새 신호에만 다시 사면: 하루 -111원 · 3번 · 이김 33%(본전은 81%부터) · 이길 때 +0.50% · 질 때 -2.10% · 손익비 0.24 · 번 것 ÷ 잃은 것 0.12 · 가장 깊은 낙폭 -252원"
+                      " · 지금보다 하루 +0원(±0) · 나은 날 0/2\n"
+                      "  손절 −1%: 하루 -48원 · 4번 · 이김 0% · 질 때 -0.40% · 가장 깊은 낙폭 -96원 · 지금보다 하루 +63원(±171) · 나은 날 2/2\n"
+                      "    손해 보고 판 종목은 새 신호에만 다시 사면: 하루 -39원 · 3번 · 이김 0% · 질 때 -0.43% · 가장 깊은 낙폭 -78원 · 지금보다 하루 +72원(±144) · 나은 날 2/2\n", table)
+        self.assertIn("\n  " + best, table)
+        self.assertNotIn("덜 잃는 법", said(rows[3:]) + op.report(rows[3:], 0))                               # 셀 것이 없으면 적지 않는다
+        self.assertIn("지금보다 하루 +6원 · 나은 날 1/1", said(rows[:2]))                                     # 하루뿐이면 폭을 모른다
+        many = lambda n, d: [one(i, 1440 * i, "A", (60, -2.0), (20, -2.0 + d + (0.05 if i % 2 else -0.05)), "signal" if i % 3 else "buy") for i in range(n)]
+        for n, d, want in ((30, 0.5, " → 더 낫다"), (30, -0.5, " → 더 나쁘다"), (29, 0.5, "")):
+            text = said(many(n, d))
+            line = next(x for x in text.split("\n") if "으뜸 '둘 다'" in x)
+            self.assertEqual((line.endswith("원" + want), "더" in line), (True, bool(want)), line)
+            self.assertEqual(text.endswith("없는 것은 아직 모른다"), bool(want))
+        text = said([dict(r, out={k: r["out"]["s10be" if k == "s10be" else "now"] for k in op.WAYS}) for r in many(30, 0.5)])      # 으뜸 하나만 다르다
+        self.assertEqual((sum("→ 더 낫다" in x for x in text.split("\n") if x.startswith("· ")), text.endswith("없는 것은 아직 모른다")), (1, True), text)
 
     def test_what_the_signal_picked_beside_the_others(self):
         """으뜸 = 산 것과 안 산 신호를 합친 30분 뒤의 차이. 거른 것은 따로만 적고, 견줄 종목이 셋보다 적었던 것은 세지 않는다."""
