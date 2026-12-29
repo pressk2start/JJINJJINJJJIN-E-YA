@@ -471,9 +471,10 @@ class Pick(object):
             self.run = sig[1]
             self.due.append((sig[1] + 60 * self.wait, sig[0], sig[1]))
         got = sig if sig and sec - sig[1] >= 60 * self.wait - SLIP else None
-        while self.due and sec >= self.due[0][0] - SLIP and (clear or sec > self.due[0][0] + 60 + SLIP):      # 그 분에 살 수 없으면 한 분만 더 기다린다
+        while clear and self.due and sec >= self.due[0][0] - SLIP:
             at, score, run = self.due.pop(0)
-            got = got or ((score, run) if clear and not self.still and sec <= at + 60 + SLIP else None)
+            if not self.still and sec <= at + 60 + SLIP:     # 그 분에 살 수 없었으면 한 분만 더 기다린다
+                got = got or (score, run)
         return got
 
 
