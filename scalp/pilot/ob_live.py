@@ -214,7 +214,7 @@ class LiveTrader(object):
     def peaks_text(self, now, start=False):
         """알림에 붙이는 성적과 표. 탈이 나도 알림과 매매는 그대로 간다. 시작 알림에는 성적이 한 줄 더 있다(아침 글은 텔레그램이 한 번에 받는 길이에 가깝다)."""
         try:
-            return record_text(self.dir, start, self.p.get("stop")) + peaks_text(self.dir, now)
+            return record_text(self.dir, start, self.p.get("stop")) + peaks_text(self.dir, now, self.p.get("stop"))
         except Exception as e:
             return "\n📈 꼭대기로 나눈 표를 만들지 못했다(%s)" % type(e).__name__
 
@@ -421,7 +421,7 @@ class LiveTrader(object):
         slid = " · 팔기로 한 때의 값이면 %+.2f%%" % (100 * (vol * bb * (1 - hx.FEE) / cost_part - 1)) if bb and cost_part > 0 and abs(funds / vol / bb - 1) > 1e-6 else ""      # 팔리는 사이 밀린 몫
         self.notify("%s [시범] %s 매도(%s)%s %+.0f원 (수수료 뺀 값%s)\n%s누적 %+.0f원" % (
             "🔵" if pnl >= 0 else "🔴", m, WHY.get(info.get("why"), info.get("why")), " %+.2f%%" % (100 * pnl / cost_part) if cost_part > 0 else "", pnl,
-            peak + slid, tally_text(self.dir), self.s["cum_pnl"]))
+            peak + slid, tally_text(self.dir, self.p.get("stop")), self.s["cum_pnl"]))
         if not done:
             self.alert("partial_sell", "%s 일부만 팔렸다 — 남은 %.8g 는 다음 읽기에 다시 판다" % (m, pos["qty"]), now, gap=0)
         if day_over:
@@ -685,9 +685,9 @@ def finished(state_dir):
                 yield e, pnl, cost
 
 
-def tally(state_dir):
-    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %, 이긴 것들의 평균 %, 진 것들의 평균 %). 수수료를 뺀 값이고, 0 은 진 것으로 센다. 없는 것의 평균은 0."""
-    got = [100 * pnl / cost for _e, pnl, cost in finished(state_dir)]
+def tally(state_dir, stop=None):
+    """→ (건수, 이긴 건수, 한 건 수익률의 평균 %, 이긴 것들의 평균 %, 진 것들의 평균 %). 수수료를 뺀 값이고, 0 은 진 것으로 센다. 없는 것의 평균은 0. stop 을 주면 그 손절 폭으로 산 것만."""
+    got = [100 * pnl / cost for e, pnl, cost in finished(state_dir) if stop is None or e.get("stop") == stop]
     up, dn = [x for x in got if x > 0], [x for x in got if x <= 0]
     return (len(got), len(up)) + tuple(sum(xs) / len(xs) if xs else 0.0 for xs in (got, up, dn))
 
@@ -713,10 +713,12 @@ def record_text(state_dir, start=True, stop=None):
     return "".join("\n%s %d건: %s" % (name, len(xs), odds([x[:2] for x in xs])) for name, xs in parts if xs)
 
 
-def peaks_text(state_dir, now):
+def peaks_text(state_dir, now, stop=None):
     """끝난 매매를 산 뒤의 꼭대기로 나눈 글(제3세션 12/28: 올라가 본 적이 있는 것과 처음부터 내린 것을 나눠 본다). 장부에 꼭대기(top)가 적힌 것 — 꺾이면 팔기부터 — 만 센다.
-    기존 10종목의 급락 연구 검증 구간인 것은 그 구간이 끝날 때까지 빼고, 몇 건인지만 적는다. 셀 것이 없으면 빈 글."""
-    got, hidden = [[] for _ in PEAK_NAMES], 0
+    기존 10종목의 급락 연구 검증 구간인 것은 그 구간이 끝날 때까지 빼고, 몇 건인지만 적는다. 셀 것이 없으면 빈 글.
+    stop = 지금의 손절 폭: 본전에도 못 간 것의 비율을 그 폭으로 산 것과 그 앞의 것으로 나눠 한 줄 더(제3세션 12/29). 손절이 좁으면 본전에 닿기 전에 잘려
+    사는 것이 그대로여도 는다(가짜 시장 넷을 합쳐 −2% 때 7% → −1% 때 31%). 사는 쪽이 나아졌는지는 이 비율이 아니라, 파는 법과 상관없이 재는 산 뒤 4시간의 기록으로 본다."""
+    got, hidden, never = [[] for _ in PEAK_NAMES], 0, {}
     for e, pnl, cost in finished(state_dir):
         if not e.get("top"):
             continue
@@ -724,24 +726,30 @@ def peaks_text(state_dir, now):
             hidden += 1
             continue
         peak = 100 * (e["qty"] * e["top"] * (1 - hx.FEE) / (e["funds"] - e["fee"] - e["pnl_krw"]) - 1)
-        got[bisect.bisect_right(PEAKS, peak + 0.0025)].append((100 * pnl / cost, pnl, e.get("why") == "stop"))
+        k = bisect.bisect_right(PEAKS, peak + 0.0025)
+        got[k].append((100 * pnl / cost, pnl, e.get("why") == "stop"))
+        never.setdefault(e.get("stop") == stop, []).append(k == 0)
     out = []
     for name, xs in zip(PEAK_NAMES, got):
         if xs:
-            stop = [pnl for _x, pnl, stopped in xs if stopped]
+            cut = [pnl for _x, pnl, stopped in xs if stopped]
             out.append("\n· %s: %d건 · 평균 %+.2f%% · %+.0f원%s" % (name, len(xs), sum(x for x, _p, _s in xs) / len(xs), sum(p for _x, p, _s in xs),
-                                                            " (손절 %d건 %+.0f원)" % (len(stop), sum(stop)) if stop else ""))
+                                                            " (손절 %d건 %+.0f원)" % (len(cut), sum(cut)) if cut else ""))
+    if stop and len(never) == 2:
+        out.append("\n· 본전에도 못 간 비율: 손절 −%g%%로 산 것 %s · 그 앞의 것 %s (손절이 좁으면 저절로 는다)" % ((100 * stop,) + tuple("%.0f%%(%d/%d)" % (100.0 * sum(never[x]) / len(never[x]), sum(never[x]), len(never[x])) for x in (True, False))))
     return "\n📈 산 뒤 꼭대기에서 팔았으면 얼마였나로 나눈 것(꺾이면 팔기부터 %d건%s) → 실제로 끝난 값%s" % (
         sum(map(len, got)), " · 1/14 까지 빼 둔 것 %d" % hidden if hidden else "", "".join(out)) if out or hidden else ""
 
 
-def tally_text(state_dir):
-    """매도 알림에 붙이는 지금까지의 성적. 장부를 못 읽으면 빈 글 — 알림이 파는 일을 막지 않는다."""
+def tally_text(state_dir, stop=None):
+    """매도 알림에 붙이는 지금까지의 성적. 장부를 못 읽으면 빈 글 — 알림이 파는 일을 막지 않는다.
+    stop = 지금의 손절 폭: 그 폭으로 산 것만의 성적을 앞에 한 줄 더(제3세션 12/29: 앞의 227건과 섞으면 바꾼 뒤 나아졌는지 알 수 없다). 모두 그 폭이거나 하나도 없으면 적지 않는다."""
     try:
-        n, won, avg, win, loss = tally(state_dir)
+        every, same = tally(state_dir), tally(state_dir, stop) if stop else (0,)
     except (OSError, ValueError):
         return ""
-    return "지금까지 %d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%%%s · " % (n, won, 100.0 * won / n, avg, "(이길 때 %+.2f · 질 때 %+.2f)" % (win, loss) if 0 < won < n else "") if n else ""
+    said = lambda n, won, avg, win, loss: "%d건 중 %d건 이김(%.0f%%) · 평균 %+.2f%%%s" % (n, won, 100.0 * won / n, avg, "(이길 때 %+.2f · 질 때 %+.2f)" % (win, loss) if 0 < won < n else "")      # noqa: E731
+    return ("손절 −%g%%로 산 것 %s\n" % (100 * stop, said(*same)) if 0 < same[0] < every[0] else "") + "지금까지 %s · " % said(*every) if every[0] else ""
 
 
 def summary(state_dir):
