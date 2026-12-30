@@ -15,8 +15,10 @@
 4시간 동안 따라간 것마다(ob_paths.py — 산 것과 사지 못한 신호) 적는 것
   체결   그 앞 30분부터 4시간 뒤까지의 체결을 5초마다 [칸, 산 쪽 금액, 판 쪽 금액, 건수 둘, 가장 큰 것 둘] 로. 호가만으로는 누가 급하게 샀고 팔았는지 모른다.
          업비트가 지난 체결을 며칠만 주므로 끝나면 곧 받아 둔다(사용자 12/27 "나중에 충분히 검토가 가능하게 다방면으로")
+  까닭   체결을 다 받으면 곧바로, 떨어진 까닭까지 보고 손절했으면 얼마였을지를 셈해 둔다(ob_cause.py, 제3세션 12/30). 아침 글에 붙일 줄은 09:00 의 10분 앞에 적어 둔다.
+         호가를 읽는 사이사이에 조금씩 나눠 한다(chore)
 
-파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치)
+파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치), cause.jsonl · cause.txt(위의 까닭)
   python3 ob_probe.py            탐지(서비스 ob-probe)
   python3 ob_probe.py --report   모은 것의 요약
 종목의 방향이나 신호의 좋고 나쁨은 여기서 따지지 않는다. 집행 비용만 잰다.
@@ -37,6 +39,7 @@ from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ob_cause as oc  # noqa: E402  (떨어진 까닭까지 보고 손절했으면. 셈만 한다)
 import ob_paths as op  # noqa: E402  (다르게 팔았으면 얼마였을지를 내는 셈. 읽기만 한다)
 import ob_pilot as ob  # noqa: E402  (공개 시세 읽기와 종목 목록만 쓴다)
 
@@ -49,6 +52,7 @@ DAYS_BACK = 2                                   # 체결을 이만큼 앞날까�
 KEEP_DAYS, MIN_FREE_MB = 30, 1000
 FLOW_FROM, FLOW_TO, FLOW_BIN = -1800, 14400, 5  # 체결 모으기: 산 때부터 센 초의 처음과 끝, 한 칸의 길이
 FLOW_GAP, FLOW_PAGES, FLOW_KEEP = 0.5, 400, 90  # 한 쪽마다 쉬는 초(업비트는 1초에 10번까지 준다), 많아야 몇 쪽, 며칠 두나
+TELL_SEC = 600                                  # 아침 글에 붙일 줄은 09:00 의 이만큼(초) 앞에 적어 둔다
 LOOK_SEC = 0.8                                  # quick: 앞에 본 것과 이만큼은 떨어진 호가만 쓴다(주문 직후에는 0.3초마다 읽는다)
 NEAR_KEEP = 600                                 # 직전 조건에서 벗어난 종목도 이만큼은 더 읽는다
 TOL = 1e-9
@@ -411,6 +415,7 @@ class Probe(object):
         self.near = {}                                               # {종목: 직전 조건에 마지막으로 맞은 때}
         self.jobs, self.job, self.next_flow, done = deque(), None, 0.0, self.live / "paths" / "whatif.jsonl"      # 체결을 모을 것들, 지금 모으는 것
         self.jobs_at = max(0, done.stat().st_size - 2000000) if done.exists() else 0   # 여기부터 읽는다. 끝의 2MB 면 하루치가 넘는다
+        self.chores, self.told = deque(), None                       # 조금씩 나눠 할 셈들(generator), 아침 글의 줄을 적어 둔 날
 
     def follow(self, now):
         """지금 직전 조건에 맞아 곧 살 수 있는 종목(ob_pilot 이 1분마다 적는다)을 미리 읽어 둔다 — 사기 전 1분의 호가도 남기려고.
@@ -540,11 +545,36 @@ class Probe(object):
         if got:
             j["full"] = got[-1]["timestamp"] / 1000.0 - j["t"] <= FLOW_FROM
         if j["full"] or got == [] or (got is None and self.gone) or j["pages"] >= FLOW_PAGES:      # gone = 거래가 끝난 종목
-            self.job, path = None, self.flow_file(j)
+            self.job, path, bins = None, self.flow_file(j), [[k] + [round(v) for v in b] for k, b in sorted(j["bins"].items())]
+            self.chores.append(self.cause(j["id"], bins, j["full"]))
             if shutil.disk_usage(self.out).free >= MIN_FREE_MB * 1e6:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with gzip.open(path, "wt", encoding="utf-8") as f:
-                    json.dump({"id": j["id"], "m": j["m"], "t": j["t"], "full": j["full"], "bin_sec": FLOW_BIN, "bins": [[k] + [round(v) for v in b] for k, b in sorted(j["bins"].items())]}, f)
+                    json.dump({"id": j["id"], "m": j["m"], "t": j["t"], "full": j["full"], "bin_sec": FLOW_BIN, "bins": bins}, f)
+
+    def cause(self, oid, bins, full):
+        """떨어진 까닭까지 보고 손절했으면(ob_cause.py) → cause.jsonl 에 한 줄. chore 가 나눠서 돌린다."""
+        for row in oc.walk(self.path(oid), oc.Flow(bins, full)):
+            if row:
+                ob.append_lines(self.out / oc.ROWS, [row])
+            yield
+
+    def chore(self, now):
+        """나눠 할 셈을 op.SLICE 초어치만 더 한다 → 한 것이 있나. 한꺼번에 하면 그동안 1초마다의 호가를 놓친다."""
+        day = int(now // 86400) + 1
+        if self.told != day and day * 86400 - now <= TELL_SEC:       # 곧 09:00 이다
+            self.told = day
+            self.chores.append(oc.morning(self.out, day * 86400))
+        t, some = time.perf_counter(), bool(self.chores)
+        while self.chores and time.perf_counter() - t < op.SLICE:
+            try:
+                next(self.chores[0])
+            except StopIteration:
+                self.chores.popleft()
+            except Exception as exc:                                 # 하나의 탈이 다른 것을 막지 않는다
+                self.chores.popleft()
+                print("[ob_probe] ✗ 떨어진 까닭을 셈하지 못함: %s %s" % (type(exc).__name__, exc), flush=True)
+        return some
 
     # ---------------------------------------------------------------- 마무리
     def path(self, oid):
@@ -590,7 +620,7 @@ class Probe(object):
                     shutil.rmtree(d, ignore_errors=True)
 
     def step(self, now):
-        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다. 그럴 일이 없으면 4시간 경로의 체결을 한 쪽 받는다."""
+        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다. 그럴 일이 없으면 나눠 할 셈을 조금 하고, 그것도 없으면 4시간 경로의 체결을 한 쪽 받는다."""
         if now < self.quiet_until:
             return
         if self.gone:                                                # 하나라도 없는 종목이 끼면 전부 못 읽는다 → 지금 있는 것만 남긴다
@@ -611,7 +641,7 @@ class Probe(object):
                     except Exception as exc:                         # 한 건의 계산 실패가 탐지를 멈추지 않는다
                         print("[ob_probe] ✗ %s 를 적지 못함: %s %s" % (tr["id"], type(exc).__name__, exc), flush=True)
                 return
-        if now >= max(self.fast_until, self.quiet_until):
+        if now >= max(self.fast_until, self.quiet_until) and not self.chore(now):
             try:
                 self.flow(now)
             except Exception as exc:

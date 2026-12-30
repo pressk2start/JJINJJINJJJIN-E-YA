@@ -3,13 +3,13 @@
 # (사용자 12/22: "호가로 어떻게든 실주문 넣으면서 방법을 찾자", "많은 종목을 열어놔야 거기서 어떤 규칙을 찾지").
 # 쓰는 법(서버의 ubuntu 계정): curl -fsSL <이 커밋의 이 파일> | bash -s <커밋 전체 번호> [살 종목 — 없거나 all 이면 전 종목을 보다가 직전 거래로 그때그때, 예: KRW-DOS] [하루 횟수 — 없으면 200]
 #  1) STOP 으로 새 매수를 먼저 막는다. 들고 있는 것은 그대로 두고, 새 판이 이어받아 판다(목표 · 손절 · 시간은 살 때의 값, 꺾이면 팔기는 새 판의 규칙).
-#     여기서 만든 STOP(안에 deploy 라고 적는다)은 새 판을 켜면서 지운다. 사람이 만들어 둔 STOP 은 끝까지 남긴다 — 사지 않게 해 둔 것을 배포가 몰래 풀지 않게(제3세션 12/28).
+#     여기서 만든 STOP(안에 deploy 라고 적는다)은 새 판을 켜면서 지운다. 사람이 만들어 둔 STOP('매수 쉬기' 버튼 pilot-pause.yml 이 만든 것도)은 끝까지 남긴다 — 사지 않게 해 둔 것을 배포가 몰래 풀지 않게(제3세션 12/28).
 #  2) 종목마다의 평소 값을 새로 내고(ob_ready.py baseline — 못 내면 쓰던 것), 그 커밋의 파일과 함께 임시 폴더에서 점검한다(실제 주문 없음). 통과해야만 바꿔 끼운다.
 #  3) 파일을 바꿔 끼우고 ob-pilot-live(재부팅 뒤에도 켜짐)를 다시 켠다. 장부 · 누적 손익 · 한도는 그대로 이어진다.
 #     새 판이 켜지지 않으면 옛 판으로 되돌려 켠다 — 들고 있는 것을 팔 프로그램이 없는 채로 두지 않는다. 이때 STOP 은 남아 새로 사지 않는다.
 #  4) 60종목을 따로 적던 ob-watch 는 끈다: 이제 실매매 프로그램이 전 종목을 읽고 적는다(서버 메모리가 416MB 라 전 종목을 읽는 프로그램을 둘 두지 않는다).
 #     적어 둔 것은 지우지 않고 평소를 낼 때 같이 쓴다. 기존 10종목의 12/24 ~ 1/13 은 급락 연구의 검증 구간이라 규칙 찾기에 쓰지 않는다.
-#  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py).
+#  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py). 떨어진 까닭까지 보고 손절했으면 얼마였을지도 여기서 셈한다(ob_cause.py, 기록만).
 #     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
 #     산 뒤 4시간의 값과 '다르게 팔았으면'(ob_paths.py, 사용자 12/27 "기록만 하자")은 실매매 프로그램이 주문을 다 낸 뒤에 적는다. 파는 법은 바꾸지 않는다.
 # 손실 한도(그날 1천 원 · 누적 5천 원)는 없앤다 (사용자 12/27: "한도 걍 없애자"). 그 한도로 멈춰 있던 것도 새 판이 켜지면서 풀린다. 손실 때문에 저절로 멈추는 일은 이제 없다.
@@ -45,7 +45,7 @@ daily() {                                                            # 날마다
 
 probe() {
   mkdir -p "$home/ob_probe_state" || return 1
-  put scalp/pilot/ob_probe.py || return 1
+  put scalp/pilot/ob_cause.py && put scalp/pilot/ob_probe.py || return 1
   up ob-probe
 }
 
@@ -65,7 +65,7 @@ main() {
   [ "$only" = "all" ] && only=""
   [ -d "$base/trend" ] && [ -f "$state/score.json" ] || fail "예전 시범 파일이나 점수 설정이 없다"
   if [ -e "$state/STOP" ] && [ "$(cat "$state/STOP")" != "deploy" ]; then
-    mine="사람이 만든 STOP 이 있어 새로 사지 않는다. 다시 사려면 그 파일을 지운다"
+    mine="매수를 쉬게 해 두어 새로 사지 않는다(STOP). 다시 사려면 버튼 '실매매 매수 쉬기 · 다시 사기' 에서 '다시 사기' 를 고른다"
     echo "· $mine"
   else
     echo deploy > "$state/STOP" || fail "STOP 파일을 만들지 못했다"
@@ -81,7 +81,7 @@ main() {
   TMP="$(mktemp -d)" || fail "임시 폴더를 만들지 못했다"
   trap 'rm -rf "$TMP"' EXIT
   cp -r "$base" "$TMP/ob_pilot" && mkdir "$TMP/state" || fail "파일을 복사하지 못했다"
-  for f in $files scalp/pilot/ob_probe.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline}.service scalp/pilot/ob-baseline.timer; do
+  for f in $files scalp/pilot/ob_cause.py scalp/pilot/ob_probe.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline}.service scalp/pilot/ob-baseline.timer; do
     curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$sha/$f" -o "$TMP/ob_pilot/$f" || fail "$f 를 받지 못했다"
   done
   src="$state/score_all10.json"; [ -f "$src" ] || src="$state/score.json"

@@ -162,6 +162,7 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
       {"v": [초, 신호, 직전 조건, 30분 거래대금, 점수, 매수 순위, 매도 순위, 쏠림 순위], "mk": [BTC 값, 1분 변화, 30분 변화, 30분 동안 오른 종목의 %]}
                                  1분마다. 변화는 모든 종목의 가운데값(%). v 가 짧으면 그 분에 값을 못 낸 것이다. "late": 1 이 붙은 분은 신호가 켜져 있어도 급등한 뒤라 사지 않는다.
                                  "by": [30분 변화 %, 네 시간까지 기억하면 급등한 뒤인가, 5분 저점의 변화 %] 는 신호가 켜진 분에만, "hot": 1 은 신호는 꺼졌지만 급등한 채인 분에(둘 다 사는 조건이 본다)
+                                 "rest": 견줄 종목들(머리의 rest)이 신호 뒤 움직인 % 의 평균(12/30 부터. 그 분에 못 읽었으면 null). 떨어진 까닭을 보는 ob_cause.py 가 쓴다
       {"vs": [분, 이 종목이 움직인 %, 견줄 종목들의 평균 %, 그 가운데 이 종목보다 덜 오른 것의 %, 그 수]}   신호 뒤 VS 분마다. 신호 때의 값은 머리에 있다: mid = 이 종목, rest = 견줄 종목들
       {"cuts": [아래 경계, 위 경계, 거래 많음 경계]}   그 종목의 경계가 바뀔 때마다 · {"sell": …} 실제로 판 줄(장부 그대로) · {"restart": 1} 프로그램을 다시 띄운 곳
   open/<번호>.jsonl              따라가는 중인 것. 다시 띄우면 이것을 처음부터 먹여 이어 간다 — 상태를 따로 두지 않는다.
@@ -602,14 +603,17 @@ class Trace(object):
             self.k += 1
         self.full = sec >= PATH_SEC
 
+    def others(self, mids):
+        """견줄 종목들이 신호 뒤 움직인 %들. mids = 지금 모든 종목의 1호가 가운데. 견줄 것이 없으면 빈 목록."""
+        return [round(100.0 * (mids[m] / px - 1), 6) for m, px in (self.head.get("rest") or {}).items() if m in mids]
+
     def versus(self, sec, mids):
-        """신호 뒤 sec 초에 부른다. mids = 지금 모든 종목의 1호가 가운데 → 적을 줄 {"vs": …}, 견줄 때가 아니면 None. 그 분을 못 읽었으면 다음 분의 것으로 한다."""
-        rest, k = self.head.get("rest"), int(round(sec / 60.0))
+        """신호 뒤 sec 초에 부른다 → 적을 줄 {"vs": …}, 견줄 때가 아니면 None. 그 분을 못 읽었으면 다음 분의 것으로 한다."""
+        k = int(round(sec / 60.0))
         h = next((h for h in VS if h <= k <= h + 1 and str(h) not in self.vs), None)
-        if not rest or h is None or self.head["m"] not in mids:
+        if not self.head.get("rest") or h is None or self.head["m"] not in mids:
             return None
-        went = lambda m, px: round(100.0 * (mids[m] / px - 1), 6)      # noqa: E731
-        own, xs = went(self.head["m"], self.head["mid"]), [went(m, px) for m, px in rest.items() if m in mids]
+        own, xs = round(100.0 * (mids[self.head["m"]] / self.head["mid"] - 1), 6), self.others(mids)
         return {"vs": [h, round(own, 4), round(average(xs), 4), round(100.0 * average([(x < own) + 0.5 * (x == own) for x in xs]), 1), len(xs)]} if xs else None
 
     def watch(self, sec, bb, ba, strong):
@@ -856,6 +860,9 @@ class Recorder(object):
             cuts, v, more = seen[m]
             if cuts and cuts != tr.cuts:
                 tr.add({"cuts": cuts})
+            if tr.head.get("rest"):
+                went = tr.others(mids)
+                more = dict(more, rest=round(average(went), 4) if went else None)
             tr.add(dict({"v": [round(now - tr.head["t"], 2)] + v, "mk": mk}, **more))
             line = tr.versus(now - tr.head["t"], mids)
             if line:
@@ -977,7 +984,7 @@ class Recorder(object):
     def day_text(self, now):
         """아침 알림에 붙이는 줄. 끝난 것이 없으면 빈 글. 미리 세어 둔 것이 있으면(ahead) 남은 것만 더 센다."""
         since, (day, rows, sums) = now - TELL_DAYS * 86400, self.early
-        quick, self.early = quick_lines(self.probe, now, since, self.blind), (None, None, None)
+        quick, self.early = quick_lines(self.probe, now, since, self.blind) + cause_lines(self.probe, now), (None, None, None)
         if sums is None or day != int(now // 86400) * 86400:
             return tell(each(self.dir, since), now, quick)
         for r in rows:
@@ -1567,6 +1574,21 @@ def quick_lines(folder, now, since, blind):
                     continue
     out = ["▶ 들고 있는 것을 5초 대신 1초마다 봤으면 한 번에 %s (%d번)" % (verdict(Pile(rows).error() + (len(rows),)), len(rows))] if rows else []
     return out + (["· 손절 폭마다 한 번 평균, 5초 → 1초(산 것 %d번): " % len(by["now"]) + " · ".join("%s %+.2f → %+.2f" % ((name,) + tuple(average(xs) for xs in zip(*by[k]))) for k, name in STOPS.items())] if by else [])
+
+
+def cause_lines(folder, now):
+    """아침 글: 떨어진 까닭까지 보고 손절했으면(ob_cause.py). 탐지기가 09:00 앞에 적어 둔 줄들을 그대로 옮긴다. 적은 적이 없으면 빈 목록, 오늘 것이 아니면 그렇다고 한 줄."""
+    path = os.path.join(folder, "cause.txt")
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            x = json.load(f)
+        if x["day"] == int(now // 86400):
+            return [str(line) for line in x["lines"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ["▶ 떨어진 까닭까지 보고 손절하면: 탐지기가 오늘 것을 적지 못했다"]
 
 
 def table(rows, rules):
