@@ -1,0 +1,75 @@
+name: 실매매 매수 쉬기 · 다시 사기
+run-name: ${{ inputs.what }}
+
+# 호가 실매매(ob-pilot-live)가 **새로 사는 것만** 쉬게 하거나 다시 사게 하는 버튼. 2026-12-30 제3세션의 검토("현재 신규 실매수를 잠시 중단하고")와
+# 쓰기 세션의 권고가 같아서 만들었다. 쉴지 말지는 사용자가 정하고, 그때 폰에서도 되게 금액 버튼(pilot-size.yml)과 같은 저장된 열쇠를 쓴다.
+# "서버 열쇠는 배포 버튼만 쓴다"(고문 11/12)의 세 번째 예외다.
+#   · 사람이 누를 때만 돈다. merge · 푸시 · 예약으로는 서버에 접속하지 않는다.
+#   · 하는 일은 STOP 파일 하나를 만들거나 지우는 것뿐이다. 코드 · 설정 · 장부는 건드리지 않고, 프로그램을 다시 켜지도 않는다(그래서 다시 사기를 누르면 30분을 기다리지 않고 다음 분부터 산다).
+#   · 쉬는 동안에도 들고 있는 것은 규칙대로 팔고, 견주는 기록(산 셈 치고 4시간씩 따라가기)은 그대로 이어진다.
+#   · 여기서 만든 STOP(안에 button)은 사람이 만든 것이라 '새 판 올리기' 를 눌러도 남는다. 배포가 끝나지 못해 남은 STOP(안에 deploy)은 여기서 풀지 않는다.
+# 이 기록은 공개된다 — 쉬는지 사는지와 켜짐 여부만 찍는다. 고치면 tests/test_pilot_pause.py 도 같이 본다.
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "들고 있는 것은 어느 쪽이든 규칙대로 판다"
+        type: choice
+        required: true
+        default: "매수 쉬기"
+        options:
+          - "매수 쉬기"
+          - "다시 사기"
+
+permissions: {}
+
+concurrency:
+  group: pilot-size
+  cancel-in-progress: false
+
+jobs:
+  pause:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: main 에서만 실행
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::이 워크플로는 main 에서만 실행한다 (지금: $GITHUB_REF)"
+          exit 1
+      - name: ${{ inputs.what }}
+        uses: appleboy/ssh-action@029f5b4aeeeb58fdfe1410a5d17f967dacf36262   # v1.0.3 — 서버 열쇠를 건네는 곳이라 이름표가 아니라 번호로 고정한다
+        env:
+          WHAT: ${{ inputs.what == '다시 사기' && 'resume' || 'pause' }}
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ubuntu
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          envs: WHAT
+          script: |
+            set -e
+            D=/home/ubuntu/ob_pilot_state
+            [ -f "$D/score.json" ] || { echo "PAUSE_FAIL 실매매 폴더를 찾지 못했다 (바꾼 것 없음)"; exit 1; }
+            NOW=$(systemctl is-active ob-pilot-live || true)
+            ON="실매매 켜짐"
+            [ "$NOW" = "active" ] || ON="실매매는 꺼져 있다($NOW). 켜지 않았다"
+            WHO=""
+            [ ! -e "$D/STOP" ] || WHO=$(cat "$D/STOP")
+            case "$WHAT" in
+              pause)
+                if [ -e "$D/STOP" ] && [ "$WHO" != "deploy" ]; then echo "PAUSE_OK 이미 쉬고 있다 · $ON"; exit 0; fi
+                echo button > "$D/STOP.new"
+                mv "$D/STOP.new" "$D/STOP"
+                echo "PAUSE_OK 새로 사지 않는다. 들고 있는 것은 규칙대로 팔고 기록은 이어진다 · $ON"
+                ;;
+              resume)
+                if [ ! -e "$D/STOP" ]; then echo "PAUSE_OK 쉬고 있지 않다(바꾼 것 없음) · $ON"; exit 0; fi
+                if [ "$WHO" = "deploy" ]; then echo "PAUSE_FAIL 새 판 올리기가 끝나지 못해 멈춘 것이다. '실매매 새 판 올리기' 를 다시 누른다 (바꾼 것 없음)"; exit 1; fi
+                for F in drop-pilot crash-pilot; do
+                  if [ "$(systemctl is-active $F || true)" = "active" ]; then echo "PAUSE_FAIL 급락 프로그램($F)이 켜져 있다. 이 글을 쓰기 세션에 붙인다 (바꾼 것 없음)"; exit 1; fi
+                done
+                rm "$D/STOP"
+                echo "PAUSE_OK 다시 산다(다음 분부터) · $ON"
+                ;;
+              *) echo "PAUSE_FAIL 모르는 값이다 (바꾼 것 없음)"; exit 2 ;;
+            esac
