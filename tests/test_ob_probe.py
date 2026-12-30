@@ -694,20 +694,22 @@ class Flow(unittest.TestCase):
 
     def test_the_morning_lines_are_written_just_before_nine(self):
         day = self.DAY + 86400
-        rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",)) for i in range(3)]
+        rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",), stall=(20.0, -0.4)) for i in range(3)]
         ob.append_lines(self.out / oc.ROWS, rows)
-        with mock.patch.object(oc.Table.__init__, "__defaults__", (0.0, 1e18, False)):       # 이 시험의 날은 2024년이다
+        with mock.patch.object(oc.Table.__init__, "__defaults__", (0.0, 1e18, False)), mock.patch.object(oc.Soon.__init__, "__defaults__", (0.0, 1e18, False)):      # 이 시험의 날은 2024년이다
             pr, self.now = self.probe(), day - pb.TELL_SEC - 5
             self.go(pr, 4)
             self.assertEqual((op.cause_lines(self.out, day + 3), (self.out / oc.TEXT).exists()), ([], False))
             self.go(pr, 5)
-            want = oc.Table(day)
+            want, soon = oc.Table(day), oc.Soon(day)
             for r in rows:
                 want.add(r)
-            self.assertEqual((op.cause_lines(self.out, day + 3), want.n), (want.lines(), 3))
+                soon.add(r)
+            lines = want.lines() + soon.lines()
+            self.assertEqual((op.cause_lines(self.out, day + 3), want.n, soon.n, [x[0] for x in lines]), (lines, 3, 3, list("▶··▶··")))
             ob.append_lines(self.out / oc.ROWS, [tc.one(9, t=self.DAY)])
             self.go(pr, 60)                                                                  # 하루에 한 번만 적는다
-            self.assertEqual(op.cause_lines(self.out, day + 3), want.lines())
+            self.assertEqual(op.cause_lines(self.out, day + 3), lines)
             self.assertEqual(op.cause_lines(self.out, day + 86400), ["▶ 떨어진 까닭까지 보고 손절하면: 탐지기가 오늘 것을 적지 못했다"])
 
     def test_old_ones_are_removed(self):

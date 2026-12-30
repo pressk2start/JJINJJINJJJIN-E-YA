@@ -1616,13 +1616,15 @@ class World(unittest.TestCase):
         ob.append_lines(os.path.join(self.dir, "paths", "whatif.jsonl"), rows)
         ob.append_lines(os.path.join(self.dir, ol.LEDGER_NAME), sold)
         ob.append_lines(os.path.join(self.dir, "probe", "probe.jsonl"), [{"m": M, "t": self.T0 - 9000, "quick": {"net": 0.5, "slow": 0.4, "sec": 9.0, "why": "turn"}, "stops": {k: [9.0, -1.0, 8.0, -0.9] for k in op.STOPS}}])
-        causes = oc.Table(self.T0 + 60)
+        causes, soon = oc.Table(self.T0 + 60), oc.Soon(self.T0 + 60)
         for i in range(3000):
-            out = {k: [9.0 + (k == "base"), "cause" if k != "base" else "stop", r.uniform(-1.4, -1.0)] for k in oc.WAYS}
-            causes.add({"id": "c%d" % i, "kind": "signal", "m": "KRW-C%d" % (i % 40), "t": self.T0 - 14400 - 86400 * (i % 16) - i % 7, "at": {"on": 0}, "sig": {"score": 1.0}, "full": i % 50 > 0, "hole": 5.0, "flow": i % 60 > 0, "rest": 1,
-                        "blind_until": 9e9 if i % 40 == 1 else 0, "out": out, "again": {k: [[[200.0, 100.0, 5000.0, "stop", -1.13, 200.0, 1.1]], []] for k in oc.WAYS}, "saw": [9.0, {k: [int(r.random() < 0.5), None] for k in oc.SIGNS}],
-                        "after": {"cut": 0.3, "cause": 0.3}})
-        ob.save_json(os.path.join(self.dir, "probe", oc.TEXT), {"day": int((self.T0 + 60) // 86400), "lines": causes.lines()})
+            out = {k: [9.0 + 991.0 * (k == "base"), k if k == "stall" else "cause" if k != "base" else "stop", r.uniform(-1.4, -1.0) if k != "base" or i % 2 else 0.6] for k in oc.NEEDS}
+            row = ({"id": "c%d" % i, "kind": "signal", "m": "KRW-C%d" % (i % 40), "t": self.T0 - 14400 - 86400 * (i % 16) - i % 7, "at": {"on": 0}, "sig": {"score": 1.0}, "full": i % 50 > 0, "hole": 5.0, "flow": i % 60 > 0, "rest": 1,
+                        "blind_until": 9e9 if i % 40 == 1 else 0, "out": out, "again": {k: [[[2000.0, 100.0, 5000.0, "stop", -1.13, 2000.0, 1.1]], []] for k in oc.NEEDS}, "saw": [9.0, {k: [int(r.random() < 0.5), None] for k in oc.SIGNS}],
+                    "after": {k: 0.3 for k in ("cut", "cause", "stall")}, "rise": {"up": 20.0} if i % 3 else {}, "when": {"15": [15.0, -0.1, r.uniform(-1.4, -1.0), 3]}, "tries": {"2": [15.0, -1.2]}})
+            for x in (causes, soon):
+                x.add(row)
+        ob.save_json(os.path.join(self.dir, "probe", oc.TEXT), {"day": int((self.T0 + 60) // 86400), "lines": causes.lines() + soon.lines()})
         self.run_main(3)
         (at,) = [i for i, x in enumerate(self.said) if "지난 하루" in x]
         parts = [x for x in self.said[at:] if x[0] in "☀▶"]
@@ -1631,7 +1633,7 @@ class World(unittest.TestCase):
         text = "\n".join(parts)
         for want in ["📊 실제로 끝난 3000건", "· 그 가운데 손절 −2%로 산 1500건: ", "· 본전에도 못 간 비율: 손절 −2%로 산 것 ", "▶ 사는 조건을 더하면", "으뜸 '앞의 셋 다': 맞는 것이", "▶ 번 것을 지키면", "· 지금의 법으로 +0.5% 넘게 갔다가 잃고 끝난 것 ", "으뜸 '거기에, +1%부터는", "▶ 손실 쪽에서도 꺾임을 보면", "· 같은 신호를 앞의 법으로 팔았으면 하루에: 단계별",
                      "으뜸 '상승 실패 감지'", "▶ 손절 폭마다: ", " | 하루 ", "으뜸 '−1% + 본전 지키기'", "📈", "📒", "들고 있는 것을 5초 대신", "5초 → 1초", "화살표는",
-                     "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것", "▶ 떨어진 까닭까지 보고 손절하면", "으뜸 '표시 셋 이상이면 판다'"] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
+                     "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것", "▶ 떨어진 까닭까지 보고 손절하면", "으뜸 '표시 셋 이상이면 판다'", "▶ 산 직후부터 보면: ", "· 15초까지 못 오른 것 ", "표시가 셋이면 판다'(−0.5%를 안 기다림): 먼저 판 "] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
                          "· %s: " % op.RULES[k][0] for k in op.TELL] + ["· %s: 모두" % x for x in op.STOPS.values()] + ["· %s: 하루" % x for x in tuple(op.FALL.values()) + tuple(op.KEEP.values())] + ["· %s: " % x[0] for x in op.BUYS.values() if x[1]] + [" %s: " % x[0] for x in op.BUYS.values()] + ["· " + x[0] for x in op.SIDES if x[5]]:
             self.assertIn(want, text)
 
