@@ -19,9 +19,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scalp" / "pilot"))
 sys.path.insert(0, str(ROOT / "tests"))
+import ob_cause as oc  # noqa: E402
 import ob_paths as op  # noqa: E402
 import ob_pilot as ob  # noqa: E402
 import ob_probe as pb  # noqa: E402
+import test_ob_cause as tc  # noqa: E402
 from test_ob_live import PARAMS, SC, FakeEx, ol, quotes  # noqa: E402
 
 M = "KRW-AAA"
@@ -611,6 +613,102 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.urls, [])
         self.go(pr, 5)
         self.assertGreater(len(self.urls), 0)
+
+    # ---------------------------------------------------------------- 떨어진 까닭까지 보고 손절했으면(ob_cause.py)
+    def path_of(self, i, seed, **more):
+        """ob_paths 가 눌러 담아 둔 4시간 → 그 줄들."""
+        s = tc.story(random.Random(seed))
+        s["head"].update(id=i, t=self.t0, **more)
+        lines, day = tc.raw(s["head"], s["body"]), self.live / "paths" / "raw" / "20241003"
+        day.mkdir(parents=True, exist_ok=True)
+        with gzip.open(day / (i + ".jsonl.gz"), "wt", encoding="utf-8") as f:
+            f.writelines(lines)
+        return lines
+
+    def causes(self):
+        path = self.out / oc.ROWS
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def test_the_cause_is_worked_out_from_the_kept_book_and_the_trades(self):
+        lines = {i: self.path_of(i, seed) for i, seed in (("b1", 3), ("b2", 4))}
+        self.path_of("late", 5, skip=1)
+        self.followed("b1", "late", "없는 것", "b2")
+        self.go(self.probe(), 60)
+        self.assertEqual(sorted(p.name[:-8] for p in self.out.rglob("flow/*/*")), sorted(["b1", "late", "없는 것", "b2"]))
+        self.assertEqual(self.causes(), [tc.last(lines[i], oc.Flow(self.got(i)["bins"], True)) for i in ("b1", "b2")])      # 거른 신호와, 4시간을 적어 둔 것이 없는 신호에는 없다
+        self.assertEqual([(r["id"], r["flow"]) for r in self.causes()], [("b1", 1), ("b2", 1)])
+        self.go(self.probe(), 60)                                                            # 다시 띄워도 또 적지 않는다
+        self.assertEqual(len(self.causes()), 2)
+
+    def test_it_is_done_in_small_pieces_between_the_quotes(self):
+        self.path_of("b1", 3)
+        self.path_of("b2", 4)
+        self.followed("b1", "b2")
+        pr, clock, seen, did = self.probe(), iter(0.01 * i for i in range(10 ** 7)), [], pb.Probe.chore
+
+        def chore(me, now):
+            had = did(me, now)
+            seen.append((now, had, len(self.urls)))
+            return had
+        with mock.patch.object(pb.Probe, "chore", chore), mock.patch.object(pb.time, "perf_counter", lambda: next(clock)):      # 볼 때마다 0.01초가 간 셈: 한 번에 네 조각쯤
+            self.go(pr, 60)
+        busy = [now for now, had, _n in seen if had]
+        self.assertGreater(len(busy), 20)
+        self.assertEqual({b[2] - a[2] for a, b in zip(seen, seen[1:]) if a[1]}, {0})          # 셈하는 동안에는 체결을 더 받지 않는다(다음 것의 체결이 남아 있어도)
+        self.assertEqual(len(self.causes()), 2)
+        self.assertGreater(pr.next_book, self.now - 5)                                       # 호가는 이어서 읽는다
+
+    def test_one_failure_does_not_stop_the_others(self):
+        self.path_of("b1", 3)
+        self.path_of("b2", 4)
+        self.followed("b1", "b2")
+        walk = oc.walk
+        with mock.patch.object(oc, "walk", lambda lines, flow: iter([None, 1 / 0]) if '"b1"' in lines[0] else walk(lines, flow)), mock.patch("builtins.print") as said:
+            self.go(self.probe(), 60)
+        self.assertEqual([r["id"] for r in self.causes()], ["b2"])
+        self.assertEqual(sum("떨어진 까닭을 셈하지 못함: ZeroDivisionError" in str(c) for c in said.call_args_list), 1)
+        pr, did = self.probe(), []
+        pr.chores.extend(((1 / 0 for _ in range(1)), (did.append(1) for _ in range(1))))     # 둘이 함께 밀려 있어도
+        with mock.patch("builtins.print"):
+            self.assertTrue(pr.chore(self.now))
+        self.assertEqual((did, len(pr.chores), pr.chore(self.now)), ([1], 0, False))
+
+    def test_it_waits_while_an_order_is_watched_closely(self):
+        """주문 직후에는 0.3초마다 호가를 읽는다. 그때는 셈하지 않는다."""
+        pr, did = self.probe(), []
+        pr.chores.append(did.append(1) for _ in range(1))
+        pr.fast_until = self.now + 20
+        self.go(pr, 15)
+        self.assertEqual(did, [])
+        self.go(pr, 10)
+        self.assertEqual(did, [1])
+
+    def test_trades_that_were_not_all_received_are_marked(self):
+        lines = self.path_of("b1", 3)
+        self.followed("b1")
+        with mock.patch.object(pb, "FLOW_PAGES", 1):
+            self.go(self.probe(), 10)
+        self.assertFalse(self.got("b1")["full"])
+        self.assertEqual(self.causes(), [tc.last(lines, oc.Flow(self.got("b1")["bins"], False))])
+        self.assertEqual(self.causes()[0]["flow"], 0)
+
+    def test_the_morning_lines_are_written_just_before_nine(self):
+        day = self.DAY + 86400
+        rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",)) for i in range(3)]
+        ob.append_lines(self.out / oc.ROWS, rows)
+        with mock.patch.object(oc.Table.__init__, "__defaults__", (0.0, 1e18, False)):       # 이 시험의 날은 2024년이다
+            pr, self.now = self.probe(), day - pb.TELL_SEC - 5
+            self.go(pr, 4)
+            self.assertEqual((op.cause_lines(self.out, day + 3), (self.out / oc.TEXT).exists()), ([], False))
+            self.go(pr, 5)
+            want = oc.Table(day)
+            for r in rows:
+                want.add(r)
+            self.assertEqual((op.cause_lines(self.out, day + 3), want.n), (want.lines(), 3))
+            ob.append_lines(self.out / oc.ROWS, [tc.one(9, t=self.DAY)])
+            self.go(pr, 60)                                                                  # 하루에 한 번만 적는다
+            self.assertEqual(op.cause_lines(self.out, day + 3), want.lines())
+            self.assertEqual(op.cause_lines(self.out, day + 86400), ["▶ 떨어진 까닭까지 보고 손절하면: 탐지기가 오늘 것을 적지 못했다"])
 
     def test_old_ones_are_removed(self):
         for name, days in (("raw", (30, 31)), ("flow", (90, 91))):

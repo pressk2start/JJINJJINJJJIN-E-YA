@@ -21,6 +21,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "scalp", "pilot"))
 sys.path.insert(0, HERE)
+import ob_cause as oc  # noqa: E402
 import ob_live as ol  # noqa: E402
 import ob_paths as op  # noqa: E402
 import ob_pilot as ob  # noqa: E402
@@ -1189,6 +1190,15 @@ class World(unittest.TestCase):
                     break
         return out
 
+    def every_minute(self, row, others):
+        """따로 쓴 셈: 신호 뒤 분마다의 첫 읽기에서 others 가 신호 때보다 몇 % 위인가의 평균 → [(초, 평균)]. 아무것도 못 읽은 분은 없다."""
+        mid, first, reads = {(t, m): bb + 0.05 for t, m, bb in self.quotes}, {}, sorted({t for t, _m, _bb in self.quotes})
+        for t in reads:
+            first.setdefault(t // 60, t)
+        end = min(t for t in reads if t >= row["t"] + 14400)
+        went = {t: [100 * (mid[t, m] / mid[row["t"], m] - 1) for m in others if (t, m) in mid] for t in sorted(first.values()) if row["t"] < t <= end}
+        return [(round(t - row["t"], 2), round(sum(xs) / len(xs), 4)) for t, xs in went.items()]
+
     def test_a_signal_is_set_beside_what_could_have_been_bought_without_one(self):
         """제3세션 12/28 "가장 중요한 연구": 산 것 · 안 산 신호 · 급등해서 거른 것을, 같은 때 살 수 있었지만 신호가 없던 종목들과 견준다. 그 종목들에 신호가 켜진 것 · 급등한 뒤인 것 · 호가 차이가 넓은 것 · 지금 못 읽은 것 ·
         점수 설정이 없는 것(BTC)은 넣지 않는다."""
@@ -1209,6 +1219,8 @@ class World(unittest.TestCase):
             path, lines = self.raw(row)
             self.assertEqual((sorted(lines[0]["head"]["rest"]), lines[0]["head"]["mid"]), (others, {t: bb + 0.05 for t, one, bb in self.quotes if one == m}[row["t"]]))
             self.assertEqual((row["vs"], sorted(map(int, row["vs"])), [row["vs"][k][3] for k in ("5", "15")]), (self.beside(row, others), [1, 5, 15, 30, 60, 240], [3, 2]), m)
+            went = [(x["v"][0], x["rest"]) for x in lines if isinstance(x, dict) and "v" in x]
+            self.assertEqual((went, len(went)), (sorted(self.every_minute(row, others) + [(1800.0, None)]), 240), m)      # 1분마다의 평균도 적는다. 30분 뒤에는 아무것도 못 읽었다
             self.assertEqual(op.load(path).row(), row)
         self.assertEqual((rows["KRW-SIG"]["vs"]["240"][2], rows[M]["vs"]["240"][2]), (66.7, 33.3))           # SIG +12.5% 는 셋 가운데 UPP(+20%)에만 졌고, M −0.5% 는 DWN(−8%)만 이겼다
 
@@ -1232,6 +1244,7 @@ class World(unittest.TestCase):
         (row,) = self.rows()
         want = self.beside(row, ["KRW-UPP", "KRW-SAM"])
         self.assertEqual((row["vs"], sorted(map(int, row["vs"]))), (want, [1, 5, 30, 60, 240]))
+        self.assertEqual([(x["v"][0], x["rest"]) for x in self.raw(row)[1] if isinstance(x, dict) and "v" in x], self.every_minute(row, ["KRW-UPP", "KRW-SAM"]))      # 다시 켜도 신호 때의 값에서 잰다
         self.assertEqual(op.load(self.raw(row)[0]).row(), row)
 
     def test_the_ten_coins_under_study_are_left_out_until_the_study_ends(self):
@@ -1328,6 +1341,41 @@ class World(unittest.TestCase):
         self.run_main(280, patches=[mock.patch.object(ob.Pilot, "on_poll", on_poll)])
         (row,) = self.rows()
         self.assertEqual((row["real"], row["out"]["hold"][1]), (None, "time"))
+
+    # ---------------------------------------------------------------- 매수를 쉬는 동안('매수 쉬기' 버튼 = STOP 파일)에도 기록은 이어진다
+    def test_with_buying_paused_every_signal_is_still_recorded(self):
+        self.coin(M, self.UP, strong={31, 70, 71})
+        self.coin("KRW-BBB", [(0, 80.0), (999, 85.0)], strong={52})
+        stop = os.path.join(self.dir, ol.STOP_NAME)
+        with open(stop, "w", encoding="utf-8") as f:
+            f.write("button\n")
+        self.run_main(320)
+        self.assertEqual((self.rows(ol.LEDGER_NAME), os.path.exists(stop)), ([], True))                     # 한 번도 사지 않았다
+        rows = sorted(self.rows(), key=lambda r: r["t"])
+        self.assertEqual([(r["kind"], r["m"], (r["t"] - self.T0) / 60, r["full"]) for r in rows], [("signal", M, 31, True), ("signal", "KRW-BBB", 52, True), ("signal", M, 70, True)])
+        self.assertEqual((sorted(rows[0]["out"]), sorted(rows[0]["again"])), (sorted(op.RULES), sorted(op.CHAINS)))      # 파는 법도 다시 사는 것도 그대로 견준다
+        self.assertGreater(len(rows[0]["again"]["s10"][0]), 0)
+
+    def test_what_is_held_when_buying_is_paused_is_sold_as_usual(self):
+        """돌고 있는 동안 '매수 쉬기' 를 누르고(40분) '다시 사기' 를 눌렀다(85분). 다시 켜지 않으므로 그다음 신호부터 곧바로 산다."""
+        self.coin(M, self.UP, strong={31})
+        self.coin("KRW-BBB", [(0, 80.0), (999, 85.0)], strong={52})
+        self.coin("KRW-CCC", [(0, 60.0), (999, 60.0)], strong={90})
+        stop = os.path.join(self.dir, ol.STOP_NAME)
+
+        def fetch(markets):
+            minute = (self.clock.t - self.T0) / 60
+            if minute == 40:
+                with open(stop, "w", encoding="utf-8") as f:
+                    f.write("button\n")
+            elif minute == 85:
+                os.remove(stop)
+            return self.fetch(markets)
+        self.run_main(300, patches=[mock.patch.object(ob, "fetch_quotes", fetch)])
+        led = [(e["ev"], e["m"], e.get("why")) for e in self.rows(ol.LEDGER_NAME) if e["ev"] in ("buy", "sell") and e["t"] < self.T0 + 95 * 60]
+        self.assertEqual([x[:2] for x in led], [("buy", M), ("sell", M), ("buy", "KRW-CCC")])
+        self.assertIn(led[1][2], ("turn", "stop"))
+        self.assertEqual(sorted((r["kind"], r["m"]) for r in self.rows()), [("buy", M), ("signal", "KRW-BBB")])      # 쉬는 동안의 신호도 끝까지 적었다(CCC 는 아직 4시간이 안 됐다)
 
     # ---------------------------------------------------------------- 매매에는 아무 영향이 없다
     def test_trading_is_the_same_whether_it_works_or_breaks(self):
@@ -1568,6 +1616,13 @@ class World(unittest.TestCase):
         ob.append_lines(os.path.join(self.dir, "paths", "whatif.jsonl"), rows)
         ob.append_lines(os.path.join(self.dir, ol.LEDGER_NAME), sold)
         ob.append_lines(os.path.join(self.dir, "probe", "probe.jsonl"), [{"m": M, "t": self.T0 - 9000, "quick": {"net": 0.5, "slow": 0.4, "sec": 9.0, "why": "turn"}, "stops": {k: [9.0, -1.0, 8.0, -0.9] for k in op.STOPS}}])
+        causes = oc.Table(self.T0 + 60)
+        for i in range(3000):
+            out = {k: [9.0 + (k == "base"), "cause" if k != "base" else "stop", r.uniform(-1.4, -1.0)] for k in oc.WAYS}
+            causes.add({"id": "c%d" % i, "kind": "signal", "m": "KRW-C%d" % (i % 40), "t": self.T0 - 14400 - 86400 * (i % 16) - i % 7, "at": {"on": 0}, "sig": {"score": 1.0}, "full": i % 50 > 0, "hole": 5.0, "flow": i % 60 > 0, "rest": 1,
+                        "blind_until": 9e9 if i % 40 == 1 else 0, "out": out, "again": {k: [[[200.0, 100.0, 5000.0, "stop", -1.13, 200.0, 1.1]], []] for k in oc.WAYS}, "saw": [9.0, {k: [int(r.random() < 0.5), None] for k in oc.SIGNS}],
+                        "after": {"cut": 0.3, "cause": 0.3}})
+        ob.save_json(os.path.join(self.dir, "probe", oc.TEXT), {"day": int((self.T0 + 60) // 86400), "lines": causes.lines()})
         self.run_main(3)
         (at,) = [i for i, x in enumerate(self.said) if "지난 하루" in x]
         parts = [x for x in self.said[at:] if x[0] in "☀▶"]
@@ -1576,7 +1631,7 @@ class World(unittest.TestCase):
         text = "\n".join(parts)
         for want in ["📊 실제로 끝난 3000건", "· 그 가운데 손절 −2%로 산 1500건: ", "· 본전에도 못 간 비율: 손절 −2%로 산 것 ", "▶ 사는 조건을 더하면", "으뜸 '앞의 셋 다': 맞는 것이", "▶ 번 것을 지키면", "· 지금의 법으로 +0.5% 넘게 갔다가 잃고 끝난 것 ", "으뜸 '거기에, +1%부터는", "▶ 손실 쪽에서도 꺾임을 보면", "· 같은 신호를 앞의 법으로 팔았으면 하루에: 단계별",
                      "으뜸 '상승 실패 감지'", "▶ 손절 폭마다: ", " | 하루 ", "으뜸 '−1% + 본전 지키기'", "📈", "📒", "들고 있는 것을 5초 대신", "5초 → 1초", "화살표는",
-                     "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것"] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
+                     "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것", "▶ 떨어진 까닭까지 보고 손절하면", "으뜸 '표시 셋 이상이면 판다'"] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
                          "· %s: " % op.RULES[k][0] for k in op.TELL] + ["· %s: 모두" % x for x in op.STOPS.values()] + ["· %s: 하루" % x for x in tuple(op.FALL.values()) + tuple(op.KEEP.values())] + ["· %s: " % x[0] for x in op.BUYS.values() if x[1]] + [" %s: " % x[0] for x in op.BUYS.values()] + ["· " + x[0] for x in op.SIDES if x[5]]:
             self.assertIn(want, text)
 
@@ -2371,6 +2426,19 @@ class Report(unittest.TestCase):
                              "−1%(지금) -1.50 → -1.15 · −0.8% -1.50 → -1.15 · −0.7% -1.45 → -1.00 · 단계별 -1.50 → -1.15 · −1% + 본전 지키기 -1.50 → -1.15")
             ob.append_lines(os.path.join(td, "whatif.jsonl"), [dict(r, t=now - 86400 + i) for i, r in enumerate(self.some()[:2])])
             self.assertIn("(12/28 부터)\n▶ 들고 있는 것을 5초 대신", op.Recorder.day_text(rec, now))
+
+    def test_the_lines_about_the_cause_are_carried_over(self):
+        """탐지기가 09:00 앞에 적어 둔 줄(ob_cause.py)을 그대로 붙인다. 적은 적이 없으면 아무 말도 없고, 오늘 것이 아니거나 읽을 수 없으면 그렇다고 한 줄."""
+        now, none = 1799971200.0 + 3, ["▶ 떨어진 까닭까지 보고 손절하면: 탐지기가 오늘 것을 적지 못했다"]
+        with tempfile.TemporaryDirectory() as td:
+            path, rec = os.path.join(td, "cause.txt"), mock.Mock(probe=td, dir=td, blind=((), 0, 0), early=(None, None, None))
+            self.assertEqual((op.cause_lines(td, now), op.Recorder.day_text(rec, now)), ([], ""))
+            for x, want in (({"day": 20833, "lines": ["▶ 하나", "· 둘"]}, ["▶ 하나", "· 둘"]), ({"day": 20833, "lines": []}, []), ({"day": 20832, "lines": ["▶ 하나"]}, none), ({"lines": ["▶ 하나"]}, none), ([], none), ("", none)):
+                ob.save_json(path, x)
+                self.assertEqual((op.cause_lines(td, now), op.Recorder.day_text(rec, now)), (want, "".join("\n" + line for line in want)), x)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"day": 208')
+            self.assertEqual(op.cause_lines(td, now), none)
 
     def one_file(self, td):
         """사서 4시간 내내 −0.6% 에 머문 것 하나의 파일."""
