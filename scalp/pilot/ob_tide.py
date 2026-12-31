@@ -20,6 +20,8 @@ r"""ob_tide — 시간이나 퍼센트가 아니라 흐름(체결과 호가)을 
   wall    매도벽이 다시 참: 지금 토막의 매도 15단 잔량 평균이 고점을 만든 토막의 1.25배 위(고점 뒤 1분까지는 1.08배. 두 값 모두 ob_cause 의 것이다).
   thin    매수벽이 안 차오름: 지금 토막의 매수 15단 잔량 평균이 고점을 만든 토막의 0.8배 밑(1분까지는 0.93배).
   flip    파는 쪽으로 넘어감: 지금 토막에서 판 쪽이 산 쪽의 HIT(두) 배 위인데, 고점을 만든 토막에서는 그렇지 않았다.
+  체결을 견주는 넷(tired · easy · dull · flip)은 견줄 체결이 평소 1분어치의 SOME(10분의 1)은 되어야 안다. 모자라면 모른다로 둔다. 처음에는 판 체결이 하나도 없이 호가만 내려도 easy 가 켜져 넷을 채웠다(제3세션 12/31 밤. 1원만 팔려도 그랬다).
+  bare    판 체결이 거의 없이 내림: 고점보다 내렸는데 그동안 판 금액이 그만큼도 안 된다. 파는 힘에 밀린 것이 아니라 호가가 물러난 것이라, **여섯에 넣지 않고** 따로 적기만 한다.
   여섯 가운데 **넷 이상**이면 꺾였다. 하나까지만 켜져 있으면(그리고 다섯은 알면) 흐름이 살아 있다. 모르는 것(읽은 것이 모자라다 · 체결을 다 받지 못했다)은 켜지지 않은 것으로 친다.
   그때까지 알 수 있던 것만 본다: 고점은 그때까지의 고점이고, 체결은 끝난 5초 칸만이고, 고점 뒤로 15초(세 번 읽기)는 지나야 본다.
 
@@ -32,15 +34,15 @@ r"""ob_tide — 시간이나 퍼센트가 아니라 흐름(체결과 호가)을 
   직전 10분 가운데 매도 1호가가 가장 낮았던 때를 저점으로 놓고, 산 쪽과 판 쪽 · 매수벽과 매도벽 · 오름과 내림을 바꿔 같은 여섯을 본다. 넷 이상이고 매도 1호가가 그 저점보다 올라와 있으면 흐름이 위로 돌아섰다.
   E  돌아선 분에만 사기: 사는 신호가 켜져 있고 흐름도 돌아선 분에만 산다(다시 살 때도 본다). 파는 법은 지금 그대로다.      F  E 처럼 사서 D 로 판다.
 
-재기 전에 정한 것(2026-12-31 저녁 7시 반. 고점이나 저점 뒤에 체결이 어떻게 바뀌는지는 아무도 세어 보지 않은 때다)
+재기 전에 정한 것(2026-12-31 저녁 7시 반, SOME 만 그날 밤 9시 반. 고점이나 저점 뒤에 체결이 어떻게 바뀌는지는 아무도 세어 보지 않은 때다 — 이 파일이 서버에 올라간 적이 없다)
   으뜸은 파는 쪽과 사는 쪽에 하나씩, 둘이다:
     파는 쪽   **A 로 지금보다 먼저 판 것들의, 그때 판 것 − 지금처럼 둔 것(처음 산 것만, 한 번 평균).**
     사는 쪽   **흐름이 돌아선 분에 산 것들의 한 번 평균 − 지금처럼 산 것들의 한 번 평균(둘 다 다시 산 것까지, 지금의 법으로 판 것).**
   B · C · D · F, 표시의 수와 하나하나, 60초 · 30건 토막, 하루 손익, 흐름이 꺾여 판 뒤에는 새 신호에만 다시 사기는 참고다.
   1/1 09:00 KST(TIDE_FROM)부터 산 것 가운데 4시간을 끝까지 보았고 체결을 다 받은 것만 센다. 말하는 기준은 ob_paths 와 같다(14일 · 30번 · 오차의 세 배).
-  그 앞(12/28 09:00 ~)의 것도 적어 둔 호가와 체결로 되짚어 셈하지만 **참고로만** 낸다. 규칙을 정한 뒤에 셈했어도, 그날들의 9시 글을 보고 나온 물음이기 때문이다.
-  LESS · EASE · HIT 는 반과 두 배라는 둥근 수이고, 잔량의 문턱은 ob_cause 가 잔량만 보고 정한 것을 그대로 쓴다. 넷은 지어낸 시장에서 골랐다: 힘이 몇 분에 걸쳐 세졌다 약해지는 시장에서 표시가 둘이나 셋 켜진 때는
-  아직 오를 힘이 남아 있었고(그 뒤의 기대가 +0.19 · +0.06%), 넷이면 꺾인 뒤였다(−0.07%. 고점에서 3분쯤 뒤, 0.17% 밑이다). 진짜 기록의 결과를 보고 고른 것은 없다. 결과를 보고 바꾸면 그날부터 다시 센다. 여기서 무엇이 나와도 저절로 바뀌지 않는다.
+  그 앞(12/28 09:00 ~)의 것도 적어 둔 호가와 체결로 되짚어 셈하지만 **참고로만** 낸다. 규칙을 정한 뒤에 셈했어도, 그날들의 9시 글을 보고 나온 물음이기 때문이다. 되짚은 것은 새로 끝난 것 뒤에도 적히므로, 표는 적힌 차례가 아니라 산 차례로 낸다(ordered).
+  LESS · EASE · HIT 는 반과 두 배라는 둥근 수이고, 잔량의 문턱은 ob_cause 가 잔량만 보고 정한 것을 그대로 쓴다. 넷은 지어낸 시장에서 골랐다: 힘이 몇 분에 걸쳐 세졌다 약해지는 시장에서 표시가 둘 켜진 때는
+  아직 오를 힘이 남아 있었고(그 뒤의 기대가 +0.12%), 셋이면 반반이었고(0.00%), 넷이면 꺾인 뒤였다(−0.11%. 고점에서 4분쯤 뒤, 0.19% 밑이다. SOME 을 0.05 나 0.25 로 해도 −0.10 · −0.13% 다). 진짜 기록의 결과를 보고 고른 것은 없다. 결과를 보고 바꾸면 그날부터 다시 센다. 여기서 무엇이 나와도 저절로 바뀌지 않는다.
 
 읽을 때 조심할 것
   A 로 판 뒤에도 사는 신호가 켜져 있으면 1분 안에 다시 산다. 그때마다 호가 차이와 수수료(합쳐 0.3% 안팎)를 또 낸다: 한 번의 차이가 좋아도 하루는 나빠질 수 있다. 그래서 하루 손익과, 그렇게 판 뒤에는 새 신호에만 다시 산 것을 함께 낸다.
@@ -63,7 +65,7 @@ r"""ob_tide — 시간이나 퍼센트가 아니라 흐름(체결과 호가)을 
   python3 ob_tide.py                                        지금까지 적은 것의 표
   python ob_tide.py --paths 받은폴더/paths --flow 받은폴더/flow       적어 둔 호가(paths/raw)와 체결(flow)로 처음부터 다시 셈한 표. 서버에서 말고, 내려받은 PC 에서 한다. 이 파일과 ob_cause.py · ob_paths.py · ob_pilot.py 가 한 폴더에 있으면 된다.
   한 줄의 꼴: out = {법: [판 초, 까닭, 수수료 뺀 %]}(처음 산 것. 까닭 flow = 흐름이 꺾임, late = 더 들다 내려옴), again = {법: [그 뒤 다시 산 것들(ob_paths 와 같다), a · d 에는 새 신호에만 다시 산 것들도]},
-      buy = {e · f: [처음 신호에 샀나, 그 뒤에 산 것들]}, tries = {표시의 수: 지금의 법이 들고 있는 동안 그만큼 켜진 첫 [초, 그때 팔면 순이익 %, 사는 신호가 켜져 있었나]},
+      buy = {e · f: [처음 신호에 샀나, 그 뒤에 산 것들]}, tries = {표시의 수(또는 bare): 지금의 법이 들고 있는 동안 그만큼 켜진 첫 [초, 그때 팔면 순이익 %, 사는 신호가 켜져 있었나]},
       broke = A 가 처음 판 [초, {표시: 1 · 0 · null(모른다)}, 신호가 켜져 있었나, 고점에서 팔았으면 순이익 %], ended = 지금의 법이 꺾였다고 판 때의 [켜진 수, 아는 수, 10분 규칙으로 판 것인가],
       mirror = 살 때 [돌아서 있었나, {거울 표시}], peak = 지금의 법으로 판 때까지의 고점에서 팔았으면 순이익 %, went = [처음 +0.5%(수수료를 빼고)에 간 초, 처음 −1% 에 간 초], flow = 체결을 다 받았나.
 """
@@ -84,6 +86,7 @@ BIN, SHORT, LONG, USUAL = oc.BIN, 3, 60, 360                 # 체결 한 칸(�
 MINUTE, TRADES = 12, 30                                      # 다르게 재는 토막: 60초(칸) · 체결 30건
 BACK = 600                                                   # 사기 앞 이만큼(초) 안에서 저점을 찾는다
 LESS, EASE, HIT = 0.5, 2.0, oc.HIT                           # 오르는 힘이 앞 토막의 이만큼(배) 밑 · 내리는 힘이 오르던 힘의 이만큼(배) 위 · 판 쪽이 산 쪽의 이만큼(배) 위
+SOME = 0.1                                                   # 체결을 견주려면 그것이 평소 1분어치의 이만큼(배)은 되어야 한다. 모자라면 모른다
 NEED, CALM, KNOWN = 4, 1, 5                                  # 여섯 가운데 이만큼 켜지면 꺾였다 · 이만큼까지만 켜져 있으면(그리고 이만큼은 알면) 흐름이 살아 있다
 DEEP = 0.006                                                 # 흐름이 살아 있어도 고점에서 이만큼 내려오면 더 들지 않는다
 SIGNS = {                                                    # {표시: (고점 뒤에 읽을 이름, 거울 = 저점 뒤에 읽을 이름)}
@@ -94,6 +97,7 @@ SIGNS = {                                                    # {표시: (고점 
     "thin": ("매수벽이 안 차오름", "매도벽이 안 차오름"),
     "flip": ("파는 쪽으로 넘어감", "사는 쪽으로 넘어감"),
 }
+SHOWN = dict(SIGNS, bare=("판 체결이 거의 없이 내림", "산 체결이 거의 없이 오름"))      # 여섯과, 여섯에 넣지 않고 따로 적기만 하는 것
 RIDES = {                                                    # {이름: (바꾸는 것, 흐름이 위로 돌아선 분에만 사나, 흐름이 꺾여 판 뒤에는 새 신호에만 다시 사나, 처음 산 것만 보나, 토막을 재는 법)}
     "base": ("", 0, 0, 0, "won"), "a": ("a", 0, 0, 0, "won"), "b": ("b", 0, 0, 0, "won"), "c": ("c", 0, 0, 0, "won"), "d": ("abc", 0, 0, 0, "won"),
     "a2": ("a", 0, 1, 0, "won"), "d2": ("abc", 0, 1, 0, "won"), "e": ("", 1, 0, 0, "won"), "f": ("abc", 1, 0, 0, "won"),
@@ -136,12 +140,12 @@ class Tape(object):
 
 
 def lit(saw):
-    """켜진 표시의 수. 모르는 것은 켜지지 않은 것이다."""
-    return sum(x or 0 for x in saw.values())
+    """여섯 가운데 켜진 수. 모르는 것은 켜지지 않은 것이다."""
+    return sum(saw[k] or 0 for k in SIGNS)
 
 
 def known(saw):
-    return sum(x is not None for x in saw.values())
+    return sum(saw[k] is not None for k in SIGNS)
 
 
 def less(a, b):
@@ -190,8 +194,8 @@ class Ride(op.Chain):
         if watch:
             if why:
                 look.ended = [n, known(saw), int(bb > g["top"] * (1 - op.BASE["fade_gap"]) * (1 + ob.TOL))]
-            for j in range(2, n + 1) if why is None else ():
-                look.tries.setdefault(str(j), [sec, round(look.net(bb), 4), int(strong)])
+            for j in [str(x) for x in range(2, n + 1)] + ["bare"] * (saw["bare"] or 0) if why is None else ():
+                look.tries.setdefault(j, [sec, round(look.net(bb), 4), int(strong)])
         elif why is None:
             if "a" in self.how and n >= NEED:
                 if self.k == "a" and not self.got:
@@ -257,7 +261,7 @@ class Look(op.Trace):
         key = i, side, usual, clock
         if key in self.memo:
             return self.memo[key]
-        saw = self.memo[key] = dict.fromkeys(SIGNS)
+        saw = self.memo[key] = dict.fromkeys(SHOWN)
         at, now, tape, (up, down) = self.at[i], self.at[-1], self.tape, (0, 1) if side > 0 else (1, 0)      # up = 고점(저점)을 만든 쪽, down = 그 맞은쪽
         top, end = int((at + BIN / 2.0) // BIN), int(sec // BIN)      # 고점을 읽은 때와 가장 가까운 칸 사이. 이 칸부터가 고점 뒤의 것이다
         if len(self.at) - 1 - i < SHORT or end - top < SHORT:
@@ -268,14 +272,20 @@ class Look(op.Trace):
             before, made, late, since = (tape.sums(*x) for x in ((b, a), (a, top), (last, end), (top, end)))
             p0, p1, p2, fell = self.then(b), self.then(a), self.mid[i], side * less(self.mid[i], self.mid[-1])
             rose = None if p1 is None else side * less(p2, p1)      # 고점을 만든 토막에서 오른 폭
+            some = lambda *won: 0 < sum(won) >= SOME * usual * (1 - ob.TOL)      # noqa: E731  (견줄 만큼 체결되었나)
             if None not in (p0, p1):
                 was = side * less(p1, p0)
-                saw["tired"] = int(was > 0 and made[up] > 0 and rose * before[up] <= LESS * was * made[up] * (1 + ob.TOL))
-            if rose is not None and rose > 0 and made[up]:
-                saw["easy"] = int(fell > 0 and fell * made[up] >= EASE * rose * since[down] * (1 - ob.TOL))
-            if made[up]:
+                if was <= 0:                                 # 앞 토막에서 오르지 않았으면 덜 오른 것이 아니다
+                    saw["tired"] = 0
+                elif some(before[up]) and some(made[up]):
+                    saw["tired"] = int(rose * before[up] <= LESS * was * made[up] * (1 + ob.TOL))
+            if some(made[up]):
                 saw["dull"] = int(since[up] >= made[up])
-            saw["flip"] = int(0 < late[down] >= HIT * late[up] and made[down] < HIT * made[up])
+                if rose is not None and rose > 0 and (fell <= 0 or some(since[down])):
+                    saw["easy"] = int(fell > 0 and fell * made[up] >= EASE * rose * since[down] * (1 - ob.TOL))
+            if some(*late) and some(*made):
+                saw["flip"] = int(late[down] >= HIT * late[up] and made[down] < HIT * made[up])
+            saw["bare"] = int(fell > 0 and not some(since[down]))
         thin, thick = oc.YOUNG if now - at <= oc.WIN + op.SAME else (oc.THIN, oc.THICK)
         for name, j in (("wall", down), ("thin", up)):
             x, y = self.mean(j, at - BIN * (top - a), at), self.mean(j, max(at, now - BIN * (end - last)), now)
@@ -287,7 +297,7 @@ class Look(op.Trace):
         """지금 사면 흐름이 위로 돌아선 뒤에 사는 것인가 → (그런가, 표시들). 직전 BACK 초의 가장 낮은 매도 1호가(가장 싸게 살 수 있던 때)를 저점으로 보고, 고점의 거울로 읽는다."""
         lo = bisect.bisect_left(self.at, self.at[-1] - BACK) if self.at else 0
         if lo == len(self.at):
-            return False, dict.fromkeys(SIGNS)
+            return False, dict.fromkeys(SHOWN)
         i = min(range(lo, len(self.at)), key=self.asks.__getitem__)      # 같은 값이면 먼저 것
         saw = self.turned(sec, i, -1, self.tape.usual(sec))
         return lit(saw) >= NEED and self.asks[-1] > self.asks[i] * (1 + ob.TOL), saw
@@ -324,13 +334,19 @@ def walk(lines, tape):
 
 
 class Tide(oc.Choice):
-    """적은 줄을 하나씩 더해(add) 글로 낸다(lines): 지금의 법과 다르게 판 것만의 한 번 차이(A ~ D), 흐름이 위로 돌아선 분에만 산 것과 지금처럼 산 것, 다시 사는 것까지의 하루."""
+    """적은 줄을 하나씩 **산 차례로** 더해(add) 글로 낸다(lines): 지금의 법과 다르게 판 것만의 한 번 차이(A ~ D), 흐름이 위로 돌아선 분에만 산 것과 지금처럼 산 것, 다시 사는 것까지의 하루."""
     ways, field = {"base": "지금 그대로", "a": "A", "b": "B", "c": "C", "d": "D", "a2": "A, 그렇게 판 뒤에는 새 신호에만 다시", "d2": "D, 그렇게 판 뒤에는 새 신호에만 다시", "e": BUYS["e"], "f": BUYS["f"]}, "buy"
     lack, tell = "체결이 모자라 뺀 것", ("base",) + tuple(SELLS) + tuple(BUYS)      # tell = 아침 글에 적는 하루
 
     def __init__(self, now, since=TIDE_FROM, until=1e18):
         oc.Choice.__init__(self, now, since, until)
-        self.sums = {}                                       # {법: [막은 손실, 놓친 이익](지금처럼 둔 것과의 차이, %)}
+        self.last, self.sums = 0.0, {}                       # last = 더한 것 가운데 가장 늦게 산 때, sums = {법: [막은 손실, 놓친 이익](지금처럼 둔 것과의 차이, %)}
+
+    def take(self, r):
+        if r["t"] < self.last - 86400:                       # 자리에 차례로 사 보는 셈(ob_paths.Line)은 하루까지만 맞춰 준다. 그보다 어긋나면 틀린 하루가 조용히 나오므로 멈춘다
+            raise ValueError("산 차례로 더해야 한다")
+        self.last = max(self.last, r["t"])
+        oc.Choice.take(self, r)
 
     def bought(self, r, k):
         if k in BUYS:                                        # 처음 신호에 샀으면 그것은 저마다의 법으로 판 것이다
@@ -345,7 +361,7 @@ class Tide(oc.Choice):
                 self.drop(("다름", k), t, x)
                 self.sums.setdefault(k, [0.0, 0.0])[x < 0] += x
         for n, (_sec, got, _strong) in r["tries"].items():
-            self.drop(("표시", int(n)), t, got - base[2])
+            self.drop(("표시", n), t, got - base[2])
         if r["broke"]:
             _sec, saw, strong, top = r["broke"]
             x = out["a"][2] - base[2]
@@ -408,9 +424,9 @@ class Tide(oc.Choice):
     def more(self):
         """표에만: 어디서 나온 차이인가."""
         out = ["  지금의 법과 다르게 판 것(%s): %s · 막은 손실 %s · 놓친 이익 %s" % (name, op.spread(self.piles["다름", k][0].error()), op.won(self.sums[k][0]), op.won(self.sums[k][1])) for k, name in SELLS.items() if k in self.sums]
-        out.append("  지금의 법이 아직 들고 있을 때, 표시가 이만큼 켜진 첫 때 판 것 − 지금처럼 둔 것: " + " · ".join("%d개 %s" % (n, self.gap("표시", n)) for n in range(2, len(SIGNS) + 1)))
+        out.append("  지금의 법이 아직 들고 있을 때, 표시가 이만큼 켜진 첫 때 판 것 − 지금처럼 둔 것: " + " · ".join("%d개 %s" % (n, self.gap("표시", str(n))) for n in range(2, len(SIGNS) + 1)) + " | 판 체결이 거의 없이 내린 첫 때 " + self.gap("표시", "bare"))
         if ("높이",) in self.piles:
-            out += ["  A로 팔 때 '%s': 켜져 있던 것 %s ↔ 아닌 것 %s" % (name, self.gap(k, True), self.gap(k, False)) for k, (name, _low) in SIGNS.items()]
+            out += ["  A로 팔 때 '%s': 켜져 있던 것 %s ↔ 아닌 것 %s" % (name, self.gap(k, True), self.gap(k, False)) for k, (name, _low) in SHOWN.items()]
             out.append("  A로 먼저 판 것들: 고점에서 %.2f%% 밑에 팔았다(지금의 법으로는 끝까지의 고점에서 %.2f%% 밑)" % tuple(p.mean() for p in reversed(self.piles["높이",])))
         if any(("꺾임", i) in self.piles for i in range(3)):
             out.append("  지금의 법이 꺾였다고 판 때에 켜져 있던 표시: " + " · ".join("%s %d번(10분 규칙 %.0f%%)" % (name, len(self.piles["꺾임", i][0]), self.piles["꺾임", i][0].mean()) for i, name in enumerate(COUNTS) if ("꺾임", i) in self.piles))
@@ -418,7 +434,7 @@ class Tide(oc.Choice):
             out.append("  +%g%%(수수료 빼고) 넘게 갔다가 잃고 끝난 %d번(뒤를 보고 고른 것이라 증거가 아니다): 지금의 법 %+.2f%% · A %+.2f%% · D %+.2f%%" % ((oc.GOAL, len(self.piles["되돌림",][0])) + tuple(p.mean() for p in self.piles["되돌림",])))
         out += ["  하루에(%s): %s · %s" % (self.ways[k], self.gain(k), self.line[k, False].done().odds()) for k in self.ways if k != "base" and self.line[k, False].done().n]
         out.append("  처음 신호 때 켜져 있던 거울 표시: " + " · ".join("%s %s" % (name, self.side("살 때 수", i)) for i, name in enumerate(COUNTS)))
-        return out + ["  처음 신호 때 '%s': 켜져 있던 것 %s ↔ 아닌 것 %s" % (name, self.side("살 때 " + k, True), self.side("살 때 " + k, False)) for k, (_top, name) in SIGNS.items()]
+        return out + ["  처음 신호 때 '%s': 켜져 있던 것 %s ↔ 아닌 것 %s" % (name, self.side("살 때 " + k, True), self.side("살 때 " + k, False)) for k, (_top, name) in SHOWN.items()]
 
 
 def many(n):
@@ -427,10 +443,35 @@ def many(n):
 
 
 # ---------------------------------------------------------------- 파일
+def when(r):
+    """줄의 차례: 산 때, 같으면 번호. 무엇을 먼저 적었든 같은 답이 나온다."""
+    return r["t"], r["id"]
+
+
+def ordered(path, since=0.0):
+    """tide.jsonl 의 줄을 하나씩 산 차례로, 같은 번호는 한 번만. 되짚은 지난 것은 새로 끝난 것 뒤에도 적히는데, 적힌 차례대로 더하면 하루 손익이 달라졌다(제3세션 12/31 밤).
+    한 달치를 다 들고 있지 않으려고, 먼저 훑어 산 때와 파일에서의 자리만 적고(그동안은 None 을 내어 쉰다) 그 차례로 다시 읽는다."""
+    at, pos = {}, 0
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            for line in f:
+                try:
+                    x = json.loads(line)
+                    if x["t"] >= since:
+                        at.setdefault(x["id"], when(x) + (pos,))
+                except (ValueError, KeyError, TypeError):    # 쓰다 만 줄
+                    pass
+                pos += len(line)
+                yield None
+            for _t, _id, pos in sorted(at.values()):
+                f.seek(pos)
+                yield json.loads(f.readline())
+
+
 def tables(rows, now):
-    """줄을 하나씩 더하며 쉬고(None), 끝에 → (이때부터 세는 것, 그 앞의 것을 되짚은 것)."""
+    """줄을 하나씩 더하며 쉬고(None), 끝에 → (이때부터 세는 것, 그 앞의 것을 되짚은 것). rows = ordered 가 내는 것, 또는 줄들의 목록(어떤 차례로 있어도 된다)."""
     sums = Tide(now), Tide(now, op.START, TIDE_FROM)
-    for r in rows:
+    for r in sorted(rows, key=when) if isinstance(rows, list) else rows:
         for x in sums if r else ():
             x.add(r)
         yield None
@@ -439,7 +480,7 @@ def tables(rows, now):
 
 def morning(folder, at):
     """at(다음 09:00)의 아침 글에 붙일 줄들을, ob_cause 가 방금 적어 둔 cause.txt 뒤에 더 적는다. 한 줄 더할 때마다 쉰다(yield) — 부르는 쪽이 나눠 한다."""
-    for sums in tables(oc.each(os.path.join(folder, ROWS), at - op.TELL_DAYS * 86400), at):
+    for sums in tables(ordered(os.path.join(folder, ROWS), at - op.TELL_DAYS * 86400), at):
         yield
     new, old = sums
     lines = new.lines() + ([old.brief()] if old.n else []) if new.n else old.lines(title="(참고 — 규칙을 정하기 앞의 것을 되짚은 것) " + TITLE)
@@ -465,7 +506,7 @@ def recount(paths, flows):
                     x = json.load(f)
                 with gzip.open(raw[oid], "rt", encoding="utf-8") as f:
                     out += [r for r in walk(f, Tape(x["bins"], x["full"])) if r]
-    return sorted(out, key=lambda r: r["t"])
+    return sorted(out, key=when)
 
 
 def report(rows, now):
@@ -488,7 +529,7 @@ def main(argv=None):
     if bool(a.paths) != bool(a.flow):
         print("--paths 와 --flow 는 함께 적는다")
         return 2
-    print(report(recount(a.paths, a.flow) if a.paths else oc.each(os.path.join(a.dir, ROWS)), time.time()))
+    print(report(recount(a.paths, a.flow) if a.paths else ordered(os.path.join(a.dir, ROWS)), time.time()))
     return 0
 
 

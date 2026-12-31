@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """ob_tide(흐름을 보고 사고팔았으면) 검사 — '지금 그대로' 가 ob_paths 의 답과 같은가, 토막 · 표시 여섯 · A ~ D · 돌아선 분에만 사기가 따로 쓴 셈과 같은가, 사는 쪽이 파는 쪽의 꼭 거울인가,
-앞날과 모르는 것을 쓰지 않는가, 빼야 할 것을 빼고 세는가, 받은 파일만으로 같은 표가 다시 나오는가, 매매 프로그램과 떨어져 있는가."""
+앞날과 모르는 것을 쓰지 않는가, 적힌 차례에 따라 답이 달라지지 않는가, 빼야 할 것을 빼고 세는가, 받은 파일만으로 같은 표가 다시 나오는가, 매매 프로그램과 떨어져 있는가."""
 import bisect
 import collections
 import gzip
@@ -27,6 +27,7 @@ import test_ob_paths as tp  # noqa: E402
 
 T = ot.TIDE_FROM + 3600.0
 SIGNS = ("tired", "easy", "dull", "wall", "thin", "flip")
+NAMES = SIGNS + ("bare",)                                   # 여섯과, 세지 않고 따로 적기만 하는 하나
 WAYS = {"base": "", "a": "a", "b": "b", "c": "c", "d": "abc", "a2": "a", "d2": "abc", "e": "", "f": "abc", "a60": "a", "a30": "a"}
 
 
@@ -59,7 +60,7 @@ def usual_by_hand(bins, sec):
 
 def turned_by_hand(s, sec, i, now, side, usual, clock="won"):
     """i 째 줄이 고점(side 1) · 저점(−1)일 때, now 째 줄까지 읽고 sec 초까지의 체결을 보고 → {표시: True · False · None}."""
-    ticks, bins, secs, out = s["ticks"], s["bins"], s["secs"], dict.fromkeys(SIGNS)
+    ticks, bins, secs, out = s["ticks"], s["bins"], s["secs"], dict.fromkeys(NAMES)
     at, end = ticks[i][0], int(sec // 5)
     edge = int((at + 2.5) // 5)
     if now - i < 3 or end - edge < 3:
@@ -79,15 +80,18 @@ def turned_by_hand(s, sec, i, now, side, usual, clock="won"):
     if s["full"]:
         rose = None if px(a) is None else side * (mid(ticks[i]) - px(a))                    # 고점을 만든 토막에서 오른 칸 수
         fell, bought, sold = side * (mid(ticks[i]) - mid(ticks[now])), money(a, edge, up), money(edge, end, not up)
+        few = lambda x: x == 0 or 10 * x < usual                                            # noqa: E731  (평소 1분어치의 10분의 1도 안 된다)
         if rose is not None and px(b) is not None:
-            was = side * (px(a) - px(b))
-            out["tired"] = was > 0 and bought > 0 and 2 * rose * money(b, a, up) <= was * bought
-        if rose is not None and rose > 0 and bought:
-            out["easy"] = fell > 0 and fell * bought >= 2 * rose * sold
-        if bought:
+            was, first = side * (px(a) - px(b)), money(b, a, up)
+            out["tired"] = False if was <= 0 else None if few(first) or few(bought) else 2 * rose * first <= was * bought
+        if not few(bought):
             out["dull"] = money(edge, end, up) >= bought
-        late = money(this, end, not up)
-        out["flip"] = late > 0 and late >= 2 * money(this, end, up) and money(a, edge, not up) < 2 * bought
+            if rose is not None and rose > 0:
+                out["easy"] = False if fell <= 0 else None if few(sold) else fell * bought >= 2 * rose * sold
+        late, against, before = money(this, end, not up), money(this, end, up), money(a, edge, not up)
+        if not few(late + against) and not few(bought + before):
+            out["flip"] = late >= 2 * against and before < 2 * bought
+        out["bare"] = fell > 0 and few(sold)
     low, high = (0.93, 1.08) if ticks[now][0] - at <= 61 else (0.8, 1.25)
     for name, bid in (("wall", not up), ("thin", up)):
         was, new = depth(at - 5 * (edge - a), at, bid), depth(max(at, ticks[now][0] - 5 * (end - this)), ticks[now][0], bid)
@@ -97,14 +101,18 @@ def turned_by_hand(s, sec, i, now, side, usual, clock="won"):
 
 
 def on(saw):
-    return sum(x is True for x in saw.values())
+    return sum(saw[k] is True for k in SIGNS)
+
+
+def sure(saw):
+    return sum(saw[k] is not None for k in SIGNS)
 
 
 def rising_by_hand(s, sec, now, seen=None):
     """now 째 줄까지 읽고 sec 초에 사면 흐름이 위로 돌아선 뒤인가: 직전 10분의 가장 싼 매도 1호가를 저점으로."""
     xs = [j for j in range(max(0, now - 200), now + 1) if s["ticks"][j][0] >= s["ticks"][now][0] - 600]
     if not xs:
-        return False, dict.fromkeys(SIGNS)
+        return False, dict.fromkeys(NAMES)
     low = min(s["ticks"][j][2] for j in xs)
     i = next(j for j in xs if s["ticks"][j][2] == low)
     saw = turned_by_hand(s, sec, i, now, -1, usual_by_hand(s["bins"], sec))
@@ -154,15 +162,15 @@ def by_hand(s, way, seen, note=None):
                     for k, v in saw.items():
                         seen[clock, k, v] += 1
                     if turn:
-                        alive = "b" in how and on(saw) <= 1 and sum(v is not None for v in saw.values()) >= 5 and down < 0.6 - 1e-7
+                        alive = "b" in how and on(saw) <= 1 and sure(saw) >= 5 and down < 0.6 - 1e-7
                         why, leg["kept"] = (None, True) if alive else ("turn", leg["kept"])
                     elif "a" in how and on(saw) >= 4:
                         why = "flow"
                     if way == "base" and not out:
                         if turn:
-                            note["ended"] = [on(saw), sum(v is not None for v in saw.values()), int(down < 0.3 - 1e-7)]
-                        for j in range(2, on(saw) + 1) if not turn else ():
-                            note["tries"].setdefault(str(j), [sec, round(100 * (bb * 0.9995 / leg["paid"] - 1), 4), int(strong)])
+                            note["ended"] = [on(saw), sure(saw), int(down < 0.3 - 1e-7)]
+                        for j in list(map(str, range(2, on(saw) + 1))) + ["bare"] * (saw["bare"] is True) if not turn else ():
+                            note["tries"].setdefault(j, [sec, round(100 * (bb * 0.9995 / leg["paid"] - 1), 4), int(strong)])
                     if way == "a" and why == "flow" and not out:
                         note["broke"] = [sec, saw, int(strong), round(100 * (leg["top"] * 0.9995 / leg["paid"] - 1), 4)]
             if why:
@@ -238,7 +246,8 @@ def check(case, s, seen, rows, n=0):
     for x in s["body"]:
         trace.feed(x)
     now, note = trace.row(), {"tries": {}, "broke": None, "ended": None, "peak": None}
-    case.assertEqual((row["out"]["base"], row["again"]["base"]), (now["out"].get("s10") or now["again"]["s10"][0][0], [now["again"]["s10"][0]]), n)      # '지금 그대로' 는 ob_paths 가 낸 것 그대로다
+    first = [now["out"].get("s10")] + now["again"]["s10"][0]                                 # '지금 그대로' 는 ob_paths 가 낸 것 그대로다. 4시간을 다 보지 못했는데 그때까지 팔지 않았으면 그쪽은 적지 않는다
+    case.assertEqual((row["out"]["base"] if any(first) else (now["full"], row["out"]["base"][1]), row["again"]["base"]), (first[0] or first[1] if any(first) else (False, "end"), [now["again"]["s10"][0]]), n)
     case.assertEqual((row["full"], row["hole"], row["flow"], row["rest"]), (now["full"], now["hole"], int(s["full"]), 1), n)
     for k in WAYS:
         want = by_hand(s, k, seen, note)
@@ -268,11 +277,11 @@ class SameAnswers(unittest.TestCase):
         r, seen, rows = random.Random(47), collections.Counter(), collections.Counter()
         for n in range(24):
             check(self, story(r), seen, rows, n)
-        for clock in ("won", "sec", "n"):                                                   # 여섯이 저마다 켜지고 꺼지고, 모르는 때도 있었다(고점을 만든 토막에서 오르지 않았으면 easy 는 늘 모른다)
-            for k in SIGNS:
+        for clock in ("won", "sec", "n"):                                                   # 저마다 켜지고 꺼지고, 모르는 때도 있었다(고점을 만든 토막에서 오르지 않았으면 easy 는 늘 모른다)
+            for k in NAMES:
                 for v in (True, False, None):
                     self.assertGreater(seen[clock, k, v], 20, (clock, k, v))
-        for k in SIGNS:
+        for k in NAMES:
             for v in (True, False, None):
                 self.assertGreater(seen["살 때", k, v], 20, (k, v))
         for k in ("a", "d", "a2", "d2", "f", "a60", "a30"):
@@ -331,10 +340,36 @@ class Signs(unittest.TestCase):
             self.assertEqual(self.saw(climb(*up, (180, 100.8 - low)))["easy"], want, low)
         self.assertEqual(self.saw(climb(*up, (180, 100.4)), flow=lambda s: (100, 50) if s >= 120 else (100, 100))["easy"], 1)      # 반만 팔고도 0.4 내렸다
         self.assertEqual(self.saw(climb(*up, (180, 100.8)), flow=lambda s: (100, 0) if s >= 120 else (100, 100))["easy"], 0)      # 아무도 안 팔았고 내리지도 않았다
+        self.assertEqual(self.saw(climb(*up, (180, 100.8)), flow=lambda s: (100, 0) if s >= 120 else (100, 100))["bare"], 0)
         flat = climb((0, 100.0), (60, 100.8), (120, 100.8), (180, 100.0))
         self.assertIsNone(self.saw(flat, top=120.0)["easy"])                                 # 고점을 만든 토막에서 오르지 않았으면 댈 것이 없다
         self.assertLess((100.75 + 100.85) / 2.0, (100.7 + 100.9) / 2.0)                      # 가운데는 똑같이 100.8 인데 셈의 끝자리가 다르다: 오른 것이 아니다
         self.assertIsNone(self.saw(flat, top=120.0, half=lambda s: 0.05 if s <= 60 else 0.1)["easy"])
+
+    def test_a_fall_without_sellers_is_not_a_fall_for_the_money_sold(self):
+        """제3세션 12/31 밤: 판 체결이 0원인데 값만 내려도 easy 가 켜졌다. 견줄 체결이 평소 1분(2,400원)의 10분의 1은 되어야 안다. 모자란 채 내린 것은 bare 로 따로 적고 세지 않는다."""
+        up, down = ((0, 100.0), (60, 100.4), (120, 100.8), (180, 100.4)), ((0, 100.0), (60, 99.6), (120, 99.2), (180, 99.6))
+        for won, easy, bare in ((0, None, 1), (1, None, 1), (19, None, 1), (20, 1, 0), (100, 0, 0)):      # 열두 칸에 20원씩 = 240원
+            for got in (self.saw(climb(*up), flow=lambda s, won=won: (100, won) if s >= 120 else (100, 100)), self.saw(climb(*down), side=-1, flow=lambda s, won=won: (won, 100) if s >= 120 else (100, 100))):
+                self.assertEqual((got["easy"], got["bare"]), (easy, bare), won)
+        self.assertEqual((ot.lit(got), ot.known(got)), (1, 6))                               # 다섯째 값까지 다 아는 때: dull 하나
+        got = self.saw(climb(*up), flow=lambda s: (100, 0) if s >= 120 else (100, 100))
+        self.assertEqual((got["bare"], ot.lit(got), ot.known(got)), (1, 1, 5))               # bare 는 켜진 수에도 아는 수에도 들지 않는다
+
+    def test_too_few_trades_to_compare(self):
+        """앞 토막 · 고점을 만든 토막 · 지금 토막도 같다: 그쪽 체결이 평소 1분의 10분의 1이 안 되면 그것에 견주는 표시는 모른다."""
+        px, only = climb((0, 100.0), (60, 100.4), (120, 100.6), (180, 100.4)), lambda lo, hi, x: lambda s: x if lo <= s < hi else (100, 100)
+        self.assertEqual([self.saw(px, flow=only(0, 60, (x, 200 - x)))["tired"] for x in (19, 20)], [None, 1])      # 앞에서는 240원에 0.4, 고점을 만들 때는 1,200원에 0.2 올랐다
+        few, some = (self.saw(px, flow=only(60, 120, (x, 200 - x))) for x in (19, 20))
+        self.assertEqual([[got[k] for k in ("tired", "easy", "dull")] for got in (few, some)], [[None] * 3, [0, 0, 1]])
+        falls = climb((0, 100.0), (60, 99.9), (120, 100.6), (180, 100.4))
+        self.assertEqual(self.saw(falls, flow=only(60, 120, (19, 181)))["tired"], 0)         # 앞 토막에서 오르지 않은 것은 체결과 상관없이 안다
+        self.assertEqual([self.saw(px, flow=only(120, 180, (0, x)))["flip"] for x in (19, 20)], [None, 1])
+        for bought, want in ((2, None), (3, 1)):                                              # 한 토막을 5분까지 거슬러도 체결이 모자란다: 평소가 2,164원인데 180원 ↔ 240원
+            self.assertEqual(self.saw(px, flow=lambda s, n=bought: (n, 1) if -180 <= s < 120 else (100, 200) if s >= 120 else (100, 100))["flip"], want)
+        self.assertEqual(self.saw(px, flow=lambda s: (0, 0))["flip"], None)                  # 체결이 아예 없으면 평소도 0 이지만, 견줄 것이 없기는 마찬가지다
+        for clock in ("sec", "n"):
+            self.assertIsNone(self.saw(px, clock=clock, flow=only(120, 180, (100, 19)))["easy"])
 
     def test_bought_as_much_again_without_a_new_top(self):
         px = climb((0, 100.0), (120, 100.8), (240, 100.6))
@@ -362,7 +397,7 @@ class Signs(unittest.TestCase):
         self.assertEqual(self.saw(px, 300.0, flow=lambda s: (100, 300) if 120 <= s < 200 else (100, 100))["flip"], 0)      # 지금 토막에서는 다시 반반이다
 
     def test_it_waits_three_readings_and_three_finished_bins(self):
-        px, none = climb((0, 100.0), (60, 100.4), (120, 100.5), (400, 100.0)), dict.fromkeys(SIGNS)
+        px, none = climb((0, 100.0), (60, 100.4), (120, 100.5), (400, 100.0)), dict.fromkeys(NAMES)
         self.assertEqual([self.saw(px, sec) == none for sec in (125.0, 130.0, 135.0, 140.0)], [True, True, False, False])
         got = look(px, until=140.0, skip_at=((120.0, 135.0),))                               # 고점 뒤로 둘밖에 못 읽었다
         self.assertEqual(got.turned(140.0, got.at.index(120.0), 1, 2400.0), none)
@@ -370,11 +405,11 @@ class Signs(unittest.TestCase):
     def test_what_it_does_not_know(self):
         px = climb((0, 100.0), (60, 100.4), (120, 100.5), (400, 100.0))
         part = self.saw(px, full=False, ask=lambda s: 200.0 if s > 120 else 100.0)           # 체결을 다 받지 못했다
-        self.assertEqual(part, {"tired": None, "easy": None, "dull": None, "wall": 1, "thin": 0, "flip": None})
+        self.assertEqual(part, {"tired": None, "easy": None, "dull": None, "wall": 1, "thin": 0, "flip": None, "bare": None})
         gap = self.saw(px, skip_at=((-100.0, 30.0),))                                        # 앞 토막이 시작할 때의 값을 읽지 못했다
         self.assertEqual((gap["tired"], gap["easy"]), (None, 0))
         gap = self.saw(px, skip_at=((40.0, 100.0),))                                         # 고점을 만든 토막도, 그때의 잔량도 모른다
-        self.assertEqual(gap, {"tired": None, "easy": None, "dull": 1, "wall": None, "thin": None, "flip": 0})
+        self.assertEqual(gap, {"tired": None, "easy": None, "dull": 1, "wall": None, "thin": None, "flip": 0, "bare": 0})
         self.assertEqual((ot.lit(gap), ot.known(gap)), (1, 2))
 
     def test_the_length_of_a_piece(self):
@@ -401,7 +436,7 @@ class Signs(unittest.TestCase):
                         want = a.turned(x[0], i, 1, usual, clock)
                         self.assertEqual(b.turned(x[0], i, -1, usual, clock), want, (n, x[0]))
                         both.update((k, v) for k, v in want.items())
-        for k in SIGNS:
+        for k in NAMES:
             self.assertGreater(min(both[k, 1], both[k, 0], both[k, None]), 5, (k, dict(both)))
 
 
@@ -437,13 +472,21 @@ class Ways(unittest.TestCase):
     def test_a_sells_on_the_flow_even_with_the_signal_on(self):
         r, stop = self.fall(), [565.0, "stop", net(climb((300, 100.6), (600, 98.9))(565.0))]
         self.assertEqual((r["out"]["base"], r["out"]["a"]), (stop, [240.0, "flow", net(100.7)]))      # 지금의 법은 신호가 켜져 있어 −1% 까지 간다
-        self.assertEqual(r["broke"], [240.0, {"tired": 0, "easy": 0, "dull": 1, "wall": 1, "thin": 1, "flip": 1}, 1, net(100.8)])
+        self.assertEqual(r["broke"], [240.0, {"tired": 0, "easy": 0, "dull": 1, "wall": 1, "thin": 1, "flip": 1, "bare": 0}, 1, net(100.8)])
         self.assertEqual(r["tries"], {"2": [135.0, net(climb(*UP, (240, 100.7))(135.0)), 1], "3": [135.0, net(climb(*UP, (240, 100.7))(135.0)), 1], "4": [240.0, net(100.7), 1]})
         self.assertEqual((r["ended"], r["peak"], r["out"]["b"], r["out"]["c"], r["out"]["d"]), (None, net(100.8), stop, stop, r["out"]["a"]))
         self.assertEqual([self.fall(lit=x)["broke"][2] for x in ((1, 2, 3, 4), (1, 2, 3), (1, 2))], [1, 0, 0])      # 그 분의 값이 꺼졌다고 하면 바로 꺼진 것이다(실제 매매와 같다)
         off = self.fall(lit=(), at={"on": None}, t_on=None)
         self.assertEqual((off["out"]["a"], off["broke"][2], off["ended"]), ([240.0, "flow", net(100.7)], 0, [4, 6, 0]))      # 꺼져 있으면 지금의 법도 −0.3% 에 판다: 그때 넷이 켜져 있었다
         self.assertLess(off["out"]["base"][0], 400)
+
+    def test_quotes_alone_do_not_make_the_fourth_sign(self):
+        """제3세션 12/31 밤의 예: 판 체결 0원에 호가만 내렸다. 다른 셋(더 사도 새 고점 없음 · 벽 둘)과 합쳐 넷이 되어 팔던 것이 이제는 셋이다."""
+        fall = lambda sold: made(climb(*UP, (240, 100.56), (600, 98.9)), flow=lambda s: (50, sold) if s >= 120 else (100, 100), bid=lambda s: 80.0 if s > 120 else 100.0, ask=lambda s: 130.0 if s > 120 else 100.0)      # noqa: E731
+        none, some = fall(0), fall(10)
+        self.assertEqual((none["out"]["a"], none["broke"], sorted(none["tries"])), (none["out"]["base"], None, ["2", "3", "bare"]))
+        self.assertEqual(none["tries"]["bare"], [135.0, net(100.77), 1])      # 호가만 내린 첫 때는 따로 적는다
+        self.assertEqual((some["out"]["a"], some["broke"][1]["easy"]), ([240.0, "flow", net(100.56)], 1))      # 240초에 판 것이 240원이 된다
 
     def test_what_follows_a_sale_on_the_flow(self):
         r = self.fall(lit=(1, 2, 3, 4, 5, 6, 9, 10, 11))
@@ -511,7 +554,7 @@ class Ways(unittest.TestCase):
         px = climb((-240, 100.4), (-180, 100.2), (-120, 99.8), (0, 100.0), (300, 100.6), (600, 100.6))
         more = dict(flow=lambda s: (150, 50) if s >= -120 else (100, 100), bid=lambda s: 130.0 if s > -120 else 100.0, ask=lambda s: 80.0 if s > -120 else 100.0, until=600.0)
         r = made(px, **more)
-        self.assertEqual(r["mirror"], [1, {"tired": 0, "easy": 0, "dull": 1, "wall": 1, "thin": 1, "flip": 1}])
+        self.assertEqual(r["mirror"], [1, {"tired": 0, "easy": 0, "dull": 1, "wall": 1, "thin": 1, "flip": 1, "bare": 0}])
         self.assertEqual((r["buy"]["e"], r["buy"]["f"][0]), ([1, r["again"]["base"][0]], 1))      # 처음 신호에 샀고 파는 법이 같으니 그 뒤도 같다
         after = dict(more, flow=lambda s: more["flow"](s) if s < 0 else (0, 9000), bid=lambda s: more["bid"](s) if s <= 0 else 1.0)
         self.assertEqual(made(px, **after)["mirror"], r["mirror"])                           # 산 뒤의 것은 아무것도 바꾸지 않는다
@@ -633,13 +676,43 @@ class Tables(unittest.TestCase):
             late = [one(0, 5, a=0.1), one(1, 12, a=0.2)]                                     # 30일치만 본다
             self.assertEqual(morning(late, ot.TIDE_FROM + 41 * 86400)["lines"], added(late[1:], ot.TIDE_FROM + 41 * 86400).lines())
 
+    def test_the_order_they_were_written_in_does_not_matter(self):
+        """되짚은 지난 것이 새로 끝난 것 뒤에 적혀도 같은 글이 나온다. 제3세션 12/31 밤: 같은 신호 여섯을 먹이는 차례만 바꿔도 하루 손익이 달라졌다."""
+        r = random.Random(0)
+        six, new = ([one(j, day, m="KRW-A", a=r.choice((None, 0.4, -0.3)), base=(r.choice((900.0, 7000.0)), "stop", r.choice((-1.2, 0.6))), again=[r.choice((-1.1, 0.5)) for _ in range(r.randrange(3))]) for j, day in enumerate(days)] for days in ((-4, -4, -3, -3, -1, -1), (0, 0, 2, 2)))
+        text, at = lambda rows: ot.report(list(rows), ot.TIDE_FROM + 5 * 86400), ot.TIDE_FROM + 5 * 86400      # noqa: E731
+        with mock.patch.object(ot.Tide, "take", oc.Choice.take):                             # 맞추지 않고 먹이면 정말 달라진다
+            self.assertGreater(len({added(rows, since=op.START, until=ot.TIDE_FROM).slots(("base", "a")) for rows in itertools.permutations(six)}), 3)
+        self.assertEqual(len({text(rows) for rows in itertools.permutations(six)}), 1)       # 720가지 차례
+        with self.assertRaises(ValueError):                                                  # 하루 넘게 어긋난 것을 그냥 먹이면 틀린 수를 내지 않고 멈춘다
+            added(new[2:] + new[:2])
+        self.assertEqual(added([new[1], new[0]] + new[2:]).n, 4)                             # 하루 안은 셈이 맞춰 준다
+        with tempfile.TemporaryDirectory() as td:
+            got = set()
+            for n in range(30):
+                rows = new + six if n == 0 else six + new if n == 1 else r.sample(six + new, 10)
+                with open(os.path.join(td, ot.ROWS), "w", encoding="utf-8") as f:
+                    f.write("".join(json.dumps(x, ensure_ascii=False) + "\n" + r.choice(("", "", "null\n", '{"id": "반만", "t": \n')) for x in rows) + json.dumps(dict(rows[n % 10], out="또 적힌 것")) + '\n{"id": "쓰는 중')      # 같은 번호는 먼저 적힌 것만
+                for _ in ot.morning(td, at):
+                    pass
+                with open(os.path.join(td, oc.TEXT), encoding="utf-8") as f:
+                    got.add("\n".join(json.load(f)["lines"]))
+                steps = list(ot.ordered(os.path.join(td, ot.ROWS)))
+                self.assertEqual([x for x in steps if x], sorted(six + new, key=lambda x: x["t"]))
+                self.assertGreater(steps.count(None), 10)                                    # 훑는 동안에도 한 줄마다 쉰다
+                for sums in ot.tables(rows, at):
+                    pass
+                got.add("\n".join(sums[0].lines() + [sums[1].brief()]))
+            self.assertEqual(len(got), 1)
+        self.assertEqual(list(ot.ordered(os.path.join(td, "없다"))), [])
+
     def test_the_whole_table(self):
-        rows = [one(i, d, a=(0.3, None, -1.3)[i % 3], b=(None, -1.0)[i % 2], c=(None, None, None, 0.2)[i % 4], d=0.1 * i, tries={"2": [40.0, 0.1, 1], "4": [60.0, 0.3, 1]}, ended=(None, [1, 6, 1], [5, 6, 0])[i % 3], mirror=i % 6, again=(0.1, -0.4), went=((50.0, 900.0), (None, 90.0))[i % 2]) for d in range(3) for i in range(12)]
+        rows = [one(i, d, a=(0.3, None, -1.3)[i % 3], b=(None, -1.0)[i % 2], c=(None, None, None, 0.2)[i % 4], d=0.1 * i, tries={"2": [40.0, 0.1, 1], "4": [60.0, 0.3, 1], "bare": [20.0, -0.2, 1]}, ended=(None, [1, 6, 1], [5, 6, 0])[i % 3], mirror=i % 6, again=(0.1, -0.4), went=((50.0, 900.0), (None, 90.0))[i % 2]) for d in range(3) for i in range(12)]
         text = ot.report(rows + [one(i, -1, a=0.1) for i in range(4)], ot.TIDE_FROM + 5 * 86400).splitlines()
         text, was = text[:text.index("")], text[text.index("") + 1:]
         self.assertTrue(was[0].startswith("(참고 — 01/01 9시 앞에 산 것을 되짚은 것") and was[1].startswith("■ 흐름(체결 · 호가)을 보고 사고팔면: 12/31 9시부터의 신호 4번(산 것 2 · 안 산 신호 2)"), was[:2])
-        for want in ("■ 흐름(체결 · 호가)을 보고 사고팔면: 01/01 9시부터의 신호 36번(산 것 18 · 안 산 신호 18)", "  지금의 법과 다르게 판 것(A 꺾이면 먼저 팔기): +0.700%p(±", "2개 +1.30%p(36) · 3개 - · 4개 +1.50%p(36) · 5개 - · 6개 -",
-                     "  A로 팔 때 '파는 쪽으로 넘어감': 켜져 있던 것 - ↔ 아닌 것 +0.70%p(24)", "  A로 먼저 판 것들: 고점에서 1.10% 밑에 팔았다(지금의 법으로는 끝까지의 고점에서 1.80% 밑)", "0 ~ 1개 12번(10분 규칙 100%) · 4개 이상 12번(10분 규칙 0%)",
+        for want in ("■ 흐름(체결 · 호가)을 보고 사고팔면: 01/01 9시부터의 신호 36번(산 것 18 · 안 산 신호 18)", "  지금의 법과 다르게 판 것(A 꺾이면 먼저 팔기): +0.700%p(±", "2개 +1.30%p(36) · 3개 - · 4개 +1.50%p(36) · 5개 - · 6개 - | 판 체결이 거의 없이 내린 첫 때 +1.00%p(36)",
+                     "  A로 팔 때 '파는 쪽으로 넘어감': 켜져 있던 것 - ↔ 아닌 것 +0.70%p(24)", "  A로 팔 때 '판 체결이 거의 없이 내림': 켜져 있던 것 - ↔ 아닌 것 -", "  처음 신호 때 '산 체결이 거의 없이 오름': 켜져 있던 것 - ↔ 아닌 것 -", "  A로 먼저 판 것들: 고점에서 1.10% 밑에 팔았다(지금의 법으로는 끝까지의 고점에서 1.80% 밑)", "0 ~ 1개 12번(10분 규칙 100%) · 4개 이상 12번(10분 규칙 0%)",
                      "넘게 갔다가 잃고 끝난 36번(뒤를 보고 고른 것이라 증거가 아니다): 지금의 법 -1.20% · A -0.73% · D +0.55%", "  하루에(A, 그렇게 판 뒤에는 새 신호에만 다시): 지금보다 하루", "0 ~ 1개 -1.20%(12번 · 간 것 50%) · 2 ~ 3개 -1.20%(12번 · 간 것 50%) · 4개 이상 -1.20%(12번 · 간 것 50%)",
                      "  처음 신호 때 '사는 쪽으로 넘어감': 켜져 있던 것 - ↔ 아닌 것 -1.20%(36번 · 간 것 50%)"):
             self.assertEqual(sum(want in t for t in text), 1, want)
@@ -693,8 +766,9 @@ class Apart(unittest.TestCase):
         self.assertNotRegex(self.text("ob_tide.py"), r"urlopen|requests|http|Authorization|create_order|ob\.fetch")
 
     def test_the_rules_were_fixed_before_the_first_signal_counted(self):
-        self.assertEqual((ot.SHORT, ot.LONG, ot.USUAL, ot.MINUTE, ot.TRADES, ot.BACK, ot.LESS, ot.EASE, ot.HIT, ot.NEED, ot.CALM, ot.KNOWN, ot.DEEP), (3, 60, 360, 12, 30, 600, 0.5, 2.0, 2.0, 4, 1, 5, 0.006))
+        self.assertEqual((ot.SHORT, ot.LONG, ot.USUAL, ot.MINUTE, ot.TRADES, ot.BACK, ot.LESS, ot.EASE, ot.HIT, ot.SOME, ot.NEED, ot.CALM, ot.KNOWN, ot.DEEP), (3, 60, 360, 12, 30, 600, 0.5, 2.0, 2.0, 0.1, 4, 1, 5, 0.006))
         self.assertEqual((op.since_text(ot.TIDE_FROM), op.since_text(op.START), oc.THIN, oc.THICK, oc.YOUNG, oc.WIN, tuple(ot.SIGNS)), ("01/01 9시", "12/28 9시", 0.8, 1.25, (0.93, 1.08), 60, SIGNS))
+        self.assertEqual(tuple(ot.SHOWN), NAMES)
         self.assertEqual({k: x[0] for k, x in ot.RIDES.items()}, WAYS)
         self.assertEqual({k: x[1:] for k, x in ot.RIDES.items() if x[1:] != (0, 0, 0, "won")}, {"a2": (0, 1, 0, "won"), "d2": (0, 1, 0, "won"), "e": (1, 0, 0, "won"), "f": (1, 0, 0, "won"), "a60": (0, 0, 1, "sec"), "a30": (0, 0, 1, "n")})
 
