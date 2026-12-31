@@ -25,6 +25,7 @@ import ob_pilot as ob  # noqa: E402
 import ob_probe as pb  # noqa: E402
 import ob_tide as ot  # noqa: E402
 import test_ob_cause as tc  # noqa: E402
+import test_ob_paths as tp  # noqa: E402
 import test_ob_tide as tt  # noqa: E402
 from test_ob_live import PARAMS, SC, FakeEx, ol, quotes  # noqa: E402
 
@@ -200,7 +201,9 @@ class EverySecond(unittest.TestCase):
         """px = 1002초부터 1초마다의 값, five = 적힌 5초마다의 줄 [(초, 값)], signals = [(초, 켜졌나)] → stops()."""
         rows = sorted([(sec, 1, [sec, bb, bb + 0.1, 1, 1, 1, 1, 0, None]) for sec, bb in five] + [(sec, 0, {"v": [sec, int(on), 1, 5], "mk": None}) for sec, on in signals], key=lambda x: x[:2])
         tr = dict({"id": "b1", "orders": {"b1": {"t_send": 1000.4}}, "snaps": [book(1002.0 + i, p, p + 0.1) for i, p in enumerate(px)]}, **over)
-        return pb.stops(tr, self.BUY, [json.dumps(x) for x in [{"head": self.HEAD}, {"cuts": [0.0, 1.0, 0.0]}] + [x for _sec, _k, x in rows]])
+        got, more = (pb.stops(tr, self.BUY, [json.dumps(x) for x in [{"head": self.HEAD}, {"cuts": [0.0, 1.0, 0.0]}] + body]) for body in ([x for _sec, _k, x in rows], tp.with_best([x for _sec, _k, x in rows], 6.0)))
+        self.assertEqual(more, got)                                                                        # 줄 끝에 무엇이 더 적혀 있어도 같다
+        return got
 
     def test_every_width_is_seen_every_five_seconds_and_every_second(self):
         """제3세션 12/28 밤 "1초와 5초 호가 감시 차이를 비교한다": 1초에 0.2 씩 내려간다. 산 값 100.3 의 −0.7% = 99.598, −0.8% = 99.498, −1% = 99.297, −1.2% = 99.096, −1.5% = 98.796, −2% = 98.294."""

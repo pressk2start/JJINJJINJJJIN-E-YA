@@ -157,8 +157,14 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
   raw/YYYYMMDD/<번호>.jsonl.gz   따라간 것 하나가 한 파일. 이것만으로 어떤 파는 법이든 처음부터 다시 돌려 볼 수 있다(--replay). 줄의 꼴:
       {"head": …}                산 값 · 산 때의 점수 · 직전 조건의 값 · 그때 시장
       {"past": [[초, 값], …]}    사기 전 네 시간의 1분마다의 값(1호가의 가운데. 초는 산 때부터라 −). 급등을 다르게 가르는 법을 나중에 해 보는 데 쓴다(12/28 아침까지의 것은 다시 띄우기 앞이 3분마다일 수 있다)
-      [초, 매수 1호가, 매도 1호가, 매수 15단 합, 매도 15단 합, 매수 5단 합, 매도 5단 합, 앞 줄부터의 거래대금(못 읽었으면 null), 마지막 체결가]
+      [초, 매수 1호가, 매도 1호가, 매수 15단 합, 매도 15단 합, 매수 5단 합, 매도 5단 합, 앞 줄부터의 거래대금(못 읽었으면 null), 마지막 체결가,
+       매수 1호가 잔량, 매도 1호가 잔량, 업비트가 적어 준 호가 시각]
                                  읽을 때마다(5초). 초는 산 때부터 센 것이라 사기 전은 −, 사기 30분 전부터 있다. 못 읽은 때는 줄이 없다.
+                                 끝의 셋은 2026-12-31 밤에 만든 판부터다(제3세션: 적지 않고 지나간 잔량은 나중에 되살릴 수 없다). 그 앞의 줄은 아홉에서 끝나고, 다시 띄운 때에 걸친 것은 한
+                                 파일에 두 꼴이 섞여 있다. 잔량은 unit 과 상관없이 수량이고, 못 읽은 것은 null 이다. 시각도 산 때부터 센 초(셋째 자리까지)이고 업비트의 시계다. 그 호가가 마지막으로
+                                 바뀐 때로 보인다: 12/31 밤 17종목을 5초마다 아홉 번 읽으니 시각이 앞과 같은 60번은 호가도 모두 같았고, 조용한 종목은 몇 분 앞이기도 했다. 읽는 사이에 바뀌었으면 그 줄의
+                                 초보다 조금 뒤다. 5초마다의 모습이라 그 사이에 나왔다 들어간 주문은 보이지 않는다: 이것으로 낸 주문 흐름 불균형(OFI)은 어림이고, 잔량으로 무게를 둔 가운데 값은 정식
+                                 Microprice 가 아니다. 아직 어떤 셈도 이 셋을 읽지 않는다 — 무엇을 볼지는 보기 전에 정한다.
       {"v": [초, 신호, 직전 조건, 30분 거래대금, 점수, 매수 순위, 매도 순위, 쏠림 순위], "mk": [BTC 값, 1분 변화, 30분 변화, 30분 동안 오른 종목의 %]}
                                  1분마다. 변화는 모든 종목의 가운데값(%). v 가 짧으면 그 분에 값을 못 낸 것이다. "late": 1 이 붙은 분은 신호가 켜져 있어도 급등한 뒤라 사지 않는다.
                                  "by": [30분 변화 %, 네 시간까지 기억하면 급등한 뒤인가, 5분 저점의 변화 %] 는 신호가 켜진 분에만, "hot": 1 은 신호는 꺼졌지만 급등한 채인 분에(둘 다 사는 조건이 본다)
@@ -206,7 +212,7 @@ import ob_pilot as ob  # noqa: E402  (점수 · 파는 규칙을 그대로 불�
 PATH_SEC = 14400                   # 산 뒤 따라가는 시간
 LATE_SEC = 600                     # 그때까지 다 팔리지 않았거나 호가가 안 읽히면 이만큼 더 기다린다
 MAX_OPEN = 100                     # 함께 따라가는 수가 이만큼이면 사지 않은 신호는 새로 시작하지 않는다(산 것은 늘 따라간다)
-KEEP_DAYS, MIN_FREE_MB = 90, 1000  # 하나에 60KB 안팎, 하루 200 ~ 400개면 하루 20MB 안팎
+KEEP_DAYS, MIN_FREE_MB = 90, 1000  # 하나에 85KB 안팎, 하루 200 ~ 400개면 하루 25MB 안팎
 MIN_DAYS, MIN_EACH, WIDE = 14, 30, 3                         # 차이가 있다고 말하려면(맨 위)
 HOLE = ob.DEFAULTS["gap_tol_sec"]  # 읽기가 이보다 오래(초) 끊겼으면 이어진 것으로 치지 않는다
 LOST = 120                         # 4시간 가운데 한 번이라도 이보다 오래(초) 끊겼으면 견주는 데 쓰지 않는다(whole)
@@ -697,6 +703,17 @@ def back(s, ts, slack):
     return None
 
 
+def best_of(q):
+    """읽은 호가(ob_pilot.fetch_quotes 의 값 하나) → (매수 1호가 잔량, 매도 1호가 잔량, 업비트가 적어 준 호가 시각(초)). 못 읽은 것은 nan — 이 셋 때문에 나머지 기록까지 멈추지 않게 저마다 읽는다."""
+    u, out = (q.get("units") or [{}])[0], []
+    for v, unit in ((u.get("bid_size"), 1.0), (u.get("ask_size"), 1.0), (q.get("ts"), 1000.0)):
+        try:
+            out.append(float(v) / unit)
+        except (TypeError, ValueError):
+            out.append(float("nan"))
+    return tuple(out)
+
+
 def lower(s, now):
     """직전 LOW_SEC 의 가장 낮은 매수 1호가가 그 앞 LOW_SEC 의 것보다 몇 % 위인가(− 면 저점이 낮아지고 있다). 그만큼 앞까지 읽은 것이 없으면 None."""
     low = [None, None]
@@ -727,12 +744,14 @@ class Recorder(object):
         self.t_flush, self.seen, self.rest = 0.0, (None, None), (None, None)      # seen = (시각, 그때의 market), rest = (시각, 그때의 others)
         self.probe = os.path.expanduser(os.environ.get("OB_PROBE_DIR", "~/ob_probe_state"))      # 탐지기가 매매마다 적는 줄(1초마다 봤다면). 읽기만 한다
         self.early = (None, None, None)                      # 미리 세고 있는 아침 글(ahead): (그 09:00, 줄을 읽는 것, Morning). 탈이 났으면 Morning 자리가 None
+        self.best = {}                                       # {종목: 표본마다 (읽은 때, best_of 의 셋)을 이어 놓은 것}. 표본(ob_pilot.Series)과 같은 만큼 둔다(remember)
 
     def file(self, tr):
         return os.path.join(self.dir, "open", tr.head["id"] + ".jsonl")
 
-    def step(self, now, lead, cands, held):
-        """lead = 신호를 내는 ob_pilot.Pilot(보기만 한다), cands = 그 분의 신호 또는 None(판단하는 분이 아니다), held = 실주문의 들고 있는 것."""
+    def step(self, now, lead, cands, held, quotes):
+        """lead = 신호를 내는 ob_pilot.Pilot(보기만 한다), cands = 그 분의 신호 또는 None(판단하는 분이 아니다), held = 실주문의 들고 있는 것, quotes = 이번에 읽은 호가들."""
+        self.remember(now, lead, quotes)
         if self.todo:
             self.resume()
             if self.todo:                                    # 다 되살린 다음에 이어 간다(그동안 사고판 것은 장부에 남아 있다)
@@ -742,12 +761,23 @@ class Recorder(object):
         for tr in self.open.values():
             s = lead.series.get(tr.head["m"])
             if s is not None and s.t_last == now:
-                tr.add(self.sample(tr, ob.SAMPLE.unpack(s.q[-1]), lead.last_quotes.get(tr.head["m"])))
+                tr.add(self.sample(tr, ob.SAMPLE.unpack(s.q[-1]), lead.last_quotes.get(tr.head["m"]), self.best[tr.head["m"]][-3:]))
         if self.begin(now, lead, cands or (), held, lead.last_skips if cands is not None else ()) or now - self.t_flush >= 55:
             self.t_flush = now
             self.flush()
         self.finish(now)
         self.ahead(now)
+
+    def remember(self, now, lead, quotes):
+        """이번 읽기의 1호가 잔량과 호가 시각을 종목마다 둔다. 어느 종목을 살지 모르니 모두(250종목에 3MB). 사기 30분 전부터의 줄에도 적으려는 것이다.
+        신호를 내는 표본에 함께 담지 않은 것은, 여기서 난 탈이 사고파는 일로 번지지 않게 하려는 것이다."""
+        self.best = {m: got for m, got in self.best.items() if m in lead.series}
+        for m, s in lead.series.items():
+            if s.t_last == now:
+                got = self.best.setdefault(m, array.array("d"))
+                got.extend((now,) + best_of(quotes.get(m) or {}))
+                while got[0] < now - lead.keep:
+                    del got[:4]
 
     def ahead(self, now):
         """다음 09:00 에 낼 아침 글을 AHEAD 초 앞부터 읽기마다 SLICE 초어치씩 세어 둔다. 여기서 탈이 나면 그날은 09:00 에 처음부터 센다(day_text)."""
@@ -798,12 +828,15 @@ class Recorder(object):
         else:                                                # 사람이 앱에서 정리한 것: 얼마에 팔렸는지 견줄 수 없다
             tr.closed = True
 
-    def sample(self, tr, r, q):
-        """표본(ob_pilot.SAMPLE) → 적는 줄."""
+    def sample(self, tr, r, q, best):
+        """표본(ob_pilot.SAMPLE)과 같은 읽기의 1호가 잔량 · 호가 시각(best_of. 없으면 None) → 적는 줄."""
         dv = None
         if r[8]:
             dv, tr.cumv = 0 if tr.cumv is None else round(r[7] - tr.cumv), r[7]
-        return [round(r[0] - tr.head["t"], 2), r[5], r[6]] + [float("%.5g" % v) for v in r[1:5]] + [dv, q[2] if q else None]
+        five = lambda v: float("%.5g" % v)                   # noqa: E731
+        bid, ask, t = best or (float("nan"),) * 3
+        return ([round(r[0] - tr.head["t"], 2), r[5], r[6]] + [five(v) for v in r[1:5]] + [dv, q[2] if q else None]
+                + [None if v != v else five(v) for v in (bid, ask)] + [None if t != t else round(t - tr.head["t"], 3)])
 
     def market(self, now, lead):
         """→ ([BTC 값, 모든 종목의 1분 · 30분 변화의 가운데값(%), 30분 동안 오른 종목의 %], {종목: 30분 변화 %}). 같은 읽기에서는 한 번만 센다."""
@@ -926,8 +959,10 @@ class Recorder(object):
         tr.add({"past": [[round(t - t_in), float("%.7g" % v)] for t, v in zip(s.mt, s.mv)]})
         if m in lead.mcfg:
             tr.add({"cuts": list(lead.mcfg[m]["score_cuts"]) + [lead.mcfg[m]["busy_cut"]]})
+        got = self.best.get(m, ())
+        best = {got[i]: got[i + 1:i + 4] for i in range(0, len(got), 4)}
         for r in rows:
-            tr.add(self.sample(tr, r, lead.last_quotes.get(m) if r[0] == now else None))
+            tr.add(self.sample(tr, r, lead.last_quotes.get(m) if r[0] == now else None, best.get(r[0])))
 
     # ---------------------------------------------------------------- 파일
     def flush(self):

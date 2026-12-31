@@ -669,7 +669,8 @@ def krw_markets(get=http_json):
 
 
 def fetch_quotes(markets, get=http_json):
-    """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'trade_price', 'trade_ts', 'acc', 'value24'}}. 현재가를 못 읽으면 호가만 준다.
+    """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'ts', 'trade_price', 'trade_ts', 'acc', 'value24'}}. 현재가를 못 읽으면 호가만 준다.
+    ts = 업비트가 그 호가에 적어 준 때(1/1000초). 받은 그대로 넘기고, 산 뒤의 기록(ob_paths)만 읽는다.
     업비트는 없는 종목이 하나라도 끼면 요청 전체를 404 로 답한다(2026-12-26 확인). 거래가 끝난 종목 하나 때문에 나머지를 못 사고 못 팔지 않게,
     404 면 지금 있는 종목만 추려 다시 묻는다."""
     ask = [m for m in markets if GONE.get(m, 0) <= time.time()]
@@ -691,7 +692,7 @@ def fetch_quotes(markets, get=http_json):
     qs = urllib.parse.quote(",".join(ask), safe=",-")
     out = {}
     for ob in books:
-        out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "trade_price": None, "trade_ts": None, "acc": None, "value24": None}
+        out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "ts": ob.get("timestamp"), "trade_price": None, "trade_ts": None, "acc": None, "value24": None}
     try:
         for tk in get("%s/ticker?markets=%s" % (API, qs)):
             if tk["market"] in out:
@@ -1050,7 +1051,7 @@ def main(argv=None):
                 trouble("기록을 적지 못했다 — 실주문은 그대로다", e, t0)
             if paths:
                 try:
-                    paths.step(t0, lead, cands, trader.s["pos"])
+                    paths.step(t0, lead, cands, trader.s["pos"], quotes)
                 except Exception as e:
                     trouble("산 뒤의 값을 따로 남기지 못했다 — 매매는 그대로다", e, t0)
             if t0 - last_beat >= 600:
