@@ -485,11 +485,14 @@ class Probe(object):
         got = self.fetch("/orderbook?markets=%s&count=%d" % (",".join(hot or self.markets), DEPTH), now)
         recv = time.time()
         for b in got or []:
-            m = b["market"]
-            snap = [round(recv, 3), b["timestamp"], [[u["bid_price"], u["bid_size"], u["ask_price"], u["ask_size"]] for u in b["orderbook_units"][:DEPTH]]]
+            try:
+                m, lag = b["market"], recv * 1000 - b["timestamp"]
+                snap = [round(recv, 3), b["timestamp"], [[float(u[k]) for k in ("bid_price", "bid_size", "ask_price", "ask_size")] for u in b["orderbook_units"][:DEPTH]]]
+            except (KeyError, TypeError, ValueError):                # 값이 깨진 종목만 건너뛴다
+                continue
             if not snap[2]:
                 continue
-            self.lag.append(recv * 1000 - b["timestamp"])
+            self.lag.append(lag)
             q = self.ring.setdefault(m, deque())
             q.append(snap)
             while q and q[0][0] < recv - PRE_SEC:

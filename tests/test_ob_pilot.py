@@ -30,6 +30,19 @@ def quote(bb, ba, bid=10.0, ask=10.0, trade_price=None, trade_ts=None, acc=None,
     return {"units": units(bb, ba, [bid] * 15, [ask] * 15), "trade_price": trade_price, "trade_ts": trade_ts, "acc": acc, "value24": value24}
 
 
+GONE = object()
+
+
+def broken(us, key, value, level=0):
+    """호가 단들에서 한 칸만 value 로(GONE 이면 칸이 없다)."""
+    us = [dict(u) for u in us]
+    if value is GONE:
+        del us[level][key]
+    else:
+        us[level][key] = value
+    return us
+
+
 # 순위가 손으로 셈하기 쉬운 설정: 순위(bid_chg) = (v + 1) / 2, 순위(share5) = v
 MC = {"bid_chg_q": [-1.0, 1.0], "ask_chg_q": [-1.0, 1.0], "share5_q": [0.0, 1.0], "score_cuts": [0.4, 0.9], "busy_cut": 1000.0}
 PARAMS = dict(ob.DEFAULTS, window_sec=60, gap_tol_sec=10, poll_sec=5, hold_sec=300, maker_wait_sec=20,
@@ -57,6 +70,22 @@ class Values(unittest.TestCase):
         self.assertAlmostEqual(b2, 100.0)
         self.assertAlmostEqual(a2, 404.0)
         self.assertIsNone(ob.book_sums([], 15, 5, "size"))
+
+    def test_a_broken_value_is_no_value(self):
+        nan, inf = float("nan"), float("inf")
+        for v, want in ((3, 3.0), ("2.5", 2.5), (0, 0.0), (None, None), ("x", None), ([1], None), (-0.1, None), (nan, None), (inf, None), (-inf, None), (10 ** 400, None)):
+            self.assertEqual(ob.number(v), want, v)
+        self.assertEqual([ob.best_price(units(*x, [1], [1])) for x in ((100, 101.0), (0.0, 101.0), (100.0, 0.0))], [(100.0, 101.0), (0.0, 101.0), (100.0, 0.0)])
+        for u in (None, [], {}, "x", [None], [{}]):
+            self.assertEqual((ob.best_price(u), ob.book_sums(u, 15, 5, "size")), (None, None), u)
+        for unit in ("size", "krw"):
+            good = ob.book_sums(units(100.0, 101.0, [1.0] * 15, [2.0] * 15), 9, 5, unit)
+            for key in ("bid_price", "bid_size", "ask_price", "ask_size"):
+                for v in (None, "x", -1.0, nan, inf, GONE):
+                    for level in (0, 8, 9):
+                        u = broken(units(100.0, 101.0, [1.0] * 15, [2.0] * 15), key, v, level)
+                        self.assertEqual(ob.book_sums(u, 9, 5, unit), good if level == 9 else None, (unit, key, v, level))      # 더하지 않는 단은 보지 않는다
+                        self.assertEqual(ob.best_price(u), None if level == 0 and key.endswith("price") else (100.0, 101.0), (key, v, level))
 
     def test_features_need_a_sample_from_one_window_ago(self):
         s = ob.Series(200)
@@ -1067,6 +1096,71 @@ class Surged(unittest.TestCase):
             for i in range(1, 12):
                 for x in (p, q):
                     self.poll(x, t + 5 * i, 103.2, acc=acc + 5000.0)
+
+
+class Broken(unittest.TestCase):
+    """한 종목의 값이 깨져 오면 그 종목만 건너뛴다(제3세션 2026-12-31: 한 종목의 잔량이 빠지면 같은 읽기의 뒤쪽 종목까지 신호를 내지 못했다)."""
+    MS = ["KRW-AAA", "KRW-BBB", "KRW-CCC"]
+    BAD = [(key, v) for key in ("bid_price", "bid_size", "ask_price", "ask_size") for v in (None, "x", -1.0, float("nan"), float("inf"), GONE)]
+
+    def test_only_the_broken_coin_is_skipped(self):
+        for key, v in self.BAD:
+            for level in (0, 14):
+                with self.subTest(key=key, v=v, level=level):
+                    p = ob.Pilot(dict(PARAMS), {m: MC for m in self.MS}, self.MS, style="taker")
+                    t = warm(p, self.MS)
+                    p.on_poll(t - 1, signal_quotes(self.MS, t - 1))                                        # 바로 앞의 읽기에서는 셋 다 신호의 모습이다(아직 그 분의 판단은 끝났다)
+                    self.assertEqual((p.broken, p.decided), ([], False))
+                    qs = signal_quotes(self.MS, t)
+                    qs["KRW-BBB"]["units"] = broken(qs["KRW-BBB"]["units"], key, v, level)
+                    ev, _ = p.on_poll(t, qs)
+                    priced = level == 14 or key.endswith("size")
+                    self.assertEqual((p.broken, p.decided, sorted(p.last_quotes)), (["KRW-BBB"], True, self.MS if priced else ["KRW-AAA", "KRW-CCC"]))
+                    self.assertEqual([m for m, _ in p.last_cands], ["KRW-AAA", "KRW-CCC"])                 # 앞 표본의 신호로도 사지 않는다
+                    self.assertEqual([(e["ev"], e["m"]) for e in ev], [("entry", "KRW-AAA"), ("entry", "KRW-CCC")])
+                    self.assertEqual([p.series[m].t_last for m in self.MS], [t, t - 1, t])                 # 깨진 읽기는 표본에 남지 않는다
+                    self.assertEqual(sorted(ob.top_of_book(qs)), sorted(p.last_quotes))
+                    p.on_poll(t + 5, signal_quotes(self.MS, t + 5))                                        # 다음에 제대로 오면 이어진다
+                    self.assertEqual((p.broken, sorted(p.last_quotes), p.series["KRW-BBB"].t_last), ([], self.MS, t + 5))
+
+    def test_what_is_held_is_sold_when_only_a_size_is_broken(self):
+        for key, v in self.BAD:
+            with self.subTest(key=key, v=v):
+                p = ob.Pilot(dict(PARAMS), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker")
+                t = warm(p, ["KRW-AAA"])
+                p.on_poll(t, signal_quotes(["KRW-AAA"], t))
+                qs = {"KRW-AAA": quote(90.0, 91.0, acc=5000.0)}
+                qs["KRW-AAA"]["units"] = broken(qs["KRW-AAA"]["units"], key, v)
+                ev, _ = p.on_poll(t + 5, qs)
+                self.assertEqual([(e["ev"], e["why"]) for e in ev], [("exit", "stop")] if key.endswith("size") else [])
+                ev, _ = p.on_poll(t + 10, {"KRW-AAA": quote(90.0, 91.0, acc=5000.0)})
+                self.assertEqual([(e["ev"], e["why"]) for e in ev], [] if key.endswith("size") else [("exit", "stop")])      # 1호가를 못 읽었으면 읽히는 대로
+
+    def test_a_book_with_one_side_is_not_broken(self):
+        """살 사람이나 팔 사람이 없어 0 이 온 것은 깨진 것이 아니다: 예전처럼 신호 없이 지나가고, 살 사람이 있으면 파는 쪽은 그 값을 안다."""
+        for bb, ba, seen in ((0.0, 101.0, []), (100.0, 0.0, ["KRW-AAA"]), (101.0, 100.0, ["KRW-AAA"])):
+            p, qs = ob.Pilot(dict(PARAMS), {}, ["KRW-AAA"]), {"KRW-AAA": {"units": units(bb, ba, [1.0], [1.0]), "trade_price": None}, "KRW-BBB": {"units": []}}
+            p.on_poll(0.0, qs)
+            self.assertEqual((p.broken, p.last_quotes, sorted(ob.top_of_book(qs))), ([], {}, seen))
+
+    def test_a_broken_answer_for_one_coin_leaves_the_others(self):
+        def read(change, which):
+            books = [{"market": m, "timestamp": 5000, "orderbook_units": units(100.0, 101.0, [1.0], [1.0])} for m in self.MS]
+            ticks = [{"market": m, "trade_price": 100.5, "trade_timestamp": 2000, "acc_trade_price": 77.0, "acc_trade_price_24h": 99.0} for m in self.MS]
+            change({"orderbook": books, "ticker": ticks}[which])
+            return ob.fetch_quotes(self.MS, get=lambda url: ticks if "/ticker" in url else books)
+        good = read(lambda xs: None, "ticker")
+        self.assertEqual({k: v for k, v in good["KRW-AAA"].items() if k != "units"}, {"ts": 5000, "trade_price": 100.5, "trade_ts": 2.0, "acc": 77.0, "value24": 99.0})
+        for key, to in (("trade_price", "trade_price"), ("trade_timestamp", "trade_ts"), ("acc_trade_price", "acc"), ("acc_trade_price_24h", "value24")):
+            for v in (None, "x", -1.0, float("nan"), float("inf"), GONE):
+                with self.subTest(key=key, v=v):
+                    got = read(lambda xs: xs.__setitem__(0, broken(xs, key, v)[0]), "ticker")
+                    self.assertEqual(got, dict(good, **{"KRW-AAA": dict(good["KRW-AAA"], **{to: None})}))
+        for x in (None, "x", {}, {"market": None}):
+            self.assertEqual(read(lambda xs: xs.__setitem__(0, x), "ticker"), dict(good, **{"KRW-AAA": dict(good["KRW-AAA"], trade_price=None, trade_ts=None, acc=None, value24=None)}))
+            self.assertEqual(read(lambda xs: xs.__setitem__(0, x), "orderbook"), {m: good[m] for m in self.MS[1:]})
+            with self.assertRaises(ValueError):                                                              # 답이 통째로 이상하면 못 읽은 것이다
+                read(lambda xs: xs.__setitem__(slice(None), [x] * 3), "orderbook")
 
 
 class Program(unittest.TestCase):

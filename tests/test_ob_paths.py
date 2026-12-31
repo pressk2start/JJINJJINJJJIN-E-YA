@@ -939,7 +939,7 @@ class World(unittest.TestCase):
         """업비트가 시각을 주지 않거나 이상하게 주어도 그 자리만 비고, 나머지는 줄마다 같다. 사고판 것도 낸 답도 같다."""
         self.coin(M, self.UP, strong={31})
         got = []
-        for ts in (lambda t, k: int(t * 1000) - 300, lambda t, k: None, lambda t, k: "x"):
+        for ts in (lambda t, k: int(t * 1000) - 300, lambda t, k: None, lambda t, k: ("x", 0, float("inf"), int(t * 1000) + 3600000)[k % 4]):
             self.setUpAgain() if got else None
             self.run_main(275, patches=[self.best({}, ts)])
             (row,) = self.rows()
@@ -994,12 +994,60 @@ class World(unittest.TestCase):
         self.assertEqual(list(rec.best[M][-3:]), [1.0, 1.0, (int(self.clock.t * 1000) - 300) / 1000.0])
 
     def test_what_cannot_be_read_is_left_empty(self):
-        for q, want in (({}, (None, None, None)), ({"units": [], "ts": 5250}, (None, None, 5.25)), ({"units": None, "ts": None}, (None, None, None)),
-                        ({"units": [{"bid_size": "2.5", "ask_size": None}, {"ask_size": 7}], "ts": "x"}, (2.5, None, None)), ({"units": [{"bid_size": 3, "ask_size": 4.5}], "ts": 1}, (3.0, 4.5, 0.001))):
-            self.assertEqual(tuple(None if v != v else v for v in op.best_of(q)), want, q)
+        size = lambda b, a, ts=1799999999000: {"units": [{"bid_size": b, "ask_size": a}, {"bid_size": 7, "ask_size": 7}], "ts": ts}
+        now, nan, inf = 1800000000.0, float("nan"), float("inf")
+        for q, want in (({}, (None, None, None)), ({"units": [], "ts": 1799999999250}, (None, None, now - 0.75)), ({"units": None, "ts": None}, (None, None, None)), (size("2.5", None, "x"), (2.5, None, None)),
+                        (size(3, 4.5), (3.0, 4.5, now - 1)), (size(0, -1), (None, None, now - 1)), (size(nan, inf), (None, None, now - 1)), (size(-inf, 1e-8), (None, 1e-8, now - 1)),
+                        (size(1, 1, (now + 60) * 1000), (1.0, 1.0, now + 60)), (size(1, 1, (now + 60.001) * 1000), (1.0, 1.0, None)),                 # 우리 시계가 조금 늦은 것까지만
+                        (size(1, 1, (now - 86400) * 1000), (1.0, 1.0, now - 86400)), (size(1, 1, (now - 86401) * 1000), (1.0, 1.0, None)),
+                        (size(1, 1, 0), (1.0, 1.0, None)), (size(1, 1, inf), (1.0, 1.0, None)), (size(1, 1, nan), (1.0, 1.0, None)), (size(1, 1, -5), (1.0, 1.0, None)), (size(1, 1, now), (1.0, 1.0, None))):
+            self.assertEqual(tuple(None if v != v else v for v in op.best_of(q, now)), want, q)
         rec, tr = op.Recorder(self.dir), op.Trace(head())
         line = rec.sample(tr, (tr.head["t"] + 5.004, 1.0, 2.0, 3.0, 4.0, 99.9, 100.0, 7.0, True), None, None)
         self.assertEqual((line, "NaN" in json.dumps(line)), ([5.0, 99.9, 100.0, 1.0, 2.0, 3.0, 4.0, 0, None, None, None, None], False))
+
+    # ---------------------------------------------------------------- 값이 깨져 온 종목(제3세션 2026-12-31 밤)
+    def with_broken(self, m, key, value, since, until):
+        """since ~ until 분에는 m 의 매수 · 매도 1호가 가운데 한 칸이 깨져 온다."""
+        def fetch(markets):
+            out = self.fetch(markets)
+            if m in out and since <= (self.clock.t - self.T0) / 60 < until:
+                out[m]["units"] = [dict(out[m]["units"][0], **{key: value})] + out[m]["units"][1:]
+            return out
+        return mock.patch.object(ob, "fetch_quotes", fetch)
+
+    def test_a_broken_coin_stops_nothing(self):
+        """들고 있는 동안 다른 종목의 값이 깨져 와도 그대로 팔고 그대로 적는다. 예전에는 잔량이 깨지면 아무것도 사지 못했고, 1호가가 깨지면 프로그램이 멈춰 아무것도 팔지 못했다."""
+        self.coin(M, [(0, 100.0), (31, 100.0), (45, 97.0), (999, 97.0)], strong={31, 50})
+        self.coin("KRW-BBB", [(0, 50.0), (999, 50.0)], strong={50})
+        got = []
+        for key, value in ((None, None), ("bid_size", None), ("ask_size", "x"), ("bid_price", None), ("ask_price", float("inf"))):
+            self.setUpAgain() if got else None
+            self.run_main(60, patches=[self.with_broken("KRW-BBB", key, value, 20, 999)] if key else [])
+            led = [(e["ev"], e["m"], e["t"], e.get("why"), e.get("pnl_pct")) for e in self.rows(ol.LEDGER_NAME) if e["ev"] in ("buy", "sell")]
+            with open(os.path.join(self.dir, "paths", "open", self.files("open")[0]), encoding="utf-8") as f:
+                lines = [x for x in map(json.loads, f) if isinstance(x, list)]
+            got.append(([x for x in led if x[1] == M], lines))
+            self.assertEqual([x[:2] for x in led if x[1] != M], [] if key else [("buy", "KRW-BBB")])              # 깨진 종목은 신호가 켜져도 사지 않는다
+            self.assertEqual([x for x in self.said if "깨져" in x], ["⚠ [시범] 호가 값이 깨져 온 종목 1개(BBB) — 그동안 그 종목은 새로 사지 않는다. 들고 있는 것은 1호가가 읽히면 판다"] if key else [])
+            self.assertEqual([x for x in self.said if "오류" in x or "못했다" in x], [])
+            self.assertEqual(got[-1], got[0], key)
+        self.assertEqual([(x[0], x[3]) for x in got[0][0]], [("buy", None), ("sell", "stop"), ("buy", None)])
+
+    def test_what_is_held_is_sold_as_soon_as_its_price_can_be_read(self):
+        self.coin(M, [(0, 100.0), (31, 100.0), (45, 97.0), (999, 97.0)], strong={31})
+        got = {}
+        for key, value in ((None, None), ("bid_size", None), ("ask_size", float("nan")), ("bid_price", None), ("ask_price", "x")):
+            self.setUpAgain() if got else None
+            self.run_main(275, patches=[self.with_broken(M, key, value, 33, 50)] if key else [])
+            (sell,), (row,) = [e for e in self.rows(ol.LEDGER_NAME) if e["ev"] == "sell"], self.rows()
+            got[key] = (sell["why"], sell["t"], sell["pnl_pct"])
+            self.assertEqual([x for x in self.said if "오류" in x or "못했다" in x], [])
+            self.assertEqual(row["hole"], 20.0 if key is None else 1040.0)                                          # 깨진 동안의 줄은 없다
+        self.assertEqual((got["bid_size"], got["ask_size"]), (got[None], got[None]))                                # 잔량만 깨졌으면 제때 판다
+        for key in ("bid_price", "ask_price"):
+            self.assertEqual((got[key][0], got[key][1]), ("stop", self.T0 + 50 * 60))
+            self.assertLess(got[key][2], got[None][2])
 
     # ---------------------------------------------------------------- 급등한 뒤 거르기
     def buys(self):

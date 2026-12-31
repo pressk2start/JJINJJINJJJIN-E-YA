@@ -339,6 +339,16 @@ class WithTheRealTrader(unittest.TestCase):
         for want in ("끝난 매매 1건", "실제 %+.3f%%" % r["real"], "탈 난 것: 없음"):
             self.assertIn(want, text)
 
+    def test_a_broken_coin_does_not_hide_the_others(self):
+        t = int(time.time() * 1000) - 40
+        good = lambda m, **more: dict({"market": m, "timestamp": t, "orderbook_units": [{"bid_price": 1.0, "bid_size": 2.0, "ask_price": 3.0, "ask_size": 4.0}]}, **more)
+        bad = [good("KRW-A", timestamp=None), good("KRW-B", orderbook_units=[{"bid_price": 1.0, "bid_size": None, "ask_price": 3.0, "ask_size": 4.0}]), good("KRW-C", orderbook_units=None),
+               good("KRW-D", orderbook_units=[{"bid_price": 1.0}]), good("KRW-E", orderbook_units=[{"bid_price": "x", "bid_size": 2.0, "ask_price": 3.0, "ask_size": 4.0}]), {}, None]
+        self.probe.get = lambda url: bad + [good(M)]
+        self.probe.poll_book(time.time())
+        self.assertEqual({m: [s[1:] for s in q] for m, q in self.probe.ring.items()}, {M: [[t, [[1.0, 2.0, 3.0, 4.0]]]]})
+        self.assertEqual((len(self.probe.lag), self.probe.errors), (1, 0))
+
     def path_of(self, oid, where):
         """ob_paths 가 적는 파일: 5초마다 본 쪽은 1.5초에 −1.2% 를 읽었다."""
         folder = self.live / "paths" / where

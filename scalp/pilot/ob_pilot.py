@@ -168,15 +168,36 @@ MINUTES_FMT, ROWS_FMT = "minutes_%s.jsonl", "decisions_%s.jsonl"             # %
 
 
 # ---------------------------------------------------------------- 값
+def number(v):
+    """업비트가 준 값 → 0 이상의 수. 빠졌거나(null) 수가 아니거나 음수 · NaN · Infinity 면 None."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if 0 <= v < math.inf else None
+
+
+def best_price(units):
+    """호가 단 → (매수 1호가, 매도 1호가). 비었거나 값이 깨졌으면 None."""
+    try:
+        bb, ba = number(units[0]["bid_price"]), number(units[0]["ask_price"])
+    except (IndexError, KeyError, TypeError):
+        return None
+    return None if bb is None or ba is None else (bb, ba)
+
+
 def book_sums(units, levels, top, unit):
     """호가 단(가까운 순, 업비트 orderbook_units) → (매수 levels단 합, 매도 levels단 합, 매수 top단 합, 매도 top단 합, 매수 1호가, 매도 1호가).
-    unit = 'size' 면 수량, 'krw' 면 가격 × 수량. 단이 levels 보다 적으면 있는 만큼만 더한다. 비었으면 None."""
-    if not units:
+    unit = 'size' 면 수량, 'krw' 면 가격 × 수량. 단이 levels 보다 적으면 있는 만큼만 더한다. 비었거나 그 단들의 값이 하나라도 깨졌으면 None."""
+    try:
+        rows = [(float(u["bid_price"]), float(u["bid_size"]), float(u["ask_price"]), float(u["ask_size"])) for u in units[:levels]]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if not rows or not all(0 <= bp < math.inf and 0 <= bs < math.inf and 0 <= ap < math.inf and 0 <= sz < math.inf for bp, bs, ap, sz in rows):
         return None
     w = (lambda p, s: p * s) if unit == "krw" else (lambda p, s: s)
-    b = [w(float(u["bid_price"]), float(u["bid_size"])) for u in units[:levels]]
-    a = [w(float(u["ask_price"]), float(u["ask_size"])) for u in units[:levels]]
-    return (sum(b), sum(a), sum(b[:top]), sum(a[:top]), float(units[0]["bid_price"]), float(units[0]["ask_price"]))
+    b, a = [w(r[0], r[1]) for r in rows], [w(r[2], r[3]) for r in rows]
+    return (sum(b), sum(a), sum(b[:top]), sum(a[:top]), rows[0][0], rows[0][2])
 
 
 class Series:
@@ -419,6 +440,7 @@ class Pilot:
         self.mcfg, self.fit = market_cfg or {}, fit or {}
         self.ver = str(version)
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
+        self.broken = []                                                    # 이번 읽기에서 호가의 값이 깨져 온 종목(그 종목만 건너뛴다)
         self.last_skips = []                                                # 그 분의 신호 가운데 급등한 뒤라 거른 것(실주문에는 넘기지 않는다. 기록하는 ob_paths 만 본다)
         self.t_on, self.t_from = {}, {}                                     # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 그 시각}, {그 종목: 이어서 켜져 있는 것의 처음}
         self.late, self.late4 = {}, {}                                      # {지금 켜져 있는 신호가 급등한 뒤의 것인 종목: 'surge' 아직 그 위 · 'after' 내려왔지만 신호가 그때 그대로}. late4 = 네 시간까지 기억하면(적기만 한다)
@@ -498,16 +520,19 @@ class Pilot:
         self.roll_day(now)
         if self.t_first is None:
             self.t_first = now
-        live = {}
+        live, self.broken = {}, []
         for m in self.markets:
             qt = quotes.get(m)
-            if not qt:
+            if not (qt and qt.get("units")):
                 continue
-            sums = book_sums(qt.get("units"), p["depth_levels"], p["top_levels"], p["depth_unit"])
-            if sums is None or not (0 < sums[4] < sums[5]):
+            best, sums = best_price(qt["units"]), book_sums(qt["units"], p["depth_levels"], p["top_levels"], p["depth_unit"])
+            if sums is None:
+                self.broken.append(m)
+            if best is None or not 0 < best[0] < best[1]:
                 continue
-            self.series[m].add(now, sums[:6], qt.get("acc"), qt.get("trade_ts"), qt.get("trade_price"), qt.get("value24"))
-            live[m] = (sums[4], sums[5], qt.get("trade_price"), qt.get("trade_ts"))
+            live[m] = best + (qt.get("trade_price"), qt.get("trade_ts"))
+            if sums is not None:                                         # 잔량이 깨졌으면 그 종목의 표본만 빠진다. 1호가를 읽었으니 들고 있는 것은 판다
+                self.series[m].add(now, sums[:6], qt.get("acc"), qt.get("trade_ts"), qt.get("trade_price"), qt.get("value24"))
         self.last_quotes, self.decided = live, False
         if s["pending"] and not self.can_hold_orders():                  # 멈췄거나 그날 한도에 닿았다 → 걸어 둔 것을 거둔다(실주문이라면 취소)
             self.cancel_pending(now, live, ev, "halt")
@@ -611,7 +636,7 @@ class Pilot:
             if ok and sc["busy"] and sc["tier"] == 2:
                 self.t_on[m] = now
                 self.t_from.setdefault(m, now)
-                if m in live:
+                if self.series[m].t_last == now:                        # 이번 읽기에서 표본까지 받은 것만 산다(앞 표본의 신호로 사지 않는다)
                     for tags, sec in ((self.late, AFTER_SEC), (self.late4, LONG_SEC)):
                         if self.series[m].surge(sec) + 100 * TOL >= (p["surge_pct"] or SURGE_PCT):
                             tags[m] = "surge"
@@ -671,6 +696,7 @@ def krw_markets(get=http_json):
 def fetch_quotes(markets, get=http_json):
     """공개 시세에서 호가와 현재가를 읽어 {종목: {'units', 'ts', 'trade_price', 'trade_ts', 'acc', 'value24'}}. 현재가를 못 읽으면 호가만 준다.
     ts = 업비트가 그 호가에 적어 준 때(1/1000초). 받은 그대로 넘기고, 산 뒤의 기록(ob_paths)만 읽는다.
+    한 종목의 값이 깨져 와도(제3세션 12/31) 다른 종목은 그대로 읽는다: 깨진 현재가 · 거래대금은 못 읽은 것(None)으로 두고, 깨진 호가는 book_sums · best_price 가 거른다.
     업비트는 없는 종목이 하나라도 끼면 요청 전체를 404 로 답한다(2026-12-26 확인). 거래가 끝난 종목 하나 때문에 나머지를 못 사고 못 팔지 않게,
     404 면 지금 있는 종목만 추려 다시 묻는다."""
     ask = [m for m in markets if GONE.get(m, 0) <= time.time()]
@@ -692,26 +718,25 @@ def fetch_quotes(markets, get=http_json):
     qs = urllib.parse.quote(",".join(ask), safe=",-")
     out = {}
     for ob in books:
-        out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "ts": ob.get("timestamp"), "trade_price": None, "trade_ts": None, "acc": None, "value24": None}
+        if isinstance(ob, dict) and ob.get("market"):
+            out[ob["market"]] = {"units": ob.get("orderbook_units") or [], "ts": ob.get("timestamp"), "trade_price": None, "trade_ts": None, "acc": None, "value24": None}
+    if books and not out:                                                # 답이 통째로 이상하다: 못 읽은 것이다
+        raise ValueError("호가 답에 종목이 없다")
     try:
         for tk in get("%s/ticker?markets=%s" % (API, qs)):
-            if tk["market"] in out:
-                ts = tk.get("trade_timestamp")
-                out[tk["market"]].update({"trade_price": tk.get("trade_price"), "trade_ts": ts / 1000.0 if ts else None,
-                                          "acc": tk.get("acc_trade_price"), "value24": tk.get("acc_trade_price_24h")})
+            if isinstance(tk, dict) and tk.get("market") in out:
+                ts = number(tk.get("trade_timestamp"))
+                out[tk["market"]].update({"trade_price": number(tk.get("trade_price")) or None, "trade_ts": ts / 1000.0 if ts else None,
+                                          "acc": number(tk.get("acc_trade_price")), "value24": number(tk.get("acc_trade_price_24h"))})
     except Exception:                                                    # 호가만으로도 표본은 쌓는다(거래대금은 다음 읽기가 따라잡는다)
         pass
     return out
 
 
 def top_of_book(quotes):
-    """fetch_quotes 의 결과 → {종목: (매수 1호가, 매도 1호가)}. 호가가 비면 뺀다."""
-    out = {}
-    for m, x in quotes.items():
-        u = x.get("units") or []
-        if u and float(u[0]["bid_price"]) > 0:
-            out[m] = (float(u[0]["bid_price"]), float(u[0]["ask_price"]))
-    return out
+    """fetch_quotes 의 결과 → {종목: (매수 1호가, 매도 1호가)}. 호가가 비었거나 1호가가 깨진 종목은 뺀다."""
+    out = {m: best_price(x.get("units")) for m, x in quotes.items()}
+    return {m: best for m, best in out.items() if best and best[0] > 0}
 
 
 def near_text(near):
@@ -1015,6 +1040,9 @@ def main(argv=None):
                 live, cands = lead.last_quotes, lead.last_cands if lead.decided else None
             else:                                                            # 신호는 못 내도, 읽은 호가로 들고 있는 것은 판다
                 live, cands = top_of_book(quotes), None
+            if trader and lead.broken:
+                trader.alert("broken", "호가 값이 깨져 온 종목 %d개(%s%s) — 그동안 그 종목은 새로 사지 않는다. 들고 있는 것은 1호가가 읽히면 판다" % (
+                    len(lead.broken), " ".join(m.split("-", 1)[-1] for m in lead.broken[:10]), " …" if len(lead.broken) > 10 else ""), t0, gap=6 * 3600)
             if trader:
                 try:
                     line = trader.day_text() if trader.s["day"] not in ("", utc_day(t0)) else ""        # 날이 바뀌면(09:00 KST) 어제 하루 한 줄
