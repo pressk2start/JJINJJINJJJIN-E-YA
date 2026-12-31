@@ -372,6 +372,7 @@ class SameAnswers(unittest.TestCase):
         for n in range(28):
             s = story(r)
             row, trace = last(raw(s["head"], s["body"]), oc.Flow(s["bins"], s["full"])), op.Trace(dict(s["head"], again=1))
+            self.assertEqual(last(raw(s["head"], tp.with_best(s["body"], (-1e9, 0.0, 3000.0)[n % 3])), oc.Flow(s["bins"], s["full"])), row, n)      # 줄 끝에 무엇이 더 적혀 있어도 같다
             for x in s["body"]:
                 trace.feed(x)
             now = trace.row()

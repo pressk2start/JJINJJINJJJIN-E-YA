@@ -243,6 +243,7 @@ def plain(saw):
 def check(case, s, seen, rows, n=0):
     """이야기 하나: 셈의 한 줄이 따로 쓴 셈과 다 같은가."""
     row, trace = last(raw(s["head"], s["body"]), tape(s)), op.Trace(dict(s["head"], again=1))
+    case.assertEqual(last(raw(s["head"], tp.with_best(s["body"], (-1e9, 0.0, 3000.0)[len(s["body"]) % 3])), tape(s)), row, n)      # 줄 끝에 무엇이 더 적혀 있어도 같다
     for x in s["body"]:
         trace.feed(x)
     now, note = trace.row(), {"tries": {}, "broke": None, "ended": None, "peak": None}

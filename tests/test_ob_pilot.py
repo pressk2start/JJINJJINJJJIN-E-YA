@@ -1169,17 +1169,17 @@ class Program(unittest.TestCase):
     def test_fetch_merges_orderbook_and_ticker_and_tolerates_a_ticker_failure(self):
         def get(url):
             if "/orderbook" in url:
-                return [{"market": "KRW-AAA", "orderbook_units": units(100.0, 101.0, [1], [1])}]
+                return [{"market": "KRW-AAA", "timestamp": 1800147600123, "orderbook_units": units(100.0, 101.0, [1], [1])}]
             return [{"market": "KRW-AAA", "trade_price": 100.5, "trade_timestamp": 2000, "acc_trade_price": 77.0, "acc_trade_price_24h": 99.0}]
         q = ob.fetch_quotes(["KRW-AAA"], get=get)["KRW-AAA"]
-        self.assertEqual((q["trade_price"], q["trade_ts"], q["acc"], q["value24"], len(q["units"])), (100.5, 2.0, 77.0, 99.0, 1))
+        self.assertEqual((q["trade_price"], q["trade_ts"], q["acc"], q["value24"], len(q["units"]), q["ts"]), (100.5, 2.0, 77.0, 99.0, 1, 1800147600123))
 
         def get2(url):
             if "/ticker" in url:
                 raise OSError("x")
             return [{"market": "KRW-AAA", "orderbook_units": units(100.0, 101.0, [1], [1])}]
         q = ob.fetch_quotes(["KRW-AAA"], get=get2)["KRW-AAA"]
-        self.assertEqual((q["trade_price"], q["acc"]), (None, None))
+        self.assertEqual((q["trade_price"], q["acc"], q["ts"]), (None, None, None))                      # 업비트가 호가의 시각을 주지 않아도 읽는다
 
     def test_answers_are_read_packed_or_plain(self):
         for headers, body in (({"content-encoding": "gzip"}, gzip.compress('{"a": "가"}'.encode("utf-8"))), ({}, '{"a": "가"}'.encode("utf-8"))):

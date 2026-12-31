@@ -37,6 +37,11 @@ def head(**more):
                  "t_on": None, "x": None, "at": {"mk": [None, 0.0, -0.1, 40.0]}}, **more)
 
 
+def with_best(body, since=-1e9):
+    """raw 의 줄들 → since 초부터의 호가 줄 끝에 2026-12-31 밤의 판부터 적는 셋(1호가 잔량 둘 · 호가 시각)을 단 것. 이것이 있든 없든, 도중부터 있든 어떤 셈의 답도 같아야 한다."""
+    return [x + [round(x[3] / 7.0, 4), None if x[0] % 7 < 1 else round(x[4] / 5.0, 4), round(x[0] - 1.5, 3)] if isinstance(x, list) and x[0] >= since else x for x in body]
+
+
 def bends(ticks, entry, more):
     """꺾임을 보는 눈(Eye)을 따로 쓴 셈: 읽은 것 전체를 놓고, 꼭대기 밑에 잇따라 머문 토막마다 본다 → 읽을 때마다 꺾여 있나. 20초 넘게 못 읽은 사이는 이어진 것이 아니다."""
     px, fail, least = [bb for _sec, bb in ticks], "fail" in more, 0 if "deep" in more else entry * 1.005 - 1e-7
@@ -815,7 +820,7 @@ class World(unittest.TestCase):
             if m in self.coins and (m, int(self.clock.t - self.T0) // 60) not in self.lost:
                 bb, ba, b, a = self.now(m)
                 self.quotes.append((self.clock.t, m, bb))
-                out[m] = {"units": [{"bid_price": bb, "ask_price": ba, "bid_size": b, "ask_size": a}] * 15, "trade_price": bb, "trade_ts": self.clock.t - 1,
+                out[m] = {"units": [{"bid_price": bb, "ask_price": ba, "bid_size": b, "ask_size": a}] * 15, "ts": int(self.clock.t * 1000) - 300, "trade_price": bb, "trade_ts": self.clock.t - 1,
                           "acc": 1000.0 * (self.clock.t - self.T0 + 90000), "value24": 5e9}
         return out
 
@@ -877,7 +882,8 @@ class World(unittest.TestCase):
         ticks = [x for x in lines if isinstance(x, list)]
         self.assertEqual((ticks[0][0], [x[0] for x in ticks if x[0] >= 0][:2]), (-1860.0, [0.0, 20.0]))    # 사기 30분 전부터
         self.assertEqual([(t, bb) for t, m, bb in self.quotes if m == M and t <= row["t"] + 14400], [(row["t"] + x[0], x[1]) for x in ticks if x[0] <= 14400])
-        self.assertEqual((ticks[-1][3:7], ticks[-1][7:]), ([15.0, 15.0, 5.0, 5.0], [20000, ticks[-1][1]]))  # 호가 합, 그사이 거래대금, 마지막 체결가
+        self.assertEqual((ticks[-1][3:7], ticks[-1][7:9]), ([15.0, 15.0, 5.0, 5.0], [20000, ticks[-1][1]]))  # 호가 합, 그사이 거래대금, 마지막 체결가
+        self.assertEqual(ticks[-1][9:], [1.0, 1.0, round(ticks[-1][0] - 0.3, 3)])                          # 1호가 잔량 둘, 업비트가 적어 준 시각(산 때부터의 초)
         values = [x["v"] for x in lines if isinstance(x, dict) and "v" in x and x["v"][0] < 14400]
         self.assertEqual([round(self.T0 / 60 % 1 + (row["t"] - self.T0 + v[0]) / 60) for v in values if len(v) == 1], [101, 102, 131, 132])   # 값이 20초 넘게 낡았거나, 30분 앞의 값이 없는 분
         self.assertEqual(len(values), 239)
@@ -897,6 +903,103 @@ class World(unittest.TestCase):
         self.assertNotIn("real", b)
         self.assertAlmostEqual(b["out"]["hold"][2], 100 * (50.0 * 0.9995 / (50.1 * 1.0005) - 1), places=3)
         self.assertEqual(len([e for e in self.rows(ol.LEDGER_NAME) if e["ev"] == "buy"]), 1)
+
+    # ---------------------------------------------------------------- 1호가 잔량 둘과 업비트가 적어 준 호가 시각(제3세션 2026-12-31 밤)
+    def best(self, seen, ts=lambda t, k: int(t * 1000) - 37 * (k % 90)):
+        """1호가 잔량이 읽을 때마다, 다른 단과도 다른 시세. seen = {(종목, 읽은 때): (매수 1호가 잔량, 매도 1호가 잔량, 업비트의 시각 1/1000초)} 에 준 그대로를 남긴다."""
+        def fetch(markets):
+            out = self.fetch(markets)
+            for m, q in out.items():
+                k = len(seen)
+                top = dict(q["units"][0], bid_size=q["units"][0]["bid_size"] * (1 + 0.00123456789 * (k % 97)), ask_size=q["units"][0]["ask_size"] * (1 + 0.00098765432 * (k % 89)))
+                q["units"], q["ts"] = [top] + q["units"][1:], ts(self.clock.t, k)
+                seen[m, self.clock.t] = top["bid_size"], top["ask_size"], q["ts"]
+            return out
+        return mock.patch.object(ob, "fetch_quotes", fetch)
+
+    def test_every_line_ends_with_the_best_sizes_and_the_time_of_the_book(self):
+        """사기 30분 전부터 4시간 뒤까지, 산 것도 사지 못한 신호도, 모든 호가 줄의 끝에 그 읽기의 1호가 잔량 둘과 업비트가 적어 준 시각이 있다. 뒤섞인 것도 빠진 것도 없다."""
+        self.coin(M, self.UP, strong={31})
+        self.coin("KRW-BBB", [(0, 50.0), (999, 50.0)], strong={31}, size=1.8)
+        self.lost = {(M, 100), ("KRW-BBB", 15)}
+        seen, five = {}, lambda v: float("%.5g" % v)
+        self.run_main(275, max_open=1, patches=[self.best(seen)])
+        rows = self.rows()
+        self.assertEqual(sorted((r["kind"], r["m"]) for r in rows), [("buy", M), ("signal", "KRW-BBB")])
+        for row in rows:
+            ticks = [x for x in self.raw(row)[1] if isinstance(x, list)]
+            self.assertEqual([row["t"] + x[0] for x in ticks], [t for m, t in seen if m == row["m"] and t <= row["t"] + ticks[-1][0]])      # 읽은 때마다 한 줄
+            self.assertEqual((ticks[0][0], ticks[-1][0] >= 14400), (-1860.0, True))
+            for x in ticks:
+                bid, ask, ts = seen[row["m"], row["t"] + x[0]]
+                self.assertEqual(x[9:], [five(bid), five(ask), round(ts / 1000.0 - row["t"], 3)], (row["m"], x))
+        self.assertEqual(op.load(self.raw(rows[0])[0]).row(), rows[0])
+
+    def test_nothing_else_changes_when_the_time_of_the_book_is_missing(self):
+        """업비트가 시각을 주지 않거나 이상하게 주어도 그 자리만 비고, 나머지는 줄마다 같다. 사고판 것도 낸 답도 같다."""
+        self.coin(M, self.UP, strong={31})
+        got = []
+        for ts in (lambda t, k: int(t * 1000) - 300, lambda t, k: None, lambda t, k: "x"):
+            self.setUpAgain() if got else None
+            self.run_main(275, patches=[self.best({}, ts)])
+            (row,) = self.rows()
+            lines = self.raw(row)[1]
+            ends = {type(x[11]) for x in lines if isinstance(x, list)}
+            got.append((ends, [x[:11] if isinstance(x, list) else x for x in lines], row, self.ex.placed, [e for e in self.rows(ol.LEDGER_NAME)]))
+        self.assertEqual([x[0] for x in got], [{float}, {type(None)}, {type(None)}])
+        self.assertEqual((got[1][1:], got[2][1:]), (got[0][1:], got[0][1:]))
+
+    def test_what_an_older_version_was_writing_is_carried_on(self):
+        """다시 띄우면 앞의 판이 쓰던 파일(호가 줄이 아홉에서 끝난다)에 이어 적는다. 한 파일에 두 꼴이 섞여도 답은 같다."""
+        self.coin(M, self.UP, strong={31})
+        got = []
+        for old in (False, True):
+            self.setUpAgain() if got else None
+            self.run_main(100)
+            (name,) = self.files("open")
+            path = os.path.join(self.dir, "paths", "open", name)
+            with open(path, encoding="utf-8") as f:
+                before = [json.loads(x) for x in f if x.strip()]
+            if old:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.writelines(json.dumps(x[:9] if isinstance(x, list) else x) + "\n" for x in before)
+            self.run_main(275)
+            (row,) = self.rows()
+            path, lines = self.raw(row)
+            n, longs = sum(isinstance(x, list) for x in before), [len(x) for x in lines if isinstance(x, list)]
+            self.assertEqual((longs, n), ([9 if old else 12] * n + [12] * (len(longs) - n), 300))
+            self.assertEqual(op.load(path).row(), row)
+            got.append(row)
+        self.assertEqual(got[0], got[1])
+
+    def test_sizes_are_kept_as_long_as_the_samples(self):
+        """잔량은 신호를 내는 표본과 같은 때의 것을 같은 만큼만 둔다. 못 읽은 때는 건너뛰고, 더 읽지 않는 종목의 것은 버리고, 표본에는 아무것도 더하지 않는다."""
+        ms = [M, "KRW-BBB", "KRW-CCC"]
+        for m in ms:
+            self.coin(m, [(0, 100.0), (999, 101.0)])
+        lead, rec = ob.Pilot(dict(ob.DEFAULTS), {}, ms), op.Recorder(self.dir)
+        rec.todo, rec.resume = ["아직 되살리지 못한 것"], lambda: None                                      # 다시 띄워 앞의 것을 되살리는 동안에도 빠뜨리지 않는다
+        self.lost = {("KRW-BBB", k) for k in range(20, 45)}
+        for k in range(200):
+            self.clock.t = self.T0 + 20 * k + 0.0137 * (k % 11) * (k < 100)                                # 뒤의 것은 꼭 20초마다: 남기는 끝(1940초 앞)의 것까지 표본과 같아야 한다
+            quotes = self.fetch(ms)
+            lead.on_poll(self.clock.t, quotes)
+            packed = {m: list(s.q) for m, s in lead.series.items()}
+            rec.step(self.clock.t, lead, None, {}, quotes)
+            self.assertEqual(packed, {m: list(s.q) for m, s in lead.series.items()})
+            if k == 150:
+                lead.follow(ms[:2], {}, "t", self.clock.t)
+        self.assertEqual({m: list(got[::4]) for m, got in rec.best.items()}, {m: [r[0] for r in lead.series[m].rows()] for m in ms[:2]})
+        self.assertEqual([len(rec.best[m]) // 4 for m in ms[:2]], [int(lead.keep // 20) + 1, 65])      # BBB 는 45분(135째 읽기)부터의 것만 남았다
+        self.assertEqual(list(rec.best[M][-3:]), [1.0, 1.0, (int(self.clock.t * 1000) - 300) / 1000.0])
+
+    def test_what_cannot_be_read_is_left_empty(self):
+        for q, want in (({}, (None, None, None)), ({"units": [], "ts": 5250}, (None, None, 5.25)), ({"units": None, "ts": None}, (None, None, None)),
+                        ({"units": [{"bid_size": "2.5", "ask_size": None}, {"ask_size": 7}], "ts": "x"}, (2.5, None, None)), ({"units": [{"bid_size": 3, "ask_size": 4.5}], "ts": 1}, (3.0, 4.5, 0.001))):
+            self.assertEqual(tuple(None if v != v else v for v in op.best_of(q)), want, q)
+        rec, tr = op.Recorder(self.dir), op.Trace(head())
+        line = rec.sample(tr, (tr.head["t"] + 5.004, 1.0, 2.0, 3.0, 4.0, 99.9, 100.0, 7.0, True), None, None)
+        self.assertEqual((line, "NaN" in json.dumps(line)), ([5.0, 99.9, 100.0, 1.0, 2.0, 3.0, 4.0, 0, None, None, None, None], False))
 
     # ---------------------------------------------------------------- 급등한 뒤 거르기
     def buys(self):
@@ -1385,7 +1488,7 @@ class World(unittest.TestCase):
         self.coin(M, self.UP, strong={31})
         self.coin("KRW-BBB", [(0, 50.0), (40, 50.0), (60, 48.0), (999, 48.0)], strong=set(range(31, 36)), size=1.8)
         seen = {}
-        for name, broken in (("그대로", ()), ("켤 때", ("__init__",)), ("돌 때", ("step", "close", "day_text")), ("디스크", ("disk",))):
+        for name, broken in (("그대로", ()), ("켤 때", ("__init__",)), ("돌 때", ("step", "close", "day_text")), ("잔량", ("remember",)), ("디스크", ("disk",))):
             self.td.cleanup()
             self.setUpAgain()
             patches = [mock.patch.object(op.Recorder, k, boom) for k in broken if k != "disk"]
