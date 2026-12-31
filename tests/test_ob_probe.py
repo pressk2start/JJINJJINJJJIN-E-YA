@@ -696,17 +696,19 @@ class Flow(unittest.TestCase):
         day = self.DAY + 86400
         rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",), stall=(20.0, -0.4)) for i in range(3)]
         ob.append_lines(self.out / oc.ROWS, rows)
-        with mock.patch.object(oc.Table.__init__, "__defaults__", (0.0, 1e18, False)), mock.patch.object(oc.Soon.__init__, "__defaults__", (0.0, 1e18, False)), mock.patch.object(oc.Before.__init__, "__defaults__", (0.0, 1e18, False)):      # 이 시험의 날은 2024년이다
+        with contextlib.ExitStack() as stack:                # 이 시험의 날은 2024년이다
+            for x in (oc.Table, oc.Soon, oc.Before, oc.Choice):
+                stack.enter_context(mock.patch.object(x.__init__, "__defaults__", (0.0, 1e18, False)))
             pr, self.now = self.probe(), day - pb.TELL_SEC - 5
             self.go(pr, 4)
             self.assertEqual((op.cause_lines(self.out, day + 3), (self.out / oc.TEXT).exists()), ([], False))
             self.go(pr, 5)
-            sums = oc.Before(day), oc.Table(day), oc.Soon(day)
+            sums = [x(day) for x in oc.PARTS]
             for r in rows:
                 for x in sums:
                     x.add(r)
             lines = [line for x in sums for line in x.lines()]
-            self.assertEqual((op.cause_lines(self.out, day + 3), [x.n for x in sums], [x[0] for x in lines]), (lines, [3, 3, 3], list("▶··▶··▶··")))
+            self.assertEqual((op.cause_lines(self.out, day + 3), [x.n for x in sums], [x[0] for x in lines]), (lines, [3] * 5, list("▶··▶·▶·▶··▶··")))
             ob.append_lines(self.out / oc.ROWS, [tc.one(9, t=self.DAY)])
             self.go(pr, 60)                                                                  # 하루에 한 번만 적는다
             self.assertEqual(op.cause_lines(self.out, day + 3), lines)
