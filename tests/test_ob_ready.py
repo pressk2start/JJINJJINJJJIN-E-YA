@@ -417,7 +417,7 @@ class Check(unittest.TestCase):
 
     def test_no_readable_quote_is_a_blocker(self):
         """제3세션 12/22 F: 모든 종목의 호가가 비어도 점검을 통과했다."""
-        for bid, ask in ((0.0, 0.0), (100.0, 0.0), (100.2, 100.1)):
+        for bid, ask in ((0.0, 0.0), (100.0, 0.0), (100.2, 100.1), (None, 100.1), (100.0, "x")):
             with self.subTest(bid=bid, ask=ask):
                 _, bad, info = self.run_check(bid=bid, ask=ask)
                 self.assertEqual(bad, ["호가를 읽은 종목이 하나도 없다"])

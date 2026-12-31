@@ -303,8 +303,7 @@ def check_trader(trader, params, markets, now, fetch=None, bot_pids=None):
         qs = (fetch or ob.fetch_quotes)(markets)
         wide, empty = [], []
         for m in markets:
-            u = (qs.get(m) or {}).get("units") or []
-            bb, ba = (float(u[0]["bid_price"]), float(u[0]["ask_price"])) if u else (0.0, 0.0)
+            bb, ba = ob.best_price((qs.get(m) or {}).get("units")) or (0.0, 0.0)
             if not 0 < bb < ba:
                 empty.append(m.split("-")[1])
                 continue

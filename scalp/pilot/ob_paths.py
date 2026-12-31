@@ -161,7 +161,7 @@ r"""ob_paths — 산 뒤 4시간을 통째로 남기고, 다르게 팔았으면 
        매수 1호가 잔량, 매도 1호가 잔량, 업비트가 적어 준 호가 시각]
                                  읽을 때마다(5초). 초는 산 때부터 센 것이라 사기 전은 −, 사기 30분 전부터 있다. 못 읽은 때는 줄이 없다.
                                  끝의 셋은 2026-12-31 밤에 만든 판부터다(제3세션: 적지 않고 지나간 잔량은 나중에 되살릴 수 없다). 그 앞의 줄은 아홉에서 끝나고, 다시 띄운 때에 걸친 것은 한
-                                 파일에 두 꼴이 섞여 있다. 잔량은 unit 과 상관없이 수량이고, 못 읽은 것은 null 이다. 시각도 산 때부터 센 초(셋째 자리까지)이고 업비트의 시계다. 그 호가가 마지막으로
+                                 파일에 두 꼴이 섞여 있다. 잔량은 unit 과 상관없이 수량이고, 못 읽었거나 말이 안 되는 값은 null 이다(best_of). 시각도 산 때부터 센 초(셋째 자리까지)이고 업비트의 시계다. 그 호가가 마지막으로
                                  바뀐 때로 보인다: 12/31 밤 17종목을 5초마다 아홉 번 읽으니 시각이 앞과 같은 60번은 호가도 모두 같았고, 조용한 종목은 몇 분 앞이기도 했다. 읽는 사이에 바뀌었으면 그 줄의
                                  초보다 조금 뒤다. 5초마다의 모습이라 그 사이에 나왔다 들어간 주문은 보이지 않는다: 이것으로 낸 주문 흐름 불균형(OFI)은 어림이고, 잔량으로 무게를 둔 가운데 값은 정식
                                  Microprice 가 아니다. 아직 어떤 셈도 이 셋을 읽지 않는다 — 무엇을 볼지는 보기 전에 정한다.
@@ -703,15 +703,12 @@ def back(s, ts, slack):
     return None
 
 
-def best_of(q):
-    """읽은 호가(ob_pilot.fetch_quotes 의 값 하나) → (매수 1호가 잔량, 매도 1호가 잔량, 업비트가 적어 준 호가 시각(초)). 못 읽은 것은 nan — 이 셋 때문에 나머지 기록까지 멈추지 않게 저마다 읽는다."""
-    u, out = (q.get("units") or [{}])[0], []
-    for v, unit in ((u.get("bid_size"), 1.0), (u.get("ask_size"), 1.0), (q.get("ts"), 1000.0)):
-        try:
-            out.append(float(v) / unit)
-        except (TypeError, ValueError):
-            out.append(float("nan"))
-    return tuple(out)
+def best_of(q, now):
+    """때 now 에 읽은 호가(ob_pilot.fetch_quotes 의 값 하나) → (매수 1호가 잔량, 매도 1호가 잔량, 업비트가 적어 준 호가 시각(초)).
+    못 읽은 것과 말이 안 되는 것(0 이하 · NaN · Infinity, 하루보다 오래됐거나 1분 넘게 뒤의 시각)은 nan. 이 셋 때문에 나머지 기록까지 멈추지 않게 저마다 읽는다."""
+    u = (q.get("units") or [{}])[0]
+    bid, ask, t = [ob.number(v) or math.nan for v in (u.get("bid_size"), u.get("ask_size"), q.get("ts"))]
+    return bid, ask, t / 1000 if now - 86400 <= t / 1000 <= now + 60 else math.nan
 
 
 def lower(s, now):
@@ -775,7 +772,7 @@ class Recorder(object):
         for m, s in lead.series.items():
             if s.t_last == now:
                 got = self.best.setdefault(m, array.array("d"))
-                got.extend((now,) + best_of(quotes.get(m) or {}))
+                got.extend((now,) + best_of(quotes.get(m) or {}, now))
                 while got[0] < now - lead.keep:
                     del got[:4]
 
