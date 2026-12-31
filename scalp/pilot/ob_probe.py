@@ -17,8 +17,10 @@
          업비트가 지난 체결을 며칠만 주므로 끝나면 곧 받아 둔다(사용자 12/27 "나중에 충분히 검토가 가능하게 다방면으로")
   까닭   체결을 다 받으면 곧바로, 떨어진 까닭까지 보고 손절했으면 얼마였을지를 셈해 둔다(ob_cause.py, 제3세션 12/30). 아침 글에 붙일 줄은 09:00 의 10분 앞에 적어 둔다.
          호가를 읽는 사이사이에 조금씩 나눠 한다(chore)
+  흐름   까닭에 이어, 흐름(체결 · 호가)이 꺾이고 돌아서는 것을 보고 사고팔았으면 얼마였을지도 셈해 둔다(ob_tide.py, 제3세션 12/31). 켤 때 이미 모아 둔 체결 가운데 아직 셈하지 않은 것(그 판이 오르기 앞에 산 것)도
+         할 일이 없는 틈에 1초에 0.05초씩만 셈한다(older) — 서버는 CPU 를 조금씩 모아 두었다 쓰는 가장 작은 것이라 몰아서 하지 않는다
 
-파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치), cause.jsonl · cause.txt(위의 까닭)
+파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치), cause.jsonl · tide.jsonl(위의 까닭 · 흐름), cause.txt(둘의 아침 글)
   python3 ob_probe.py            탐지(서비스 ob-probe)
   python3 ob_probe.py --report   모은 것의 요약
 종목의 방향이나 신호의 좋고 나쁨은 여기서 따지지 않는다. 집행 비용만 잰다.
@@ -42,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ob_cause as oc  # noqa: E402  (떨어진 까닭까지 보고 손절했으면. 셈만 한다)
 import ob_paths as op  # noqa: E402  (다르게 팔았으면 얼마였을지를 내는 셈. 읽기만 한다)
 import ob_pilot as ob  # noqa: E402  (공개 시세 읽기와 종목 목록만 쓴다)
+import ob_tide as ot  # noqa: E402  (흐름을 보고 사고팔았으면. 셈만 한다)
 
 FEE = 0.0005
 PRE_SEC, POST_SEC = 60, 120                     # 사기 전 · 판 뒤에 남기는 길이
@@ -416,6 +419,7 @@ class Probe(object):
         self.jobs, self.job, self.next_flow, done = deque(), None, 0.0, self.live / "paths" / "whatif.jsonl"      # 체결을 모을 것들, 지금 모으는 것
         self.jobs_at = max(0, done.stat().st_size - 2000000) if done.exists() else 0   # 여기부터 읽는다. 끝의 2MB 면 하루치가 넘는다
         self.chores, self.told = deque(), None                       # 조금씩 나눠 할 셈들(generator), 아침 글의 줄을 적어 둔 날
+        self.old, self.next_old = deque([self.older(sorted((self.out / "flow").glob("[0-9]*/*.json.gz")))]), 0.0      # 할 일이 없는 틈에 할 셈들, 다음에 할 때
 
     def follow(self, now):
         """지금 직전 조건에 맞아 곧 살 수 있는 종목(ob_pilot 이 1분마다 적는다)을 미리 읽어 둔다 — 사기 전 1분의 호가도 남기려고.
@@ -546,7 +550,7 @@ class Probe(object):
             j["full"] = got[-1]["timestamp"] / 1000.0 - j["t"] <= FLOW_FROM
         if j["full"] or got == [] or (got is None and self.gone) or j["pages"] >= FLOW_PAGES:      # gone = 거래가 끝난 종목
             self.job, path, bins = None, self.flow_file(j), [[k] + [round(v) for v in b] for k, b in sorted(j["bins"].items())]
-            self.chores.append(self.cause(j["id"], bins, j["full"]))
+            self.chores += [self.cause(j["id"], bins, j["full"]), self.tide(j["id"], bins, j["full"])]
             if shutil.disk_usage(self.out).free >= MIN_FREE_MB * 1e6:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with gzip.open(path, "wt", encoding="utf-8") as f:
@@ -559,21 +563,47 @@ class Probe(object):
                 ob.append_lines(self.out / oc.ROWS, [row])
             yield
 
+    def tide(self, oid, bins, full):
+        """흐름을 보고 사고팔았으면(ob_tide.py) → tide.jsonl 에 한 줄."""
+        for row in ot.walk(self.path(oid), ot.Tape(bins, full)):
+            if row:
+                ob.append_lines(self.out / ot.ROWS, [row])
+            yield
+
+    def older(self, files):
+        """켤 때 이미 모아 둔 체결(files) 가운데 흐름을 아직 셈하지 않은 것마다 셈을 하나씩 줄(old)에 넣는다. 켠 뒤에 받는 것은 flow 가 바로 셈한다."""
+        done = set()
+        for r in oc.each(self.out / ot.ROWS):
+            done.add(r and r["id"])
+            yield
+        self.old += [self.again(p) for p in files if p.name[:-len(".json.gz")] not in done]
+
+    def again(self, path):
+        """모아 둔 체결 하나(path)로 tide 를. 산 때가 op.START 앞이면 하지 않는다(그때는 적는 법이 달랐다)."""
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            x = json.load(f)
+        if x["t"] >= op.START:
+            yield from self.tide(x["id"], x["bins"], x["full"])
+
     def chore(self, now):
-        """나눠 할 셈을 op.SLICE 초어치만 더 한다 → 한 것이 있나. 한꺼번에 하면 그동안 1초마다의 호가를 놓친다."""
+        """나눠 할 셈을 조금 더 한다(work) → 한 것이 있나."""
         day = int(now // 86400) + 1
         if self.told != day and day * 86400 - now <= TELL_SEC:       # 곧 09:00 이다
             self.told = day
-            self.chores.append(oc.morning(self.out, day * 86400))
-        t, some = time.perf_counter(), bool(self.chores)
-        while self.chores and time.perf_counter() - t < op.SLICE:
+            self.chores += [oc.morning(self.out, day * 86400), ot.morning(self.out, day * 86400)]
+        return self.work(self.chores)
+
+    def work(self, todo):
+        """줄지어 있는 셈들을 op.SLICE 초어치만 더 한다 → 한 것이 있나. 한꺼번에 하면 그동안 1초마다의 호가를 놓친다."""
+        t, some = time.perf_counter(), bool(todo)
+        while todo and time.perf_counter() - t < op.SLICE:
             try:
-                next(self.chores[0])
+                next(todo[0])
             except StopIteration:
-                self.chores.popleft()
+                todo.popleft()
             except Exception as exc:                                 # 하나의 탈이 다른 것을 막지 않는다
-                self.chores.popleft()
-                print("[ob_probe] ✗ 떨어진 까닭을 셈하지 못함: %s %s" % (type(exc).__name__, exc), flush=True)
+                todo.popleft()
+                print("[ob_probe] ✗ 까닭 · 흐름을 셈하지 못함: %s %s" % (type(exc).__name__, exc), flush=True)
         return some
 
     # ---------------------------------------------------------------- 마무리
@@ -620,7 +650,7 @@ class Probe(object):
                     shutil.rmtree(d, ignore_errors=True)
 
     def step(self, now):
-        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다. 그럴 일이 없으면 나눠 할 셈을 조금 하고, 그것도 없으면 4시간 경로의 체결을 한 쪽 받는다."""
+        """한 바퀴: 호가를 읽을 때면 읽고, 끝난 매매 하나를 조금 진행한다. 그럴 일이 없으면 나눠 할 셈을 조금 하고, 그것도 없으면 4시간 경로의 체결을 한 쪽 받는다. 받을 것도 없으면 밀린 셈을 1초에 한 번."""
         if now < self.quiet_until:
             return
         if self.gone:                                                # 하나라도 없는 종목이 끼면 전부 못 읽는다 → 지금 있는 것만 남긴다
@@ -647,6 +677,9 @@ class Probe(object):
             except Exception as exc:
                 self.job, self.next_flow = None, now + 60
                 print("[ob_probe] ✗ 체결을 모으지 못함: %s %s" % (type(exc).__name__, exc), flush=True)
+            if self.job is None and now >= self.next_old:
+                self.next_old = now + 1.0
+                self.work(self.old)
 
 
 def main(argv=None):

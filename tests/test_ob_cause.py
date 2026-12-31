@@ -1264,7 +1264,7 @@ class Apart(unittest.TestCase):
     def test_the_trading_program_does_not_know_it(self):
         for name in ("ob_live.py", "ob_pilot.py", "ob_ready.py"):
             self.assertNotIn("ob_cause", self.text(name), name)
-        self.assertEqual([name for name in sorted(os.listdir(PILOT)) if name.endswith(".py") and re.search(r"(?:import|from) ob_cause", self.text(name))], ["ob_probe.py"])
+        self.assertEqual([name for name in sorted(os.listdir(PILOT)) if name.endswith(".py") and re.search(r"(?:import|from) ob_cause", self.text(name))], ["ob_probe.py", "ob_tide.py"])
         used = set(re.findall(r"^\s*(?:import|from) (\w+)", self.text("ob_cause.py"), re.M))
         self.assertEqual(used - {"argparse", "array", "bisect", "gzip", "json", "os", "sys", "time", "collections"}, {"ob_paths"})
         self.assertNotRegex(self.text("ob_cause.py"), r"urlopen|requests|http|Authorization|create_order|ob\.fetch")
