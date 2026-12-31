@@ -25,6 +25,7 @@ import ob_cause as oc  # noqa: E402
 import ob_live as ol  # noqa: E402
 import ob_paths as op  # noqa: E402
 import ob_pilot as ob  # noqa: E402
+import ob_tide as ot  # noqa: E402
 import test_ob_live as tl  # noqa: E402
 
 M = "KRW-AAA"
@@ -1616,7 +1617,8 @@ class World(unittest.TestCase):
         ob.append_lines(os.path.join(self.dir, "paths", "whatif.jsonl"), rows)
         ob.append_lines(os.path.join(self.dir, ol.LEDGER_NAME), sold)
         ob.append_lines(os.path.join(self.dir, "probe", "probe.jsonl"), [{"m": M, "t": self.T0 - 9000, "quick": {"net": 0.5, "slow": 0.4, "sec": 9.0, "why": "turn"}, "stops": {k: [9.0, -1.0, 8.0, -0.9] for k in op.STOPS}}])
-        sums = [x(self.T0 + 60) for x in oc.PARTS]
+        import test_ob_tide as tt                            # 저쪽이 이 파일을 부르므로 여기서 부른다
+        sums, tide = [x(self.T0 + 60) for x in oc.PARTS], []
         spans = ("10", "30", "60", "300")
         for i in range(3000):
             out = {k: [9.0 + 991.0 * (k == "base"), k if k == "stall" else "cause" if k != "base" else "stop", r.uniform(-1.4, -1.0) if k != "base" or i % 2 else 0.6] for k in oc.NEEDS}
@@ -1630,7 +1632,14 @@ class World(unittest.TestCase):
             row["out"]["stall"][0] = 15.0 + 9.0 * (i % 4 > 0)
             for x in sums:
                 x.add(row)
+            nets = {k: r.uniform(-1.4, -1.0) if r.random() < 0.9 else None for k in "abcd"}
+            tide.append(tt.one(i, base=(1000.0, "stop", r.choice((-1.13, 0.6))), strong=i % 2, mirror=i % 7, again=(-1.13,), turned=(int(i % 7 > 3), (-1.13, 0.4)), id="d%d" % i, full=i % 50 > 0,
+                               t=op.START + 600.0 * i if i % 3 == 0 and i < 1500 else ot.TIDE_FROM + 86400.0 * (i % 16) + i, **nets))
+            tide[-1]["out"].update(a60=[9.0, "flow", -1.21], a30=[9.0, "flow", -1.21])
         ob.save_json(os.path.join(self.dir, "probe", oc.TEXT), {"day": int((self.T0 + 60) // 86400), "lines": [line for x in sums for line in x.lines()]})
+        ob.append_lines(os.path.join(self.dir, "probe", ot.ROWS), tide)
+        for _ in ot.morning(os.path.join(self.dir, "probe"), self.T0 + 60):      # 탐지기가 까닭에 이어 흐름의 줄을 더 적는다
+            pass
         self.run_main(3)
         (at,) = [i for i, x in enumerate(self.said) if "지난 하루" in x]
         parts = [x for x in self.said[at:] if x[0] in "☀▶"]
@@ -1640,7 +1649,8 @@ class World(unittest.TestCase):
         for want in ["📊 실제로 끝난 3000건", "· 그 가운데 손절 −2%로 산 1500건: ", "· 본전에도 못 간 비율: 손절 −2%로 산 것 ", "▶ 사는 조건을 더하면", "으뜸 '앞의 셋 다': 맞는 것이", "▶ 번 것을 지키면", "· 지금의 법으로 +0.5% 넘게 갔다가 잃고 끝난 것 ", "으뜸 '거기에, +1%부터는", "▶ 손실 쪽에서도 꺾임을 보면", "· 같은 신호를 앞의 법으로 팔았으면 하루에: 단계별",
                      "으뜸 '상승 실패 감지'", "▶ 손절 폭마다: ", " | 하루 ", "으뜸 '−1% + 본전 지키기'", "📈", "📒", "들고 있는 것을 5초 대신", "5초 → 1초", "화살표는",
                      "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것", "▶ 사기 직전의 모습: ", "힘 표시(매수벽 버팀 · ", "으뜸 '셋 이상이면 산다': ", "▶ 떨어진 까닭까지 보고 손절하면", "으뜸 '표시 셋 이상이면 판다'", "▶ 산 직후부터 보면: ", "· 15초까지 못 오른 것 ", "표시가 셋이면 판다'(−0.5%를 안 기다림): 먼저 판 ",
-                     " | 12/31 12시부터 내려앉은 때에 이미 셋 ", " | 15초에 이미 셋 ", " | 한 번도 못 오르고 ", "▶ 호가 차이 0.2% 안과 5분 저점 유지를 함께 보면: ", "으뜸 '호가 차이가 맞을 때 저점도 맞으면': 깨진 것보다 ", "▶ 지정가로 샀으면(", "으뜸 '지정가로 산 것 − 모두 바로 산 것': 한 번에 "] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
+                     " | 12/31 12시부터 내려앉은 때에 이미 셋 ", " | 15초에 이미 셋 ", " | 한 번도 못 오르고 ", "▶ 호가 차이 0.2% 안과 5분 저점 유지를 함께 보면: ", "으뜸 '호가 차이가 맞을 때 저점도 맞으면': 깨진 것보다 ", "▶ 지정가로 샀으면(", "으뜸 '지정가로 산 것 − 모두 바로 산 것': 한 번에 ",
+                     "▶ 흐름(체결 · 호가)을 보고 사고팔면: ", "으뜸 'A 꺾이면 먼저 팔기': 먼저 판 ", "으뜸 '흐름이 돌아선 분에만 사기': 한 번에 ", "· (참고) 12/28 9시 ~ 01/01 9시의 "] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
                          "· %s: " % op.RULES[k][0] for k in op.TELL] + ["· %s: 모두" % x for x in op.STOPS.values()] + ["· %s: 하루" % x for x in tuple(op.FALL.values()) + tuple(op.KEEP.values())] + ["· %s: " % x[0] for x in op.BUYS.values() if x[1]] + [" %s: " % x[0] for x in op.BUYS.values()] + ["· " + x[0] for x in op.SIDES if x[5]]:
             self.assertIn(want, text)
 

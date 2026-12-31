@@ -23,7 +23,9 @@ import ob_cause as oc  # noqa: E402
 import ob_paths as op  # noqa: E402
 import ob_pilot as ob  # noqa: E402
 import ob_probe as pb  # noqa: E402
+import ob_tide as ot  # noqa: E402
 import test_ob_cause as tc  # noqa: E402
+import test_ob_tide as tt  # noqa: E402
 from test_ob_live import PARAMS, SC, FakeEx, ol, quotes  # noqa: E402
 
 M = "KRW-AAA"
@@ -614,7 +616,7 @@ class Flow(unittest.TestCase):
         self.go(pr, 5)
         self.assertGreater(len(self.urls), 0)
 
-    # ---------------------------------------------------------------- 떨어진 까닭까지 보고 손절했으면(ob_cause.py)
+    # ---------------------------------------------------------------- 떨어진 까닭까지 보고 손절했으면(ob_cause.py) · 흐름을 보고 사고팔았으면(ob_tide.py)
     def path_of(self, i, seed, **more):
         """ob_paths 가 눌러 담아 둔 4시간 → 그 줄들."""
         s = tc.story(random.Random(seed))
@@ -626,8 +628,15 @@ class Flow(unittest.TestCase):
         return lines
 
     def causes(self):
-        path = self.out / oc.ROWS
+        return self.rows(oc.ROWS)
+
+    def rows(self, name):
+        path = self.out / name
         return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def tide(self, lines, i, full=True):
+        """그 신호의 줄들과 모아 둔 체결로 한 번에 셈한 것(ob_tide)."""
+        return [r for r in ot.walk(lines, ot.Tape(self.got(i)["bins"], full)) if r][-1]
 
     def test_the_cause_is_worked_out_from_the_kept_book_and_the_trades(self):
         lines = {i: self.path_of(i, seed) for i, seed in (("b1", 3), ("b2", 4))}
@@ -637,8 +646,9 @@ class Flow(unittest.TestCase):
         self.assertEqual(sorted(p.name[:-8] for p in self.out.rglob("flow/*/*")), sorted(["b1", "late", "없는 것", "b2"]))
         self.assertEqual(self.causes(), [tc.last(lines[i], oc.Flow(self.got(i)["bins"], True)) for i in ("b1", "b2")])      # 거른 신호와, 4시간을 적어 둔 것이 없는 신호에는 없다
         self.assertEqual([(r["id"], r["flow"]) for r in self.causes()], [("b1", 1), ("b2", 1)])
+        self.assertEqual(self.rows(ot.ROWS), [self.tide(lines[i], i) for i in ("b1", "b2")])
         self.go(self.probe(), 60)                                                            # 다시 띄워도 또 적지 않는다
-        self.assertEqual(len(self.causes()), 2)
+        self.assertEqual((len(self.causes()), len(self.rows(ot.ROWS))), (2, 2))
 
     def test_it_is_done_in_small_pieces_between_the_quotes(self):
         self.path_of("b1", 3)
@@ -653,10 +663,59 @@ class Flow(unittest.TestCase):
         with mock.patch.object(pb.Probe, "chore", chore), mock.patch.object(pb.time, "perf_counter", lambda: next(clock)):      # 볼 때마다 0.01초가 간 셈: 한 번에 네 조각쯤
             self.go(pr, 60)
         busy = [now for now, had, _n in seen if had]
-        self.assertGreater(len(busy), 20)
+        self.assertGreater(len(busy), 40)
         self.assertEqual({b[2] - a[2] for a, b in zip(seen, seen[1:]) if a[1]}, {0})          # 셈하는 동안에는 체결을 더 받지 않는다(다음 것의 체결이 남아 있어도)
-        self.assertEqual(len(self.causes()), 2)
+        self.assertEqual((len(self.causes()), len(self.rows(ot.ROWS))), (2, 2))
         self.assertGreater(pr.next_book, self.now - 5)                                       # 호가는 이어서 읽는다
+
+    def kept(self, i, seed, t=None, full=True):
+        """앞의 판이 이미 모아 둔 체결과 4시간 → 그 줄들."""
+        lines, day = self.path_of(i, seed), self.out / "flow" / "20241003"
+        day.mkdir(parents=True, exist_ok=True)
+        with gzip.open(day / (i + ".json.gz"), "wt", encoding="utf-8") as f:
+            json.dump({"id": i, "m": M, "t": self.t0 if t is None else t, "full": full, "bin_sec": 5, "bins": [[k, 100, 50 * (k % 7), 1, 1, 0, 0] for k in range(-360, 2880)]}, f)
+        return lines
+
+    def test_what_was_kept_before_is_worked_out_slowly(self):
+        """이 셈이 생기기 앞에 모아 둔 것: 할 일이 없는 틈에 1초에 한 번씩만. 이미 적힌 것 · 거른 것 · START 앞에 산 것은 하지 않는다."""
+        with mock.patch.object(op, "START", self.t0 - 100.0):
+            lines = {i: self.kept(i, seed, full=i != "k3") for i, seed in (("k1", 3), ("k2", 4), ("k3", 5), ("done", 6))}
+            self.kept("앞", 7, t=self.t0 - 101.0)
+            (self.out / "flow" / "20241003" / "깨진 것.json.gz").write_bytes(b"x")
+            ob.append_lines(self.out / ot.ROWS, [{"id": "done", "t": self.t0}, {"odd": 1}])
+            pr, clock, seen, did = self.probe(), iter(0.01 * i for i in range(10 ** 7)), [], pb.Probe.work
+
+            def work(me, todo):
+                seen.append((self.now, todo is me.old, len(todo)))
+                return did(me, todo)
+            with mock.patch.object(pb.Probe, "work", work), mock.patch.object(pb.time, "perf_counter", lambda: next(clock)), mock.patch("builtins.print") as said:      # 볼 때마다 0.01초가 간 셈
+                self.go(pr, 100)
+            slow = [now for now, old, n in seen if old and n]
+            self.assertEqual({round(b - a, 2) for a, b in zip(slow, slow[1:])}, {1.0})
+            self.assertGreater(len(slow), 30)
+            self.assertEqual(self.rows(ot.ROWS)[2:], [self.tide(lines[i], i, i != "k3") for i in ("k1", "k2", "k3")])
+            self.assertEqual((len(pr.old), self.causes(), self.urls), (0, [], []))
+            self.assertEqual(sum("까닭 · 흐름을 셈하지 못함" in str(c) for c in said.call_args_list), 1)      # 깨진 것 하나. 나머지는 이어서 한다
+            with mock.patch("builtins.print"):
+                self.go(self.probe(), 20)                                                    # 다시 띄워도 또 적지 않는다
+            self.assertEqual(len(self.rows(ot.ROWS)), 5)
+
+    def test_what_is_new_comes_before_what_was_kept(self):
+        with mock.patch.object(op, "START", self.t0 - 100.0):
+            for i, seed in (("k1", 3), ("k2", 4)):
+                self.kept(i, seed)
+            self.path_of("new", 5)
+            self.followed("new")
+            clock, did, busy = iter(0.01 * i for i in range(10 ** 7)), pb.Probe.work, []
+
+            def work(me, todo):
+                busy.append((todo is me.old, me.job is not None))
+                return did(me, todo)
+            with mock.patch.object(pb.Probe, "work", work), mock.patch.object(pb.time, "perf_counter", lambda: next(clock)):
+                self.go(self.probe(), 100)
+        self.assertNotIn((True, True), busy)                                                 # 체결을 받는 동안에는 밀린 것을 하지 않는다
+        self.assertEqual([r["id"] for r in self.rows(ot.ROWS)], ["new", "k1", "k2"])         # 켠 뒤에 받은 것을 밀린 것으로 또 셈하지 않는다
+        self.assertEqual([r["id"] for r in self.causes()], ["new"])
 
     def test_one_failure_does_not_stop_the_others(self):
         self.path_of("b1", 3)
@@ -665,8 +724,8 @@ class Flow(unittest.TestCase):
         walk = oc.walk
         with mock.patch.object(oc, "walk", lambda lines, flow: iter([None, 1 / 0]) if '"b1"' in lines[0] else walk(lines, flow)), mock.patch("builtins.print") as said:
             self.go(self.probe(), 60)
-        self.assertEqual([r["id"] for r in self.causes()], ["b2"])
-        self.assertEqual(sum("떨어진 까닭을 셈하지 못함: ZeroDivisionError" in str(c) for c in said.call_args_list), 1)
+        self.assertEqual(([r["id"] for r in self.causes()], [r["id"] for r in self.rows(ot.ROWS)]), (["b2"], ["b1", "b2"]))
+        self.assertEqual(sum("까닭 · 흐름을 셈하지 못함: ZeroDivisionError" in str(c) for c in said.call_args_list), 1)
         pr, did = self.probe(), []
         pr.chores.extend(((1 / 0 for _ in range(1)), (did.append(1) for _ in range(1))))     # 둘이 함께 밀려 있어도
         with mock.patch("builtins.print"):
@@ -690,13 +749,15 @@ class Flow(unittest.TestCase):
             self.go(self.probe(), 10)
         self.assertFalse(self.got("b1")["full"])
         self.assertEqual(self.causes(), [tc.last(lines, oc.Flow(self.got("b1")["bins"], False))])
-        self.assertEqual(self.causes()[0]["flow"], 0)
+        self.assertEqual((self.causes()[0]["flow"], self.rows(ot.ROWS)), (0, [self.tide(lines, "b1", False)]))
 
     def test_the_morning_lines_are_written_just_before_nine(self):
         day = self.DAY + 86400
         rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",), stall=(20.0, -0.4)) for i in range(3)]
         ob.append_lines(self.out / oc.ROWS, rows)
+        ob.append_lines(self.out / ot.ROWS, [tt.one(i, t=self.DAY + 600.0 * i, a=0.1) for i in range(2)])
         with contextlib.ExitStack() as stack:                # 이 시험의 날은 2024년이다
+            stack.enter_context(mock.patch.object(op, "START", self.DAY))
             for x in (oc.Table, oc.Soon, oc.Before, oc.Choice):
                 stack.enter_context(mock.patch.object(x.__init__, "__defaults__", (0.0, 1e18, False)))
             pr, self.now = self.probe(), day - pb.TELL_SEC - 5
@@ -708,7 +769,11 @@ class Flow(unittest.TestCase):
                 for x in sums:
                     x.add(r)
             lines = [line for x in sums for line in x.lines()]
-            self.assertEqual((op.cause_lines(self.out, day + 3), [x.n for x in sums], [x[0] for x in lines]), (lines, [3] * 5, list("▶··▶·▶·▶··▶··")))
+            self.assertEqual(([x.n for x in sums], [x[0] for x in lines]), ([3] * 5, list("▶··▶·▶·▶··▶··")))
+            more = op.cause_lines(self.out, day + 3)[len(lines):]                            # 그 뒤에 흐름 쪽의 줄이 이어진다
+            self.assertEqual(([x[0] for x in more], "(참고 — 규칙을 정하기 앞의 것을 되짚은 것) 흐름(체결 · 호가)을 보고 사고팔면" in more[0], "신호 2번" in more[0]), (list("▶···"), True, True))
+            lines += more
+            self.assertEqual(op.cause_lines(self.out, day + 3), lines)
             ob.append_lines(self.out / oc.ROWS, [tc.one(9, t=self.DAY)])
             self.go(pr, 60)                                                                  # 하루에 한 번만 적는다
             self.assertEqual(op.cause_lines(self.out, day + 3), lines)
