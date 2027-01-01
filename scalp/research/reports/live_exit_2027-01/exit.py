@@ -92,6 +92,18 @@ def net(px, entry):
     return 100.0 * (px * (1 - FEE) / (entry * (1 + FEE)) - 1)
 
 
+AFTER = (5, 30, 60, 300)                                     # 판 뒤 몇 초
+
+
+def drift(p, k):
+    """판 때의 (1호가 가운데가 산 때보다 몇 %, 매수 1호가가 산 값보다 몇 %)와 판 뒤 매수 1호가가 움직인 %(산 값에 댄 것)."""
+    a, e, out = p.a, p.head["entry"], [100.0 * ((p.a[k, 1] + p.a[k, 2]) / (p.head["bb"] + p.head["ba"]) - 1), 100.0 * (p.a[k, 1] / p.head["entry"] - 1)]
+    for d in AFTER:
+        j = int(np.searchsorted(a[:, 0], a[k, 0] + d - 1.5))
+        out.append(100.0 * (a[j, 1] - a[k, 1]) / e if j < len(a) and a[j, 0] - a[k, 0] - d < GAP else None)
+    return out
+
+
 def one(job):
     path, (sec, why, was) = job
     p = Path(path)
@@ -108,7 +120,7 @@ def one(job):
             for turn in (False, True):
                 x = ahead(p, h["entry"], (sec, why, was), goal, touch, turn)
                 out["tp", goal, touch, turn] = (x - was, x > 0)
-    return h["m"], h["t"], h["kind"] == "buy", why, was, None if k is None else net(p.a[k, 1], h["entry"]), out
+    return h["m"], h["t"], h["kind"] == "buy", why, was, None if k is None else net(p.a[k, 1], h["entry"]), out, None if k is None else drift(p, k)
 
 
 def table(rows, key, ok=lambda r: True):
@@ -129,8 +141,18 @@ def main(folder, work):
     print("신호 %d번 · 판 줄을 찾은 것 %d · 지금 법의 결과와 다른 것 %d" % (len(rows), len(off), sum(x > 2e-3 for x in off)))
     print("으뜸  팔기 맨 앞 60초: " + table(rows, ("sell", "front", 60)))
     print("둘째  사기 맨 앞 60초: " + table(rows, ("buy", "front", 60)))
+    for name, why in (("손절", "stop"), ("꺾임", "turn")):
+        use = [r for r in rows if r[3] == why and r[7]]
+        t, coin, x = np.array([r[1] for r in use]), np.unique([r[0] for r in use], return_inverse=True)[1], np.array([[np.nan if v is None else v for v in r[7]] for r in use])
+        after = []
+        for c, d in enumerate(AFTER):
+            ok = np.isfinite(x[:, c + 2])
+            after.append("%d초 %+.3f(±%.3f)" % ((d,) + tuple(v * m for v, m in zip(mi.level(x[ok, c + 2], t[ok], coin[ok]), (1, 2)))))
+        print("  %s %d번: 판 때 1호가 가운데 %+.3f%% · 매수 1호가 %+.3f%% | 그 뒤 매수 1호가가 움직인 %%p: %s" % (name, len(use), x[:, 0].mean(), x[:, 1].mean(), " · ".join(after)))
     for name, ok in (("손절", lambda r: r[3] == "stop"), ("꺾임", lambda r: r[3] == "turn"), ("실제로 산 것", lambda r: r[2])):
         print("  팔기 맨 앞 60초 · %s: %s" % (name, table(rows, ("sell", "front", 60), ok)))
+        worse = np.array([r[6]["sell", "front", 60][0] for r in rows if r[6]["sell", "front", 60] is not None and ok(r)])
+        print("    기다리다 더 나빠진 꼬리: 스무 번에 한 번 %+.2f%%p 밑 · 가장 나쁜 것 %+.2f%%p" % (np.percentile(worse, 5), worse.min()))
     print("셋째  사자마자 +1% 에 걸어 두기 · 뚫려야 · 꺾임 없이(체결 = 이김): " + table(rows, ("tp", 1.0, False, False)))
     for turn in (False, True):
         for touch in (False, True):
