@@ -68,3 +68,29 @@ def test_another_coin_with_the_same_name_is_left_out():
 def test_fill_carries_the_last_price_and_keeps_gaps_before_the_first():
     px, won = prem.fill(np.array([120.0, 300.0]), np.array([5.0, 7.0]), np.array([10.0, 20.0]), 0, 60, 7)
     assert np.isnan(px[:2]).all() and px[2:].tolist() == [5.0, 5.0, 5.0, 7.0, 7.0] and won.tolist() == [0, 0, 10.0, 0, 0, 20.0, 0]
+
+
+def test_follow_buys_at_the_next_ask_and_sells_when_the_gap_closes():
+    t = np.arange(8) * 5.0
+    far, usual = np.full(8, 1000.0), np.zeros(8)
+    bid = np.array([999, 989, 990, 990, 996, 1000, 1001, 1001.0])
+    ask = np.array([1000, 993, 994, 994, 997, 1001, 1002, 1002.0])      # 둘째 읽기에 0.7% 싸다 → 셋째 읽기의 994 에 산다
+    got = prem.follow(t, bid, ask, far, usual, 0.5)
+    assert len(got) == 1 and got[0][0] == 10.0 and got[0][2] == "돌아옴" and got[0][3] == 15.0
+    assert got[0][1] == pytest.approx(100 * (1000 * 0.9995 / (994 * 1.0005) - 1))
+    assert got[0][4] == pytest.approx(0.6) and got[0][5] == 0.0
+    assert prem.follow(t, bid, ask, far, usual, 1.0) == []
+
+
+def test_follow_stops_times_out_and_drops_broken_records():
+    far, usual = np.full(9, 1000.0), np.zeros(9)
+    ask = np.full(9, 990.0)
+    t = np.arange(9) * 5.0
+    bid = np.array([989, 989, 989, 980.1, 980, 980, 980, 980, 980.0])
+    got = prem.follow(t, bid, ask, far, usual, 0.5)
+    assert got[0][2] == "손절" and got[0][0] == 5.0 and got[0][3] == 10.0
+    long = np.array([0, 5, 10, 60, 110, 160, 1800, 1850, 1900.0])
+    assert prem.follow(long, np.full(9, 989.0), ask, far, usual, 0.5) == []      # 든 채로 끊겼다: 뺀다
+    steady = np.arange(400) * 5.0
+    got = prem.follow(steady, np.full(400, 989.0), np.full(400, 990.0), np.full(400, 1000.0), np.zeros(400), 0.5)
+    assert got[0][2] == "30분" and got[0][3] == 1800.0

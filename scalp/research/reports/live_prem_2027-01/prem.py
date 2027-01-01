@@ -5,6 +5,7 @@
   python3 prem.py look <되살린 기록> <작업> <rows.npz> [stops 작업]    으뜸 · 받침 1 · 참고. rows.npz = live_minute 의 minute.py rows 가 낸 것
   python3 prem.py money <되살린 기록> <작업> <stops 작업> [씨앗 수]    웃돈이 0 이하인 분에만 사면 ↔ 지금 ↔ 아무 분
   python3 prem.py month <받은 시세/month>                      받침 2: 12월의 공개 1분봉
+  python3 prem.py chase <되살린 기록> <작업>                   둘째 물음: 크게 벌어진 순간만 사면
 """
 import glob
 import gzip
@@ -307,6 +308,72 @@ def money(folder, work, stops_work, seeds=20):
             print("%s: %s" % ("웃돈 0 이하인 분에만" if seed is None else "아무 분(씨앗 %d)" % seed, " | ".join("자리 %d %s" % (n, hold.line(rows, "up", n)[0]) for n in (3, 2))), flush=True)
 
 
+# ---------------------------------------------------------------- 둘째 물음: 크게 벌어진 순간
+GAPS, STOP, HOLD, NEXT, CUT = (0.5, 0.3, 1.0), 0.01, 1800.0, 15.0, 60.0      # 벌어짐(첫째가 으뜸) · 손절 · 30분 · 다음 읽기는 이 안에 · 이보다 끊기면 뺀다
+
+
+def follow(t, bid, ask, far, usual, gap):
+    """한 종목의 읽기들을 차례로: 벌어짐이 gap 이상이면 그다음 읽기에 산다 → [(산 때, 순이익 %, 까닭, 든 초, 살 때 남은 벌어짐, 그동안 바이낸스의 변화 %), …]. far = 바이낸스 값(원), usual = 평소 웃돈(%)."""
+    dear = 100.0 * (ask / far - 1)
+    hit, got, i, n = np.flatnonzero(usual - dear >= gap), [], 0, len(t)
+    while True:
+        k = np.searchsorted(hit, i)
+        if k >= len(hit) or hit[k] + 1 >= n:
+            return got
+        b = hit[k] + 1
+        if t[b] - t[b - 1] > NEXT:
+            i = b
+            continue
+        j, why = b + 1, None
+        while j < n and t[j] - t[j - 1] <= CUT:
+            if bid[j] <= ask[b] * (1 - STOP) * (1 + 1e-9):
+                why = "손절"
+            elif 100.0 * (bid[j] / far[j] - 1) >= usual[j]:
+                why = "돌아옴"
+            elif t[j] - t[b] >= HOLD:
+                why = "30분"
+            if why:
+                got.append((t[b], 100.0 * (bid[j] * (1 - op.FEE) / (ask[b] * (1 + op.FEE)) - 1), why, t[j] - t[b], usual[b] - dear[b], 100.0 * (far[j] / far[b] - 1)))
+                break
+            j += 1
+        i = j
+
+
+def chase(folder, work):
+    P = prices(work)
+    with Pool(4) as pool:
+        told = pool.map(quotes, files(folder), 8)
+    by, rows = {}, {g: [] for g in GAPS}
+    for h, a in told:
+        if P.has(h["m"].split("-", 1)[1]):
+            by.setdefault(h["m"].split("-", 1)[1], []).append(np.column_stack([h["t"] + a[:, 0], a[:, 1:]]))
+    seen = 0
+    for n, (c, parts) in enumerate(sorted(by.items())):
+        a = np.concatenate(parts)
+        a = a[np.argsort(a[:, 0], kind="stable")]
+        a = a[np.concatenate([[True], np.diff(a[:, 0]) > 2.0]) & (a[:, 0] < END)]      # 겹쳐 적힌 같은 읽기는 한 번만 · 시세를 받은 데까지
+        far = np.array([P.abroad(c, t) for t in a[:, 0]]) * P.usd[(a[:, 0] // 60).astype(int) - 1 - BASE // 60]
+        m = (a[:, 0] // 60).astype(int)
+        day = {k: P.past(c, 60.0 * k)[0] for k in np.unique(m)}
+        usual = np.array([day[k] for k in m])
+        seen += np.isfinite(far * usual).sum()
+        for g in GAPS:
+            rows[g] += [x + (n,) for x in follow(a[:, 0], a[:, 1], a[:, 2], far, usual, g)]
+    print("읽기 %d번(종목 %d)" % (seen, len(by)))
+    for g in GAPS:
+        r = rows[g]
+        t, y, left, moved, who = (np.array([x[i] for x in r], float) for i in (0, 1, 4, 5, 6))
+        if len(r) < 2:
+            print("  벌어짐 %.1f%% 이상: %d번뿐" % (g, len(r)))
+            continue
+        parts = " · ".join("%s %+.3f%%(%d번)" % (w, y[e].mean(), e.sum()) for w, e in (("앞", t < SPLIT), ("뒤", t >= SPLIT)) if e.any())
+        why = " · ".join("%s %d번 %+.2f%%" % (w, len(v), np.mean(v)) for w, v in ((w, [x[1] for x in r if x[2] == w]) for w in ("돌아옴", "손절", "30분")) if v)
+        v = mi.level(y, t, who.astype(int))
+        print("%s벌어짐 %.1f%% 이상: %d번 · 종목 %d · 한 번 %+.3f%%(±%.3f) · 이김 %.0f%% · 가운데값 %.0f초 | %s | %s" % ("으뜸  " if g == GAPS[0] else "참고  ", g, len(r), len(set(who)), v[0], 2 * v[1], 100 * (y > 0).mean(), np.median([x[3] for x in r]), parts, why))
+        back = np.array([x[2] == "돌아옴" for x in r])
+        print("      돌아와서 판 것: 살 때 남은 벌어짐 %.2f%% · 그동안 바이낸스 %+.2f%%" % (left[back].mean(), moved[back].mean()))
+
+
 # ---------------------------------------------------------------- 받침 2: 12월
 def rolled(x, n, how):
     """칸마다 직전 n 칸(제 칸까지)의 최고 · 최저."""
@@ -368,4 +435,4 @@ def month(folder):
 
 
 if __name__ == "__main__":
-    {"load": load, "look": look, "money": money, "month": month}[sys.argv[1]](*sys.argv[2:])
+    {"load": load, "look": look, "money": money, "month": month, "chase": chase}[sys.argv[1]](*sys.argv[2:])
