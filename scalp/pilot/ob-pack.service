@@ -1,0 +1,17 @@
+[Unit]
+Description=send the live pilot's own records to the owner's Telegram (no orders)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/ob_pilot
+Environment=OB_PILOT_STATE_DIR=/home/ubuntu/ob_pilot_state
+Environment=OB_PROBE_DIR=/home/ubuntu/ob_probe_state
+Environment=OB_PACK_DIR=/home/ubuntu/ob_pack_state
+ExecStart=/usr/bin/python3 /home/ubuntu/ob_pilot/scalp/pilot/ob_pack.py
+ReadOnlyPaths=/home/ubuntu/ob_pilot_state /home/ubuntu/ob_probe_state
+Nice=19
+CPUQuota=20%
+MemoryMax=150M
+TimeoutStartSec=7200

@@ -766,12 +766,12 @@ class Flow(unittest.TestCase):
 
     def test_the_morning_lines_are_written_just_before_nine(self):
         day = self.DAY + 86400
-        rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",), stall=(20.0, -0.4)) for i in range(3)]
+        rows = [tc.one(i, t=self.DAY + 600.0 * i, cut=-0.7, signs=("bid",), stall=(20.0, -0.4), turn=[1, []]) for i in range(3)]
         ob.append_lines(self.out / oc.ROWS, rows)
         ob.append_lines(self.out / ot.ROWS, [tt.one(i, t=self.DAY + 600.0 * i, a=0.1) for i in range(2)])
         with contextlib.ExitStack() as stack:                # 이 시험의 날은 2024년이다
             stack.enter_context(mock.patch.object(op, "START", self.DAY))
-            for x in (oc.Table, oc.Soon, oc.Before, oc.Choice):
+            for x in (oc.Table, oc.Soon, oc.Before, oc.Choice, oc.Clue):
                 stack.enter_context(mock.patch.object(x.__init__, "__defaults__", (0.0, 1e18, False)))
             pr, self.now = self.probe(), day - pb.TELL_SEC - 5
             self.go(pr, 4)
@@ -782,7 +782,7 @@ class Flow(unittest.TestCase):
                 for x in sums:
                     x.add(r)
             lines = [line for x in sums for line in x.lines()]
-            self.assertEqual(([x.n for x in sums], [x[0] for x in lines]), ([3] * 5, list("▶··▶·▶·▶··▶··")))
+            self.assertEqual(([x.n for x in sums], [x[0] for x in lines]), ([3] * 6, list("▶··▶··▶·▶·▶··▶··")))
             more = op.cause_lines(self.out, day + 3)[len(lines):]                            # 그 뒤에 흐름 쪽의 줄이 이어진다
             self.assertEqual(([x[0] for x in more], "(참고 — 규칙을 정하기 앞의 것을 되짚은 것) 흐름(체결 · 호가)을 보고 사고팔면" in more[0], "신호 2번" in more[0]), (list("▶···"), True, True))
             lines += more

@@ -1136,6 +1136,73 @@ class Broken(unittest.TestCase):
                 ev, _ = p.on_poll(t + 10, {"KRW-AAA": quote(90.0, 91.0, acc=5000.0)})
                 self.assertEqual([(e["ev"], e["why"]) for e in ev], [] if key.endswith("size") else [("exit", "stop")])      # 1호가를 못 읽었으면 읽히는 대로
 
+    def test_a_trade_time_far_ahead_is_not_believed(self):
+        """마지막 체결 시각이 앞날로 온다(제3세션 1/1). 아주 크면 날짜를 못 내어 같은 읽기의 뒤쪽 종목까지 멈췄고, 내일이면 그날 합을 통째로 더한 뒤 진짜 값을 모두 '옛 응답' 으로 버려 다시 띄울 때까지 사지 못했다."""
+        for far, believed in ((ob.FUTURE_SEC, True), (ob.FUTURE_SEC + 1, False), (86400.0, False), (1e12, False), (1e15, False), (1e300, False)):
+            with self.subTest(far=far):
+                p = ob.Pilot(dict(PARAMS), {m: MC for m in self.MS}, self.MS, style="taker")
+                t = warm(p, self.MS)
+                qs, mine = signal_quotes(self.MS, t), lambda: list(p.series["KRW-BBB"].rows())[-1][7:]
+                qs["KRW-BBB"]["trade_ts"] = t + far
+                ev, _ = p.on_poll(t, qs)
+                self.assertEqual([(e["ev"], e["m"]) for e in ev], [("entry", m) for m in self.MS if believed or m != "KRW-BBB"])
+                self.assertEqual((p.broken, p.series["KRW-BBB"].t_last, mine()), ([], t, (5000.0, True) if believed else (0.0, False)))      # 호가는 받고, 거래대금만 못 읽은 것이다
+                for i in range(1, 25):                                                                      # 다음 읽기부터 제대로 온다
+                    ev, _ = p.on_poll(t + 5 * i, {m: dict(quote(100.0, 101.0, 20.0 + 20 * (i == 24), 5.0, acc=5000.0 + 100 * i), trade_ts=t + 5 * i - 1) for m in self.MS})
+                    self.assertEqual(mine(), (5000.0 + 100 * i, True))
+                self.assertEqual([(e["ev"], e["m"]) for e in ev], [] if believed else [("entry", "KRW-BBB")])      # 2분 뒤의 새 신호에는 산다(1분 뒤에는 견줄 1분 전 값이 그 못 읽은 것이라 넘긴다)
+
+    def missing(self, p, t, back=5, key="bid_size", lit=True, bad=True, **px):
+        """t 에서 판단한다. 바로 앞(back 초)의 읽기까지 셋 다 1분에 매수 잔량이 두 배, 매도 잔량이 절반이 되어 신호의 모습이고(lit 가 아니면 BBB 는 그대로다), 판단하는 읽기에서는 BBB 의 잔량 하나가 빠졌다(bad)."""
+        def read(s, k, m):
+            k = k if lit or m != "KRW-BBB" else 0
+            return quote(100.0, 101.0, 10.0 * 2 ** k, 10.0 / 2 ** k, acc=100.0 * s)
+        k = int(t // 60)
+        for s in [x for x in range(int(t) - 55, int(t) - back, 5)] + [t - back]:
+            p.on_poll(float(s), {m: read(s, k - (s < t - back), m) for m in self.MS})
+        qs = {m: read(t, k, m) for m in self.MS}
+        if bad:
+            qs["KRW-BBB"]["units"] = broken(qs["KRW-BBB"]["units"], key, None, 14)
+        return p.on_poll(float(t), qs)
+
+    def test_a_signal_seen_only_in_the_sample_before_is_not_new_strength(self):
+        """판단하는 읽기에서 잔량이 빠졌다. 앞 표본이 신호의 모습이어도 '힘이 붙어 있다' 를 새로 적지 않는다(제3세션 1/1: 새로 적는 바람에 꺾임 매도가 미뤄졌다)."""
+        others = ["KRW-AAA", "KRW-CCC"]
+        for back in (1, 3, 8):
+            for key in ("bid_size", "ask_size"):
+                with self.subTest(back=back, key=key):
+                    p = ob.Pilot(dict(PARAMS), {m: MC for m in self.MS}, self.MS, style="taker")
+                    warm(p, self.MS)
+                    p.on_poll(60.0, {m: quote(100.0, 101.0, acc=0.0) for m in self.MS})
+                    self.missing(p, 120, back, key)
+                    self.assertEqual((p.broken, p.decided, p.series["KRW-BBB"].t_last, [m for m, _ in p.last_cands]), (["KRW-BBB"], True, 120 - back, others))
+                    self.assertEqual((sorted(p.strong(120)), sorted(p.t_on), sorted(p.t_from)), (others, others, self.MS))      # 신호가 켜진 때(t_from)는 예전처럼 이때부터 센다: 사지는 않았어도 다음 분에 새 신호인 것은 아니다
+                    p = ob.Pilot(dict(PARAMS), {m: MC for m in self.MS}, self.MS, style="taker")
+                    warm(p, self.MS)
+                    p.on_poll(60.0, {m: quote(100.0, 101.0, acc=0.0) for m in self.MS})
+                    self.missing(p, 120, back, bad=False)
+                    self.assertEqual((sorted(p.strong(120)), set(p.t_on.values())), (self.MS, {120.0}))
+                    for k in range(3, 9):                                                                   # 여섯 번 이어서 그렇다: 제대로 본 마지막 때부터 5분이 넘으면 힘이 없는 것이다
+                        self.missing(p, 60 * k, back, key)
+                        self.assertEqual((p.t_on["KRW-BBB"], p.t_from["KRW-BBB"], "KRW-BBB" in p.strong(60 * k)), (120.0, 120.0, k < 8), k)
+                    self.missing(p, 540, back, key, lit=False)                                              # 앞 표본에서 신호가 꺼졌으면 꺼진 것이다
+                    self.assertEqual([m for x in (p.t_on, p.t_from) for m in sorted(x)], others * 2)
+
+    def test_a_turn_is_not_put_off_by_the_sample_before(self):
+        """꼭대기에서 0.5% 내려왔는데, 분마다 판단하는 읽기에서만 잔량이 빠진다. 마지막으로 신호를 제대로 본 때부터 5분이면 판다. 예전에는 앞 표본으로 끝없이 미뤘다."""
+        p = ob.Pilot(dict(Turn.P), {"KRW-AAA": MC}, ["KRW-AAA"], style="taker")
+        t = t0 = warm(p, ["KRW-AAA"])
+        self.assertEqual([e["ev"] for e in p.on_poll(t, signal_quotes(["KRW-AAA"], t, ba=100.1))[0]], ["entry"])
+        got = []
+        while not got and t < t0 + 1200:
+            t += 5
+            bb, k = 101.5 if t == t0 + 5 else 101.0, 1 + (t - t0) / 60.0                                    # 잔량만 보면 늘 신호의 모습이다(1분마다 두 배 · 절반)
+            q = quote(bb, bb + 0.1, 10.0 * 2 ** k, 10.0 / 2 ** k, acc=5000.0 + 100 * (t - t0))
+            if (t - t0) % 60 == 0:
+                q["units"] = broken(q["units"], "bid_size", None, 14)
+            got = p.on_poll(t, {"KRW-AAA": q})[0]
+        self.assertEqual(([(e["why"], e["px_out"]) for e in got], t - t0), ([("turn", 101.0)], ob.STRONG_SEC + 5))
+
     def test_a_book_with_one_side_is_not_broken(self):
         """살 사람이나 팔 사람이 없어 0 이 온 것은 깨진 것이 아니다: 예전처럼 신호 없이 지나가고, 살 사람이 있으면 파는 쪽은 그 값을 안다."""
         for bb, ba, seen in ((0.0, 101.0, []), (100.0, 0.0, ["KRW-AAA"]), (101.0, 100.0, ["KRW-AAA"])):
