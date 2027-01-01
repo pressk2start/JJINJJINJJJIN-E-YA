@@ -27,3 +27,39 @@ def test_held_changes_only_the_result_not_the_times():
     assert got["again"]["base"][0][0][:4] == leg[:4] and got["again"]["base"][0][0][4] == pytest.approx(NET(989, 1000)) and got["again"]["base"][1] == []
     assert got["pick"]["tight"] == r["y"]["pick"]["tight"] and got["up"][1][0][4] == pytest.approx(NET(989, 1000))
     assert r["y"]["out"]["base"][2] == 0.9                   # 원래 줄은 그대로
+
+
+def signal(name, t, score, end, net, more=()):
+    return {"id": name, "m": name, "t": float(t), "at": {"on": 0.0}, "lag": 0.0, "sig": {"score": score},
+            "y": {"out": {"base": [float(end), "stop", net]}, "again": {"base": [[list(g) for g in more], []]}}}
+
+
+def test_back_is_when_the_money_returns_not_when_the_slot_frees():
+    r = {"y": {"out": {"base": [25.0, "turn", 0.9]}, "again": {"base": [[[10.0, 989, 25.0, "turn", 2.0, 0.0, 1.0]], []]}}}
+    assert hold.back(r, 1000, A) == [10.0, 25.0]             # 처음 것은 −1% 에 닿은 때, 다시 산 것은 닿지 않아 판 때
+
+
+def test_money_from_a_stop_buys_again_even_if_the_slot_is_kept_empty():
+    """제3세션 1/1 밤: 자리는 셋인데 돈은 두 번 살 것뿐이면, 자리만 비워 두는 것으로는 덜 사지 않는다."""
+    rows = [signal("A", 60, 3.0, 3600, -1.28), signal("B", 120, 2.0, 3600, -1.28), signal("C", 600, 1.0, 900, -1.28)]
+    soon = {"A": [300.0], "B": [3600.0], "C": [900.0]}
+    lost = 6003 * -0.0128
+    assert hold.purse(rows, 12100) == (2, pytest.approx(2 * lost))                        # 자리와 돈을 함께 비워 두면 C 는 못 산다
+    assert hold.purse(rows, 12100, soon) == (3, pytest.approx(3 * lost))                  # 자리만: A 의 돈이 돌아와 C 를 산다
+    assert hold.purse(rows, 12100, soon, slots=2)[0] == 2                                 # 자리도 둘뿐이면 막힌다
+    assert hold.purse(rows, 12080, soon)[0] == 2                                          # 잃은 만큼 모자라면(6,013원이 안 되면) 못 산다
+    assert hold.purse(rows, 6012)[0] == 0 and hold.purse(rows, 1e9)[0] == 3
+
+
+def test_purse_with_endless_money_is_the_slot_line():
+    import random
+    dice, rows = random.Random(7), []
+    for i in range(300):
+        t, end = 60.0 * dice.randrange(3000), dice.choice((240.0, 1800.0, 5400.0))
+        more = [(end + 60.0, 1, end + 900.0, "turn", dice.uniform(-1, 1), 0.0, dice.random())] if dice.random() < 0.5 else []
+        rows.append(dict(signal("S%d" % i, t, dice.random(), end, dice.uniform(-1, 1), more), m="M%d" % dice.randrange(12)))
+    rows.sort(key=lambda r: (r["t"], r["id"]))
+    for slots in (1, 2, 3):
+        s, by = hold.stops.chained(rows, "base", slots)
+        n, won = hold.purse(rows, 1e9, slots=slots)
+        assert n == s.n and won == pytest.approx(sum(by) * hold.NEED / (100 * hold.op.WON), abs=0.5)

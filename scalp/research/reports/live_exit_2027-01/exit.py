@@ -51,8 +51,8 @@ class Path(object):
         return k if k < len(self.a) and abs(self.a[k, 0] - sec) < 1.0 else None
 
 
-def rest(p, k, sell, way, wait):
-    """k 째 줄에서 지정가를 걸었으면 → (받은(낸) 값, 체결됐나). 끝내 모르면 None."""
+def rest(p, k, sell, way, wait, part=None):
+    """k 째 줄에서 지정가를 걸었으면 → (받은(낸) 값, 체결됐나). 끝내 모르면 None. part = [] 를 주면, 우리만 있는 값에 걸 수 있었을 때 그때까지 체결된 원을 적어 준다."""
     a, (sec, bid, ask) = p.a, p.a[k, :3]
     tick = op.step_of(bid)
     lone = way != "back" and ask - bid > 1.5 * tick          # 우리만 있는 값에 걸 수 있나
@@ -60,6 +60,8 @@ def rest(p, k, sell, way, wait):
     hit, was, edge = 0.0, p.done(sec + BIN, 0 if sell else 1), ask if sell else bid      # 건 그 칸은 빼고 센다
     for j in range(k + 1, len(a)):
         now, b, s, paid, last = a[j]
+        if part is not None and lone:
+            part[:] = [hit]
         if now - sec > wait + 0.05:
             return (b if sell else s, False) if now - sec <= wait + GAP else None
         if (b >= px * (1 - TOL) or paid and last > px * (1 + TOL)) if sell else (s <= px * (1 + TOL) or paid and 0 < last < px * (1 - TOL)):
@@ -69,7 +71,7 @@ def rest(p, k, sell, way, wait):
             hit += got - was
         was, edge = got, s if sell else b
         if way == "front" and lone and hit >= OURS:
-            return px, True
+            return px, True                                  # 이때 part 는 앞 줄까지의 것이다(다 팔린 것이라 쓰지 않는다)
     return None
 
 
@@ -120,7 +122,9 @@ def one(job):
             for turn in (False, True):
                 x = ahead(p, h["entry"], (sec, why, was), goal, touch, turn)
                 out["tp", goal, touch, turn] = (x - was, x > 0)
-    return h["m"], h["t"], h["kind"] == "buy", why, was, None if k is None else net(p.a[k, 1], h["entry"]), out, None if k is None else drift(p, k)
+    some = []
+    done = rest(p, k, True, "front", 60, some) if k is not None else None
+    return h["m"], h["t"], h["kind"] == "buy", why, was, None if k is None else net(p.a[k, 1], h["entry"]), out, None if k is None else drift(p, k), (done[1], some[0]) if done and some else None
 
 
 def table(rows, key, ok=lambda r: True):
@@ -141,6 +145,10 @@ def main(folder, work):
     print("신호 %d번 · 판 줄을 찾은 것 %d · 지금 법의 결과와 다른 것 %d" % (len(rows), len(off), sum(x > 2e-3 for x in off)))
     print("으뜸  팔기 맨 앞 60초: " + table(rows, ("sell", "front", 60)))
     print("둘째  사기 맨 앞 60초: " + table(rows, ("buy", "front", 60)))
+    alone = [r[8] for r in rows if r[8]]
+    some = [won for full, won in alone if not full and won > 0]
+    print("  우리만 있는 값에 걸 수 있던 것 %d번 · 60초에 다 팔림 %.0f%% · 일부만 팔림 %d번(%.1f%%, 그 가운데 남은 것이 5,000원 밑 %d번)" % (
+        len(alone), 100.0 * np.mean([full for full, _ in alone]), len(some), 100.0 * len(some) / len(alone), sum(OURS - won < 5000 for won in some)))
     for name, why in (("손절", "stop"), ("꺾임", "turn")):
         use = [r for r in rows if r[3] == why and r[7]]
         t, coin, x = np.array([r[1] for r in use]), np.unique([r[0] for r in use], return_inverse=True)[1], np.array([[np.nan if v is None else v for v in r[7]] for r in use])

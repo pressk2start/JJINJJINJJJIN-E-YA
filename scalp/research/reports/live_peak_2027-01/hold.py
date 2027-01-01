@@ -2,11 +2,14 @@
 """−1% 에 팔되, 판 종목을 −W% 규칙이 팔 때까지 들고 있는 셈 치고 그 자리를 비워 두기(제3세션 1/1 밤). [재현]·[탐색]. 서버 밖에서만 돌리고 주문은 없다. 결과는 stops.md.
 
   python3 hold.py <되살린 폴더> <작업 폴더> [W]                  W = 비워 두는 기준(%), 기본 2. 작업 폴더의 stop_<폭>.json(stops.py 가 낸 것)을 쓴다
+  python3 hold.py <되살린 폴더> <작업 폴더> cash                 원화가 매매마다 바뀌는 셈으로(실매매는 자리와 원화를 따로 본다). 시작금을 50원씩 옮겨 가며
   python3 hold.py <되살린 폴더> <작업 폴더> random <씨앗>         '흐름이 위로 돌아선 분에만 사기' 의 분을, 같은 비율(PASS)로 아무렇게나 고른 분으로 바꿔 본다
 """
 import glob
 import gzip
 import hashlib
+import heapq
+import itertools
 import json
 import os
 import sys
@@ -20,6 +23,8 @@ import stops  # noqa: E402
 
 pk = stops.pk
 op, ot, STOP, FEE, PASS = pk.op, pk.ot, 0.01, 0.0005, 0.0264      # PASS = 신호가 켜진 분 가운데 흐름이 돌아서 있던 분의 비율(2,900 / 109,984)
+NEED, LEAST = 6003.0, 6013.0                                       # 한 번 사는 데 나가는 원(6,000원과 수수료) · 계좌에 이만큼은 있어야 산다(ob_live.can_buy)
+STEPS = (12050, 13000, 14000, 16000, 18000, 20001)                 # 가상 시작금의 구간
 BUYS = {"base": "지금 조건", "tight": "호가 차이 0.2% 안만", "up": "흐름이 돌아선 분에만"}
 
 
@@ -36,11 +41,23 @@ def bids(path):
     return head["id"], head["entry"], np.array(rows, float).reshape(-1, 2)
 
 
-def early(a, start, entry, end, was):
-    """start 초에 entry 에 산 것을 end 초까지 드는 동안 매수 1호가가 −1% 에 닿았으면 거기서 판 순이익 %, 아니면 was."""
+def touch(a, start, entry, end):
+    """start 초에 entry 에 산 것을 end 초까지 드는 동안 매수 1호가가 처음 −1% 에 닿은 줄 [초, 값]. 없으면 None."""
     i, j = np.searchsorted(a[:, 0], start + 0.05), np.searchsorted(a[:, 0], end + 0.05)
     hit = np.flatnonzero(a[i:j, 1] <= entry * (1 - STOP) * (1 + op.ob.TOL))
-    return 100.0 * (float(a[i + hit[0], 1]) * (1 - FEE) / (entry * (1 + FEE)) - 1) if len(hit) else was
+    return a[i + hit[0]] if len(hit) else None
+
+
+def early(a, start, entry, end, was):
+    """−1% 에 닿았으면 거기서 판 순이익 %, 아니면 was."""
+    at = touch(a, start, entry, end)
+    return was if at is None else 100.0 * (float(at[1]) * (1 - FEE) / (entry * (1 + FEE)) - 1)
+
+
+def back(r, entry, a):
+    """held 의 줄에서 판 돈이 돌아오는 초: 처음 산 것, 그다음 다시 산 것마다."""
+    legs = [(0.0, entry, r["y"]["out"]["base"][0])] + [g[:3] for g in r["y"]["again"]["base"][0]]
+    return [g[2] if at is None else float(at[0]) for g, at in ((g, touch(a, *g)) for g in legs)]
 
 
 def held(r, entry, a):
@@ -52,6 +69,36 @@ def held(r, entry, a):
     if y.get("pick"):
         y["pick"] = {k: [v[0], cut(v[1])] for k, v in y["pick"].items()}
     return dict(r, y=dict(y, up=[y["up"][0], cut(y["up"][1])]))
+
+
+def purse(rows, cash, paid=None, same=op.SAME, slots=3):
+    """op.Line 과 같은 차례로 사되 원화도 본다 → (산 수, 끝에 늘거나 준 원). 실매매는 자리(max_open)와 원화를 따로 보므로,
+    자리를 비워 두어도 손절로 돌아온 원화가 있으면 남은 자리에 산다(제3세션 1/1 밤).
+    paid = {번호: back 의 초들}: 자리는 그대로 차 있고 돈만 먼저 돌아온다. 없으면 돈도 자리가 빌 때 돌아온다."""
+    todo, held, due, n, money, turn = [], {}, [], 0, cash, itertools.count()
+
+    def put(t, m, day, score, end, x, when, more):
+        heapq.heappush(todo, (int((t + same) // 60), m, day, next(turn), score, t, end, x, when, more))
+    for r in rows:
+        t, m, score, end, x, _run, more = pk.deal(r, "base")
+        when = [end] + [g[2] for g in more] if paid is None else [r["t"] + sec for sec in paid[r["id"]]]
+        put(t, m, t, score, end, x, when[0], list(zip(more, when[1:])))
+    while todo:
+        now = [heapq.heappop(todo)]
+        while todo and todo[0][0] == now[0][0]:
+            now.append(heapq.heappop(todo))
+        for _, m, day, _, _score, t, end, x, when, more in sorted({one[1]: one for one in now}.values(), key=lambda one: -one[4]):
+            held = {c: free for c, free in held.items() if free > t + same}
+            while due and due[0][0] <= t + same:
+                money += heapq.heappop(due)[1]
+            if m not in held:
+                if len(held) >= slots or money < LEAST:
+                    continue
+                held[m], n, money = end, n + 1, money - NEED
+                heapq.heappush(due, (when, NEED * (1 + x / 100.0)))
+            for (sec, score, out, got, _on), w in more:
+                put(sec, m, day, score, out, got, w, ())
+    return n, money + sum(won for _, won in due) - cash
 
 
 def line(rows, k, slots, was=None):
@@ -72,6 +119,27 @@ def luck(job):
     return os.path.basename(path)[:-9], [x for x in ot.walk(gzip.open(path, "rt", encoding="utf-8"), ot.Tape(got["bins"], got["full"])) if x][0]["buy"]["e"]
 
 
+def purses(job):
+    """(시작금, 여유) → 지금 · 자리만 비움 · 자리와 돈을 비움의 (산 수, 원)."""
+    cash, same = job
+    return [purse(NOW, cash, None, same), purse(EMPTY, cash, BACK, same), purse(EMPTY, cash, None, same)]
+
+
+def rich(now, empty, when):
+    global NOW, EMPTY, BACK
+    NOW, EMPTY, BACK = now, empty, when
+    print("원화가 모자랄 일이 없으면(위의 자리 셋과 같아야 한다): 지금 %d번 · 비움 %d번" % (purse(now, 1e9)[0], purse(empty, 1e9, when)[0]))
+    cash = list(range(STEPS[0], STEPS[-1], 50))
+    for same in (op.SAME, 0.0):
+        with Pool(4) as pool:
+            x = np.array(pool.map(purses, [(c, same) for c in cash], 4), float)          # [시작금][법][번 · 원]
+        for lo, hi in zip(STEPS, STEPS[1:]):
+            use = [i for i, c in enumerate(cash) if lo <= c < hi]
+            n, won = x[use, :, 0], x[use, :, 1]
+            print("여유 %.0f초 · 시작금 한 번 사는 돈의 %.2f ~ %.2f배(%d길): %s" % (same, lo / NEED, hi / NEED, len(use), " · ".join("%s %.0f번 %+.0f원%s" % (
+                what, n[:, k].mean(), won[:, k].mean(), "(나은 길 %.0f%%)" % (100 * (won[:, k] > won[:, 0]).mean()) if k else "") for k, what in enumerate(("지금", "자리만 비움", "자리와 돈을 비움")))))
+
+
 def main(folder, work, w="2", seed=None):
     files = sorted(glob.glob(os.path.join(folder, "paths", "raw", "*", "*.jsonl.gz")))
     now = stops.replay(folder, work, 1)
@@ -84,8 +152,11 @@ def main(folder, work, w="2", seed=None):
         return
     with Pool(4) as pool:
         path = {i: (entry, a) for i, entry, a in pool.map(bids, files, 8)}
-    wide = stops.replay(folder, work, float(w))
+    wide = stops.replay(folder, work, 2 if w == "cash" else float(w))
     empty = [held(r, *path[r["id"]]) for r in wide]
+    if w == "cash":
+        rich(now, empty, {r["id"]: back(r, *path[r["id"]]) for r in wide})
+        return
     for slots in (3, 2, 1):
         was = line(now, "base", slots)[1]
         for k, name in BUYS.items():

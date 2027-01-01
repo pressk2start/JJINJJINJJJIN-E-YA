@@ -38,6 +38,8 @@ def test_front_needs_enough_buying_after_our_own_bin():
     assert ex.rest(path(FLAT, [(2, 6000, 0)]), 0, True, "strict", 30) == (1000, False)
     assert ex.rest(path(FLAT, [(2, 6000, 0)]), 0, True, "back", 30) == (1000, False)
     assert ex.rest(path(FLAT, [(9, 6000, 0)]), 0, True, "front", 30) == (1000, False)     # 거둔 뒤의 것
+    some = []
+    assert ex.rest(path(FLAT, [(2, 2500, 0)]), 0, True, "front", 30, some) == (1000, False) and some == [2500]      # 일부만 팔린 채 시간이 다 됐다
 
 
 def test_undercut_orders_take_the_buying_first():
