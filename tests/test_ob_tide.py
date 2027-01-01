@@ -128,7 +128,7 @@ def by_hand(s, way, seen, note=None):
     minutes, cold = list(s["minutes"]), sorted(s["restarts"])
     t_on = heard = head["t_on"]
     began = None if head["at"]["on"] is None else round(head["from"] - head["at"]["on"], 2)      # 지금 켜져 있는 신호가 켜진 초
-    before = [j for j, x in enumerate(ticks) if x[0] <= head["from"]]
+    before = [j for j, x in enumerate(ticks) if x[0] <= 0]                                  # 주문을 낸 읽기까지다. 체결이 늦게 확인됐어도(from) 그 사이의 것은 쓰지 않는다
     leg, sold = None, -1e18                                                                 # sold = 새 신호를 기다리면, 판 초
     if not picky or rising_by_hand(s, 0.0, before[-1] if before else -1, seen)[0]:
         leg = dict(sec=0.0, entry=head["entry"], paid=head["paid"], top=0.0, i=None, when=0.0, kept=False, run=None, score=None, usual=usual_by_hand(s["bins"], 0.0))
@@ -264,8 +264,9 @@ def check(case, s, seen, rows, n=0):
             rows[k, x[3]] += 1
     case.assertEqual((row["tries"], row["ended"], row["peak"]), (note["tries"], note["ended"], note["peak"]), n)
     case.assertEqual(row["broke"] and [row["broke"][0], plain(row["broke"][1])] + row["broke"][2:], note["broke"], n)
-    before = [j for j, x in enumerate(s["ticks"]) if x[0] <= s["head"]["from"]]
+    before = [j for j, x in enumerate(s["ticks"]) if x[0] <= 0]
     fits, saw = rising_by_hand(s, 0.0, before[-1])
+    case.assertEqual(row.get("lag"), s["head"]["from"] or None, n)
     case.assertEqual((row["mirror"][0], plain(row["mirror"][1])), (int(fits), saw), n)
     after = [x for x in s["ticks"] if x[0] > s["head"]["from"]]
     first_at = lambda ok: next((x[0] for x in after if ok(x[1])), None)                     # noqa: E731
@@ -559,6 +560,10 @@ class Ways(unittest.TestCase):
         self.assertEqual((r["buy"]["e"], r["buy"]["f"][0]), ([1, r["again"]["base"][0]], 1))      # 처음 신호에 샀고 파는 법이 같으니 그 뒤도 같다
         after = dict(more, flow=lambda s: more["flow"](s) if s < 0 else (0, 9000), bid=lambda s: more["bid"](s) if s <= 0 else 1.0)
         self.assertEqual(made(px, **after)["mirror"], r["mirror"])                           # 산 뒤의 것은 아무것도 바꾸지 않는다
+        for sec in (10.0, 20.0):                                                             # 체결을 늦게 확인했어도 주문을 낸 읽기까지의 것만 본다(제3세션 1/1: 확인할 때까지의 것이 섞여 있었다)
+            got = made(px, **dict(after, **{"from": sec}))
+            self.assertEqual((got["mirror"], got["lag"]), (r["mirror"], sec))
+        self.assertNotIn("lag", r)
 
     def test_nothing_that_has_not_happened_yet_changes_anything(self):
         r, same = random.Random(11), 0
@@ -622,14 +627,14 @@ class Tables(unittest.TestCase):
             self.assertIn(want, text[1])
         for want in ("돌아선 분에 산 3번 -0.20% ↔ 지금처럼 산 7번 -0.87%, 차이 +0.671%p — 아직 모른다", "처음 신호 때 돌아서 있던 것 -1.20%(1번 · 간 것 0%) ↔ 그 밖 -0.88%(5번 · 간 것 20%)"):
             self.assertIn(want, text[2])
-        self.assertRegex(text[3], r"하루에: 지금 그대로 \S+원\(\d+번\) · A \S+ · B \S+ · C \S+ · D \S+ · 흐름이 돌아선 분에만 사기 \S+ · 거기에 D로 팔기 \S+$")
+        self.assertRegex(text[3], r"하루에: 지금 그대로 \S+원\(모두 \d+번\) · A \S+ \S+ · B \S+ \S+ · C \S+ \S+ · D \S+ \S+ · 흐름이 돌아선 분에만 사기 \S+ \S+ · 거기에 D로 팔기 \S+ \S+$")
 
     def test_the_day_follows_each_way(self):
         """하루 손익은 저마다의 법으로 처음 판 것과 그 뒤에 다시 산 것들로 낸다."""
         legs = lambda *xs: [[1200.0 + 60 * j, 100.0, 1230.0 + 60 * j, "stop", x, 0.0, 1.0] for j, x in enumerate(xs)]      # noqa: E731
         x = added([dict(one(0, a=0.3, d=0.5), again={"base": [legs(-1.0)], "a": [legs(-0.5), legs()], "b": [legs()], "c": [legs(0.1)], "d": [legs(0.2, 0.2), legs(-0.1)]}, buy={"e": [1, legs(0.6)], "f": [1, legs(0.7)]})])
-        self.assertEqual(x.slots(x.ways), "지금 그대로 -132원(2번) · A -12원(2번) · B -72원(1번) · C -66원(2번) · D +54원(3번) · A, 그렇게 판 뒤에는 새 신호에만 다시 +18원(1번) · D, 그렇게 판 뒤에는 새 신호에만 다시 +24원(2번)"
-                                          " · 흐름이 돌아선 분에만 사기 -36원(2번) · 거기에 D로 팔기 +72원(2번)")
+        self.assertEqual(x.slots(x.ways), "지금 그대로 -132원(모두 2번) · A -12원(모두 2번) · B -72원(모두 1번) · C -66원(모두 2번) · D +54원(모두 3번) · A, 그렇게 판 뒤에는 새 신호에만 다시 +18원(모두 1번) · D, 그렇게 판 뒤에는 새 신호에만 다시 +24원(모두 2번)"
+                                          " · 흐름이 돌아선 분에만 사기 -36원(모두 2번) · 거기에 D로 팔기 +72원(모두 2번)")
 
     def test_it_speaks_only_after_enough_days_and_with_a_clear_difference(self):
         many = lambda days, gain: [one(i, d, a=-1.2 + gain + 0.1 * ((i + d) % 3 - 1), turned=(0, (-1.2 + gain + 0.1 * ((i + d) % 3 - 1),))) for d in range(days) for i in range(4)]      # noqa: E731
@@ -645,6 +650,11 @@ class Tables(unittest.TestCase):
         self.assertIn("신호 1번 · 뺀 것 4", x.lines()[0])
         self.assertIn("(산 것 0 · 안 산 신호 1) · 1/14 까지 빼 둔 것 1 · 끝까지 못 본 것 2 · 체결이 모자라 뺀 것 1", x.lines(True)[0])
         self.assertEqual((added([]).lines(), added(rows[3:4]).lines()), ([], ["▶ %s: 01/01 9시부터의 신호 0번 · 체결이 모자라 뺀 것 1" % ot.TITLE]))
+        late = [one(6, lag=10.0), one(7, lag=10.0, t=ot.TIDE_FROM - 1.0)]                    # 늦게 확인된 매수: 같은 신호가 '안 산 신호' 로도 적혀 있다
+        x = added(rows + late, now)
+        self.assertEqual((x.n, x.late), (1, 1))
+        self.assertIn("신호 1번 · 뺀 것 5", x.lines()[0])
+        self.assertIn(" · 체결이 모자라 뺀 것 1 · 늦게 확인된 매수 1", x.lines(True)[0])
 
     def test_the_first_ones_only_look_back(self):
         """1/1 아침까지는 되짚은 것만 있다: 참고라고 적는다. 그 뒤로는 한 줄로 준다."""
@@ -671,7 +681,7 @@ class Tables(unittest.TestCase):
             y = morning(old + new, at)                                                       # 어제 것(까닭 쪽이 오늘 것을 못 적었다)은 지운다
             self.assertEqual((y["day"], y["lines"]), (int(at // 86400), added(new).lines() + [added(old, since=op.START, until=ot.TIDE_FROM).brief()]))
             self.assertEqual([t[0] for t in y["lines"]], list("▶····"))
-            self.assertRegex(y["lines"][-1], r"^· \(참고\) 12/30 9시 ~ 01/01 9시의 3번을 되짚으면: A \+1\.30%p\(3\) · B - · C - · D - \| .*하루에: 지금 그대로 \S+ · A \S+ · D \S+ · 흐름이")
+            self.assertRegex(y["lines"][-1], r"^· \(참고\) 12/30 9시 ~ 01/01 9시의 3번을 되짚으면: A \+1\.30%p\(3\) · B - · C - · D - \| .*하루에: 지금 그대로 \S+원\(모두 3번\) · A \S+원\(모두 3번\) · D \S+원\(모두 3번\) · 흐름이")
             self.assertEqual(morning([], at, {"day": int(at // 86400), "lines": ["▶ 까닭"]})["lines"], ["▶ 까닭"])      # 셀 것이 없으면 붙이지 않는다
             self.assertEqual(morning(new, at, ["깨진 것"])["lines"], added(new).lines())
             late = [one(0, 5, a=0.1), one(1, 12, a=0.2)]                                     # 30일치만 본다
@@ -746,7 +756,9 @@ class Tables(unittest.TestCase):
             run = lambda *more: subprocess.run([sys.executable, "-I", os.path.join(td, "code", "ob_tide.py")] + list(more), capture_output=True, encoding="utf-8", timeout=60)      # noqa: E731
             got = run("--paths", os.path.join(td, "paths"), "--flow", os.path.join(td, "flow"))
             self.assertEqual((got.returncode, got.stderr), (0, ""))
-            self.assertIn("신호 3번", got.stdout)
+            late = sum("lag" in x for x in want)
+            self.assertEqual(late, 1)
+            self.assertIn("신호 %d번(산 것 0 · 안 산 신호 2) · 늦게 확인된 매수 %d. " % (3 - late, late), got.stdout)
             with open(os.path.join(td, ot.ROWS), "w", encoding="utf-8") as f:
                 f.writelines(json.dumps(x) + "\n" for x in want + want[:1])                  # 같은 번호는 한 번만
             self.assertEqual(run("--dir", td).stdout, got.stdout)

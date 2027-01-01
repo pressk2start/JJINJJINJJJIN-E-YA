@@ -64,7 +64,8 @@ r"""ob_cause — 떨어진 까닭까지 보고 손절했으면, 사기 직전의
   간 것과 못 간 것이 사기 직전에 어떻게 달랐나. 제3세션이 붙인 조건 둘을 지킨다: "실제 매도 시점과 무관하게 고정된 관찰 시간으로 고점을 측정하고 미래 정보를 진입에 사용하지 않는다."
   간 것    산 뒤 4시간 안에 **−1%(손절)보다 먼저 +0.5%(수수료를 빼고)에 간 것.** 언제 팔았는지와 상관없다. −1% 에 먼저 가면 어떤 법으로 팔아도 거기서 끝나므로 그 뒤에 오른 것은 치지 않는다.
            고점만으로 가르면 그저 많이 흔들리는 종목이 간 것에 몰린다. 5 · 30 · 60 · 240분 안의 고점도 저마다 적는다(high).
-  본 것    살 때 이미 읽은 것만 본다(신호를 낸 그 읽기까지, 체결은 그때까지 끝난 5초 칸까지). 직전 10 · 30 · 60 · 300초의 변화(값 · 매수 잔량 · 매도 잔량 · 산 쪽과 판 쪽의 체결), 매수벽이 버틴 시간, 시장과의 차이(1분 · 30분),
+  본 것    살 때 이미 읽은 것만 본다(신호를 낸 그 읽기까지, 체결은 그때까지 끝난 5초 칸까지. 체결이 늦게 확인된 매수는 확인할 때까지의 호가가 섞여 있었다 — 제3세션 2027-01-01. 이제 주문을 낸 읽기에서 끊고,
+           사는 쪽의 표들은 그런 매수를 따로 센다: 같은 신호가 그 읽기에 '안 산 신호' 로도 적혀 있다). 직전 10 · 30 · 60 · 300초의 변화(값 · 매수 잔량 · 매도 잔량 · 산 쪽과 판 쪽의 체결), 매수벽이 버틴 시간, 시장과의 차이(1분 · 30분),
            호가 차이와 호가 한 칸의 크기. 잔량은 10초(두 번 읽은 것) 평균끼리 댄다.
   힘 표시 다섯   무너진 표시 다섯과 짝이 되게, 제3세션이 적어 준 것을 하나씩 옮겼다:
     stand   매수벽이 버팀: 5분 동안 매수 15단 잔량의 가장 적었던 때가 가장 많았던 때의 0.8배를 넘는다. 갑자기 생긴 벽도 무너지고 있는 벽도 아니다. 버틴 시간 = 지금부터 거꾸로, 그 폭이 지켜진 데까지.
@@ -98,6 +99,18 @@ r"""ob_cause — 떨어진 까닭까지 보고 손절했으면, 사기 직전의
     12/31 아침까지 514번에서 호가 차이가 맞는 것은 한 번에 −0.18%(아닌 것 −0.26%), 저점이 맞는 것은 −0.19%(아닌 것 −0.30%)였다. 둘 다 오차 안이고, 저점은 앞부분(12/30 아침까지)에서는 낫지 않았다. 그 514번은 여기서 세지 않는다.
     좁은 것이 나은 까닭은 거의 비용이다: 벌어진 만큼을 사는 순간 낸다. 으뜸은 좁은 것끼리 대는 것이라 비용과 상관없다(방향이 없는 지어낸 시장 1,560번에서 +0.05%p, 오차 0.06 으로 0 이다).
 
+산 쪽 힘이 늘고 있나 · 둘 다 어긋난 것만 거르기 (제3세션 2027-01-01 낮 → [탐색]. 1/1 아침 글의 223번에서 나온 실마리 둘을 새 날짜로만 센다)
+  turn     **산 쪽 몫이 늘고 있을 때만 산다**: 직전 60초의 체결 금액 가운데 산 쪽의 몫이, 그 앞 240초의 것보다 크다. 둘 가운데 하나라도 체결이 없으면 모른다.
+  either   **호가 차이가 0.2% 를 넘으면서 5분 저점도 낮아진 것만 사지 않는다.** 하나만 어긋났으면 산다. 위의 both(둘 다 맞아야 산다)와는 따로 센다. 넓은데 저점을 모르면 어긋났다고 하지 않고 산다.
+  모르는 것은 견줄 때 어느 쪽에도 넣지 않고 수만 적는다. 다시 살 때도 본다. 파는 법은 지금 그대로다.
+  재기 전에 정한 것(2027-01-01 낮. 이 글의 커밋이 CLUE_FROM 보다 앞이다: 세는 것은 아직 하나도 없었다)
+    으뜸은 물음마다 하나, 둘이다: **늘고 있던 것 − 아닌 것(줄었거나 그대로)**, **남긴 것 − 거른 것.** 어느 것이나 처음 신호를 지금의 법으로 팔았을 때의 한 번 평균이다.
+    −1% 보다 먼저 +0.5% 에 간 비율, 지금의 몇 % 만큼 사게 되나, 자리 셋에 차례로 사 본 하루(다시 산 것까지)는 함께 적는 참고다.
+    1/1 15:00 KST(CLUE_FROM)부터 산 것만 센다. 빼는 것과 말하는 기준은 위와 같다.
+  미리 아는 것
+    12/31 14시 ~ 1/1 05시의 223번에서 1분 산 쪽 몫은 간 것 46 ↔ 못 간 것 38%, 둘 다 어긋난 73번은 한 번에 −0.81%(간 것 27%) ↔ 나머지 150번 −0.40%(간 것 45%)였다. 보고 고른 것이라 새 날짜에서는 줄어들기 쉽다.
+    지금의 법은 이길 때 +0.6%, 질 때 −1.2% 안팎이라 본전이 되려면 셋에 둘은 이겨야 한다. 150번의 모습이 그대로 이어져도 손해가 주는 것이지 남는 것은 아니다.
+
 지정가로 샀으면 (쓰기 세션 2026-12-31 아침의 물음, 제3세션 그날 오전 "지정가 매수 비교는 기록으로 진행한다. 실주문 규칙에 적용하기 전 독립 검증한다")
   지금은 매도 1호가에 바로 산다: 산 순간 호가 차이만큼 밑에서 시작한다. 매수 1호가에 걸고 기다리면 그만큼 아끼지만, 오르는 것은 놓치고 내려오는 것만 체결되기 쉽다. 어느 쪽이 큰지를 잰다.
   신호가 켜져 있는 분마다 그때의 매수 1호가에 6,000원(OURS)을 걸고 WAIT(60초. 그림자의 지정가 장부, ob_pilot 의 maker 와 같다) 안에 안 되면 거둔다. 그때도 켜져 있으면 그 분의 매수 1호가에 다시 건다. 산 뒤에 파는 법은 지금 그대로다.
@@ -128,7 +141,8 @@ r"""ob_cause — 떨어진 까닭까지 보고 손절했으면, 사기 직전의
       before = 사기 직전의 모습: chg · bid · ask = {몇 초 앞: 값의 가운데가 그때보다 몇 % · 잔량이 그때의 몇 배}, flow = {몇 초 동안: [산 쪽 원, 판 쪽 원]}, usual = 평소 1분의 [산 쪽, 판 쪽], rel = 시장과의 차이 [1분, 30분](%p),
           spread · step = 호가 차이 · 호가 한 칸(%), low5 = 5분 저점이 그 앞 5분의 것보다 몇 % 위인가, stand = 매수벽이 버틴 초(30분까지), signs = {힘 표시: [켜졌나, 값]},
       went = [처음 +0.5%(수수료를 빼고)에 간 초, 처음 −1% 에 간 초], high = {몇 분 안: 그 안의 가장 높은 매수 1호가에 팔았으면 순이익 %}, only = 힘 표시가 셋 이상일 때만 샀으면 [처음 신호가 맞았나, 그 뒤에 산 것들](ob_paths 의 buy 와 같다),
-      pick = {tight · low · both: 위와 같다}(살 때의 모습이 적히지 않은 앞의 판이면 null), lim = {limit · front · chase: [신호 때 건 것이 체결됐나, 산 것들]}(산 값은 건 값이다. chase 에서 바로 산 것만 매도 1호가다).
+      pick = {tight · low · both · either: 위와 같다. 처음의 것은 null 이면 모른다}(살 때의 모습이 적히지 않은 앞의 판이거나 lag 가 있으면 null), turn = 산 쪽 몫이 늘고 있을 때만 샀으면(위와 같다),
+      lag = 주문을 내고 몇 초 뒤에야 체결을 확인했나(제때 확인한 것에는 없다), lim = {limit · front · chase: [신호 때 건 것이 체결됐나, 산 것들]}(산 값은 건 값이다. chase 에서 바로 산 것만 매도 1호가다).
 """
 import argparse
 import array
@@ -162,6 +176,8 @@ STAND, WALL, EATEN = 300, 0.8, 0.9                           # 매수벽이 이�
 GOAL, HIGHS = 0.5, (5, 30, 60, 240)                          # 간 것 = 수수료를 빼고 이만큼(%) · 고점을 재는 길이(분)
 NOON = CAUSE_FROM + 21 * 3600                                # 12/31 12:00 KST. 언제 셋이 됐나(cause) · 호가 차이와 저점(Pair) · 지정가(Limit)는 이때부터 산 것으로만 센다
 PAIR = {"tight": ("tight",), "low": ("low",), "both": ("tight", "low")}      # 사는 조건: 저마다 맞아야 하는 것(ob_paths 의 FITS)
+PICKS = tuple(PAIR) + ("either",)                            # 거기에, 둘 다 어긋난 것만 안 사기
+CLUE_FROM = NOON + 27 * 3600                                 # 1/1 15:00 KST. 산 쪽 몫이 늘고 있을 때만(turn)과 둘 다 어긋난 것만 거르기(either)는 이때부터 산 것으로만 센다
 LIMITS = ("limit", "front", "chase")                         # 지정가로 사는 법(맨 위 '지정가로 샀으면')
 WAIT, OURS = ob.DEFAULTS["maker_wait_sec"], 6000.0           # 걸어 두고 기다리는 시간(초. 그림자의 지정가 장부와 같다) · 우리 주문 하나(원)
 FORCE = {"stand": "매수벽 버팀", "fill": "맞고도 다시 참", "hold": "받아내며 안 밀림", "eaten": "매도벽 먹힘", "ahead": "시장보다 셈"}
@@ -275,8 +291,23 @@ class Rest(Run):
 
 
 def suits(k, by, bb, ba):
-    """사는 조건 k(PAIR)에 맞나. by = 그 분의 모습(ob_paths 의 FITS 가 보는 것). 적혀 있지 않으면 맞지 않은 것으로 친다."""
-    return bool(by) and all(op.FITS[x](by, 200.0 * (ba - bb) / (ba + bb)) for x in PAIR[k])
+    """사는 조건 k(PICKS)에 맞나 → 1 · 0 · None(모른다. 살 때는 맞지 않은 것으로 친다). by = 그 분의 모습(ob_paths 의 FITS 가 보는 것). 적혀 있지 않으면 0."""
+    if not by:
+        return 0
+    got = {x: op.fits(PAIR[x], by, 200.0 * (ba - bb) / (ba + bb)) for x in PAIR}
+    return int(got["tight"] != 0 or got["low"] != 0) if k == "either" else got[k]
+
+
+def swing(one, five):
+    """산 쪽 몫이 얼마나 늘었나(%p): 직전 1분의 체결 금액 가운데 산 쪽의 몫 − 그 앞 4분의 것. one · five = 직전 1분 · 5분의 (산 쪽, 판 쪽) 금액. 둘 가운데 하나라도 체결이 없으면 None."""
+    old = five[0] - one[0], five[1] - one[1]
+    return 100.0 * (one[0] / sum(one) - old[0] / sum(old)) if sum(one) > 0 and sum(old) > 0 else None
+
+
+def gains(b):
+    """사기 직전의 모습(before)에서 산 쪽 몫이 늘고 있었나 → 1 · 0 · None(모른다)."""
+    x = swing(b["flow"][str(WIN)], b["flow"][str(5 * WIN)])
+    return None if x is None else int(x > 0)
 
 
 def ahead(by, mk):
@@ -302,9 +333,10 @@ class Look(op.Trace):
         self.out["runs"] = None                              # Trace.tick 이 판 뒤의 것들(again)에게 하듯 읽을 때마다 불러 준다
         self.again = {("runs", (k, fresh)): Run(self, k, fresh) for k in NEEDS for fresh in (False, True)}
         self.only = Only(self, lambda sec, bb, ba: count(self.force(sec, sec, bb, ba, self.lead)) >= NEED)
-        self.pairs = {k: Only(self, lambda _sec, bb, ba, k=k: suits(k, self.by, bb, ba)) for k in PAIR}
+        self.pairs = {k: Only(self, lambda _sec, bb, ba, k=k: suits(k, self.by, bb, ba)) for k in PICKS}
+        self.turn = Only(self, lambda sec, _bb, _ba: (swing(flow.upto(sec, WIN), flow.upto(sec, 5 * WIN)) or 0.0) > 0)
         self.rests = {k: Rest(self, k) for k in LIMITS}
-        self.again.update({("runs", k): c for k, c in dict(self.pairs, only=self.only, **self.rests).items()})
+        self.again.update({("runs", k): c for k, c in dict(self.pairs, only=self.only, turn=self.turn, **self.rests).items()})
 
     def feed(self, x):
         if isinstance(x, dict):
@@ -321,12 +353,14 @@ class Look(op.Trace):
         if self.full:
             return
         h = self.head
-        if not self.n and x[0] > h["from"]:                  # 산 뒤 처음 읽은 것이다. 산 때의 모습은 그 앞의 것으로만 본다
-            self.first = self.mark(0.0, h["from"], h.get("bb") or h["entry"], h.get("ba") or h["entry"])
-            self.before = self.just(h["from"], self.first["bb"], self.first["ba"])
-            self.only.first = count(self.before["signs"]) >= NEED
+        bb, ba = h.get("bb") or h["entry"], h.get("ba") or h["entry"]
+        if self.before is None and x[0] > 0:                 # 주문을 낸 뒤 처음 읽은 것이다. 사기 직전의 모습은 그 앞의 것으로만 본다
+            self.before = self.just(bb, ba)
+        if not self.n and x[0] > h["from"]:                  # 산 것을 안 뒤 처음 읽은 것이다. 산 때의 모습(그 뒤와 댈 것)은 그 앞의 것으로 본다
+            self.first = self.mark(0.0, h["from"], bb, ba)
+            self.only.first, self.turn.first = count(self.before["signs"]) >= NEED, gains(self.before)
             for k, c in self.pairs.items():
-                c.first = suits(k, h.get("by"), self.first["bb"], self.first["ba"])
+                c.first = suits(k, h.get("by"), bb, ba)
             for c in self.again.values():
                 if isinstance(c, Only) and not c.first:      # 아직 사지 않은 것이다
                     c.leg = None
@@ -451,26 +485,28 @@ class Look(op.Trace):
         out["ahead"] = [None if rel is None else int(rel > 0), None if rel is None else round(rel, 4)]
         return out
 
-    def just(self, end, bb, ba):
-        """처음 산 때의 before(맨 위 '한 줄의 꼴'). 산 뒤 처음 읽은 줄을 넣기 앞에 부른다: past 에는 살 때 이미 읽은 것만 있다."""
-        h, r4 = self.head, lambda x: None if x is None else round(x, 4)      # noqa: E731
-        mk = h.get("at", {}).get("mk") or [None] * 4
-        was, rel = {t: self.then(end, t) for t in SPANS}, ahead(h.get("by"), mk)
+    def just(self, bb, ba):
+        """처음 산 때의 before(맨 위 '한 줄의 꼴'). 주문을 낸 뒤 처음 읽은 줄을 넣기 앞에 부른다: past 에는 살 때 이미 읽은 것만 있다. 늦게 확인된 매수는 머리의 모습이 그 뒤의 것이라 모른다로 둔다."""
+        h, end, r4 = self.head, 0.0, lambda x: None if x is None else round(x, 4)      # noqa: E731
+        by, mk = (None, None) if op.lag(h) else (h.get("by"), h.get("at", {}).get("mk"))
+        mk = mk or [None] * 4
+        was, rel = {t: self.then(end, t) for t in SPANS}, ahead(by, mk)
         times = lambda i: {str(t): r4(a / b if a is not None and b else None) for t in SPANS for a, b in [(self.book(i, end, 0), self.book(i, end, t))]}      # noqa: E731
         chg = {str(t): x and round(100.0 * ((bb + ba) / (x[1] + x[2]) - 1), 4) for t, x in was.items()}
         return {"chg": chg, "bid": times(3), "ask": times(4), "flow": {str(t): [round(v) for v in self.flow.upto(0.0, t)] for t in SPANS}, "usual": [round(v / 30.0) for v in self.flow.upto(0.0, 1800)],
-                "rel": [None if None in (chg["60"], mk[1]) else r4(chg["60"] - mk[1]), r4(rel)], "spread": r4(200.0 * (ba - bb) / (bb + ba)), "step": r4(100.0 * op.step_of(ba) / ba), "low5": (h.get("by") or [None] * 3)[2],
+                "rel": [None if None in (chg["60"], mk[1]) else r4(chg["60"] - mk[1]), r4(rel)], "spread": r4(200.0 * (ba - bb) / (bb + ba)), "step": r4(100.0 * op.step_of(ba) / ba), "low5": (by or [None] * 3)[2],
                 "stand": round(self.stand(end), 1), "signs": self.force(0.0, end, bb, ba, rel)}
 
     def row(self):
         """끝난 것의 한 줄(맨 위 '한 줄의 꼴')."""
-        h, legs = self.head, {k: self.legs(c) for (_runs, k), c in self.again.items()}
+        h, legs, late = self.head, {k: self.legs(c) for (_runs, k), c in self.again.items()}, op.lag(self.head)
         out = {k: h[k] for k in ("id", "kind", "m", "t", "blind_until") if k in h}
         out.update(at={"on": h.get("at", {}).get("on")}, sig={"score": (h.get("sig") or {}).get("score")}, full=self.full, hole=round(self.hole, 1), flow=int(self.flow.full), rest=int(bool(self.fine)),
                    out={k: legs[k, False][0][2:5] for k in NEEDS}, again={k: [legs[k, False][1:], legs[k, True][1:]] for k in NEEDS}, saw=self.saw, after=self.after,
                    rise=self.rise, when=self.when, tries=self.tries, before=self.before, went=[self.goal, (self.lv.get("-1") or [None])[0]], high=self.high,
-                   only=[int(self.only.first), legs["only"][self.only.first:]], pick={k: [int(c.first), legs[k][c.first:]] for k, c in self.pairs.items()} if h.get("by") else None, lim={k: [c.first, legs[k]] for k, c in self.rests.items()})
-        return out
+                   only=[int(self.only.first), legs["only"][self.only.first:]], turn=[self.turn.first, legs["turn"][self.turn.first:]],
+                   pick={k: [c.first, legs[k][c.first:]] for k, c in self.pairs.items()} if h.get("by") and not late else None, lim={k: [c.first, legs[k]] for k, c in self.rests.items()})
+        return dict(out, lag=late) if late else out
 
 
 def walk(lines, flow):
@@ -502,7 +538,7 @@ class Table(op.Ways):
     def __init__(self, now, since=CAUSE_FROM, until=1e18, loose=False):
         op.Ways.__init__(self, True)
         self.now, self.since, self.until, self.loose, self.start = now, since, until, loose, 1e18      # start = 센 것 가운데 가장 먼저 산 때
-        self.hidden, self.short, self.part, self.piles, self.back, self.kinds = 0, 0, 0, {}, [0, 0], [0, 0]      # back = [표시 셋으로 먼저 판 것, 그 뒤 산 값 +0.2% 위로 돌아온 것]
+        self.hidden, self.short, self.part, self.late, self.piles, self.back, self.kinds = 0, 0, 0, 0, {}, [0, 0], [0, 0]      # late = 늦게 확인돼 뺀 것(사는 쪽의 표만), back = [표시 셋으로 먼저 판 것, 그 뒤 산 값 +0.2% 위로 돌아온 것]
 
     def drop(self, key, t, *xs):
         """piles = {무리: 재는 것마다의 더미}."""
@@ -565,11 +601,11 @@ class Table(op.Ways):
         return p and p.error() + (len(p),)
 
     def left(self):
-        return "".join(" · %s %d" % x for x in (("1/14 까지 빼 둔 것", self.hidden), ("끝까지 못 본 것", self.short), (self.lack, self.part)) if x[1])
+        return "".join(" · %s %d" % x for x in (("1/14 까지 빼 둔 것", self.hidden), ("끝까지 못 본 것", self.short), (self.lack, self.part), ("늦게 확인된 매수", self.late)) if x[1])
 
     def slots(self, fresh=False):
         """자리 셋에 차례로, 다시 산 것까지 하루에 얼마인가를 법마다."""
-        return " · ".join("%s %s(%d번)" % (name, self.daily(k, fresh), self.line[k, fresh].done().n) for k, name in self.ways.items())
+        return " · ".join("%s %s(모두 %d번)" % (name, self.daily(k, fresh), self.line[k, fresh].done().n) for k, name in self.ways.items())
 
     def deep(self, *ways):
         """표에만: 법마다 지금 그대로와의 하루 차이와 성적."""
@@ -722,6 +758,7 @@ MEASURES = {                                                 # {이름: (읽을 
     "spread": ("호가 차이", "%", 2, lambda b: b["spread"]),
     "step": ("호가 한 칸", "%", 2, lambda b: b["step"]),
     "wide": ("호가 차이가 몇 칸", "칸", 1, lambda b: b["spread"] / b["step"]),
+    "swing": ("산 쪽 몫의 움직임(1분 − 그 앞 4분)", "%p", 0, lambda b: swing(b["flow"]["60"], b["flow"]["300"])),
     "low5": ("5분 저점이 그 앞 5분의 것보다", "%", 2, lambda b: b.get("low5")),
 }
 for _t in SPANS:
@@ -741,6 +778,12 @@ class Choice(Table):
     def __init__(self, now, since=NOON, until=1e18, loose=False):
         Table.__init__(self, now, since, until, loose)
 
+    def add(self, r):
+        if "lag" in r:                                       # 살 때의 모습을 제때 적지 못했다. 같은 신호가 '안 산 신호' 로도 적혀 있다(ob_paths 의 lag)
+            self.late += self.since <= r["t"] < self.until
+        else:
+            Table.add(self, r)
+
     def has(self, r):
         return bool(r.get(self.field))
 
@@ -757,7 +800,7 @@ class Choice(Table):
 
     def head(self, full, what):
         """첫 줄의 앞쪽: 언제부터의 신호 몇 번을 셌고 무엇을 뺐나."""
-        gone, more = self.hidden + self.short + self.part, self.left()
+        gone, more = self.hidden + self.short + self.part + self.late, self.left()
         if self.n:
             more = "(산 것 %d · 안 산 신호 %d)" % tuple(self.kinds) + more if full else " · 뺀 것 %d" % gone if gone else ""
         return "%s %s: %s부터의 신호 %d번%s" % ("■" if full else "▶", what, op.since_text(self.start if self.n else self.since), self.n, more)
@@ -849,7 +892,7 @@ class Pair(Choice):
     FOUR = {(1, 1): "둘 다 맞음", (1, 0): "호가 차이만", (0, 1): "저점만", (0, 0): "둘 다 아님"}
 
     def count(self, r):
-        self.drop(tuple(r["pick"][k][0] for k in ("tight", "low")), r["t"], r["out"]["base"][2], 100.0 * reached(r))
+        self.drop(tight_low(r), r["t"], r["out"]["base"][2], 100.0 * reached(r))
 
     def head_line(self):
         """으뜸(맨 위): 호가 차이가 맞는 것 가운데 저점도 맞는 것 − 깨진 것."""
@@ -859,11 +902,52 @@ class Pair(Choice):
         dot, head = " " if full else "·", self.head(full, "호가 차이 %g%% 안과 5분 저점 유지를 함께 보면" % op.TIGHT)
         if not self.n:
             return [head] if self.left() else []
-        c = self.head_line()
-        out = [head + ". 처음 신호의 한 번 평균: " + " · ".join("%s %s" % (name, self.side(*key)) for key, name in self.FOUR.items()),
+        c, dim = self.head_line(), sum(len(p[0]) for key, p in self.piles.items() if key[1] is None)
+        out = [head + ". 처음 신호의 한 번 평균: " + " · ".join("%s %s" % (name, self.side(*key)) for key, name in self.FOUR.items()) + (" · 저점을 모르는 것 %d번" % dim if dim else ""),
                "%s 으뜸 '호가 차이가 맞을 때 저점도 맞으면': %s그것만 사면 하루 %s ↔ 지금 그대로 %s" % (
                    dot, "깨진 것보다 한 번에 %s · " % op.verdict(c) if c else "", " · ".join("%s %s" % (name, self.day(k)) for k, name in self.ways.items() if k != "base"), self.day("base"))]
         return out + (["  지금 그대로와 대면(%s): %s · %s" % (name, self.gain(k), self.line[k, False].done().odds()) for k, name in self.ways.items() if k != "base" and self.line[k, False].done().n] if full else [])
+
+
+def tight_low(r):
+    """처음 신호의 (호가 차이가 맞나, 5분 저점이 맞나). 저점을 모르면 None: 앞의 판은 어긋난 것(0)으로 적었다(제3세션 2027-01-01)."""
+    return r["pick"]["tight"][0], None if r["before"].get("low5", 0) is None else r["pick"]["low"][0]
+
+
+class Clue(Choice):
+    """산 쪽 몫이 늘고 있을 때만 사면, 호가 차이와 저점이 둘 다 어긋난 것만 안 사면(맨 위 '산 쪽 힘이 늘고 있나'): 처음 신호를 둘로 나눈 한 번 평균과, 그렇게만 샀으면 하루에 얼마인가."""
+    ways, field = {"base": "지금 그대로", "turn": "산 쪽 몫이 늘고 있을 때만 산다", "either": "호가 차이도 넓고 5분 저점도 낮아진 것만 안 산다"}, "turn"
+    TWO = {"turn": ("늘고 있던 것", "아닌 것"), "either": ("남긴 것", "거른 것")}
+
+    def __init__(self, now, since=CLUE_FROM, until=1e18, loose=False):
+        Choice.__init__(self, now, since, until, loose)
+
+    def has(self, r):
+        return bool(r.get("turn") and r.get("pick"))
+
+    def bought(self, r, k):
+        return picked(r, dict(r["pick"], turn=r["turn"]), k)
+
+    def count(self, r):
+        tight, low = tight_low(r)
+        for key in (("turn", gains(r["before"])), ("either", None if not tight and low is None else int(bool(tight or low)))):
+            self.drop(key, r["t"], r["out"]["base"][2], 100.0 * reached(r))
+
+    def head_line(self, k):
+        """으뜸(맨 위): 그 조건에 맞는 것 − 아닌 것."""
+        return op.apart(*(self.piles.get((k, x), (op.Pile(),))[0] for x in (1, 0)))
+
+    def lines(self, full=False):
+        dot, head = " " if full else "·", self.head(full, "1/1에 더한 사는 조건 둘")
+        if not self.n:
+            return [head] if self.left() else []
+        out, now = [head + ". 지금 그대로 하루 " + self.day("base")], self.line["base", False].done().n
+        for k, sides in self.TWO.items():
+            c, dim = self.head_line(k), self.piles.get((k, None), ((),))[0]
+            out.append("%s 으뜸 '%s': %s%s%s | 하루 %s, 지금의 %.0f%%만큼 산다" % (dot, self.ways[k], " ↔ ".join("%s %s" % (name, self.side(k, x)) for name, x in zip(sides, (1, 0))),
+                                                                   " · 모르는 것 %d번" % len(dim) if dim else "", ", 한 번에 " + op.verdict(c) if c else "", self.day(k), 100.0 * self.line[k, False].done().n / now))
+            out += ["  지금 그대로와 대면: %s · %s" % (self.gain(k), self.line[k, False].done().odds())] if full and self.line[k, False].done().n else []
+        return out
 
 
 class Limit(Choice):
@@ -911,7 +995,7 @@ class Limit(Choice):
         return out
 
 
-PARTS = (Before, Pair, Limit, Table, Soon)                   # 아침 글과 표에 내는 차례
+PARTS = (Before, Clue, Pair, Limit, Table, Soon)             # 아침 글과 표에 내는 차례
 
 
 # ---------------------------------------------------------------- 파일
@@ -963,7 +1047,7 @@ def recount(paths, flows):
 
 def report(rows, now):
     """표: 세는 것과, 그 앞에 산 것은 참고로."""
-    since = {Table: CAUSE_FROM, Before: SOON_FROM, Soon: SOON_FROM, Pair: NOON, Limit: NOON}
+    since = {Table: CAUSE_FROM, Before: SOON_FROM, Soon: SOON_FROM, Pair: NOON, Limit: NOON, Clue: CLUE_FROM}
     sums = [x(now) for x in PARTS] + [x(now, op.START, since[x], True) for x in PARTS]
     for r in rows:
         for x in sums:
@@ -972,7 +1056,7 @@ def report(rows, now):
     for x in sums[:len(PARTS)]:
         out += x.lines(True) or ["%s부터 산 것 가운데 다 본 것이 아직 없다" % op.since_text(since[type(x)])] * (type(x) in (Table, Soon))
     for x in sums[len(PARTS):]:
-        was.setdefault(since[type(x)], []).extend(x.lines(True))
+        was.setdefault(since[type(x)], []).extend(x.lines(True) if x.n else [])
     for t in sorted(was):
         if was[t]:
             out += ["", "(참고 — %s 앞에 산 것. 이 생각이 나온 뒤에 셈했지만, 그때의 9시 글들을 본 뒤라 증거로 치지 않는다)" % op.since_text(t)] + was[t]

@@ -153,6 +153,7 @@ STRONG_SEC = 300                   # 값을 못 내도 이만큼은 앞의 판�
 NO_VALUE_SEC = 1800                # 점수 종목의 값을 이만큼 넘게 못 내면 알린다(그동안 그 종목은 사지 않는다)
 NO_FIT_SEC = 10800                 # 직전 조건에 맞는 종목이 이만큼 하나도 없으면 알린다
 HALF = 1800                        # 고가 · 저가를 모아 두는 칸의 길이(초)
+FUTURE_SEC = 3600                  # 마지막 체결 시각이 지금보다 이만큼(초) 넘게 앞날이면 깨져 온 것이다(서버 시계가 조금 늦은 것으로 매매가 멈추지 않게 넉넉히)
 FIT = ("value24", "range", "spread30")   # 직전 조건의 이름(맨 위 4)
 SURGE_SEC, AFTER_SEC = 900, 3600   # 급등 = 이만큼의 시간 안에 뛴 것. 시작한 지 이만큼까지는 뒤늦게 타는 것으로 본다(surge_pct)
 LONG_SEC = 14400                   # 이만큼까지 기억하면 어떨지도 재어 둔다(late4 — 적기만 한다). 1분마다의 값을 이만큼 둔다
@@ -220,6 +221,8 @@ class Series:
         어느 날의 값인지는 읽은 시각이 아니라 **마지막 체결 시각**으로 정한다: 업비트는 0시가 지나도 새 체결이 나올 때까지 전날 합을 그대로 준다.
         읽은 시각으로 정했더니 0시 첫 읽기의 전날 합이 '오늘 값' 이 되고 진짜 오늘 값은 모두 '옛 응답' 으로 버려져, 오늘 합이 전날 합을 넘을 때까지
         그 종목을 사지 못했다(2026-12-25 DOS: 09:00 ~ 21:58 KST). 체결 시각이 없으면 읽은 시각을 쓴다.
+        체결 시각이 앞날(FUTURE_SEC)이면 어느 날의 합인지 모르므로 이번에는 못 읽은 것으로 친다(제3세션 2027-01-01): 아주 큰 값이면 날짜를 못 내어 같은 읽기의 뒤쪽 종목까지
+        멈췄고, 내일의 값이면 그날 합을 통째로 한 번 더 더한 뒤 진짜 값은 모두 '옛 응답' 으로 버렸다(다시 띄울 때까지 그 종목을 사지 못한다).
         표본마다 이번 읽기에서 거래대금을 새로 받았는지(fresh)를 적는다 — 30분 거래대금은 양 끝이 모두 새로 받은 값일 때만 낸다.
         px = 마지막 체결가, value24 = 직전 24시간 거래대금. 같은 시각의 표본이 이미 있으면 아무것도 하지 않는다(두 장부가 표본을 함께 쓴다)."""
         if self.t_last == ts:
@@ -235,7 +238,7 @@ class Series:
                     del self.hl[old]
             self.seed([(k, px, px)])
         fresh = False
-        if acc_value is not None:
+        if acc_value is not None and (trade_ts is None or trade_ts <= ts + FUTURE_SEC):
             day = utc_day(ts if trade_ts is None else trade_ts)
             if self.last_acc is None:
                 fresh = True
@@ -442,7 +445,7 @@ class Pilot:
         self.last_quotes, self.last_cands, self.decided = {}, [], False     # 실주문(ob_live)에 넘기는 값: 이번 읽기의 1호가, 그 분의 신호
         self.broken = []                                                    # 이번 읽기에서 호가의 값이 깨져 온 종목(그 종목만 건너뛴다)
         self.last_skips = []                                                # 그 분의 신호 가운데 급등한 뒤라 거른 것(실주문에는 넘기지 않는다. 기록하는 ob_paths 만 본다)
-        self.t_on, self.t_from = {}, {}                                     # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 그 시각}, {그 종목: 이어서 켜져 있는 것의 처음}
+        self.t_on, self.t_from = {}, {}                                     # {마지막으로 낸 값에서 사는 신호가 켜져 있던 종목: 켜진 것을 이번 읽기의 표본으로 본 마지막 시각}, {그 종목: 이어서 켜져 있는 것의 처음}
         self.late, self.late4 = {}, {}                                      # {지금 켜져 있는 신호가 급등한 뒤의 것인 종목: 'surge' 아직 그 위 · 'after' 내려왔지만 신호가 그때 그대로}. late4 = 네 시간까지 기억하면(적기만 한다)
         self.near, self.t_near = [], None                                   # 마지막 분에 직전 조건에 맞은 종목(점수 · 거래 많음은 빼고), 하나라도 있던 마지막 때
         self.s = state if state is not None else new_state()
@@ -632,11 +635,10 @@ class Pilot:
             if ok:
                 self.near.append(m)
                 self.t_near = now
-            self.t_on.pop(m, None)
             if ok and sc["busy"] and sc["tier"] == 2:
-                self.t_on[m] = now
                 self.t_from.setdefault(m, now)
-                if self.series[m].t_last == now:                        # 이번 읽기에서 표본까지 받은 것만 산다(앞 표본의 신호로 사지 않는다)
+                if self.series[m].t_last == now:                        # 이번 읽기에서 표본까지 받은 것만: 앞 표본의 신호로는 사지도 않고, 힘이 붙어 있다고 새로 치지도 않는다(제3세션 1/1: 꺾임 매도가 미뤄졌다)
+                    self.t_on[m] = now
                     for tags, sec in ((self.late, AFTER_SEC), (self.late4, LONG_SEC)):
                         if self.series[m].surge(sec) + 100 * TOL >= (p["surge_pct"] or SURGE_PCT):
                             tags[m] = "surge"
@@ -644,7 +646,7 @@ class Pilot:
                             tags[m] = "after"
                     (skips if p["surge_pct"] and m in self.late else cands).append((sc["score"], m, sc))
             else:                                                           # 신호가 꺼졌다 → 다음에 켜지는 것은 새 신호다
-                for x in (self.t_from, self.late, self.late4):
+                for x in (self.t_on, self.t_from, self.late, self.late4):
                     x.pop(m, None)
             if ok or every:
                 row = dict({"t": int(now), "m": m}, **{k: x[m] for k, x in (("late", self.late), ("late4", self.late4)) if m in x})

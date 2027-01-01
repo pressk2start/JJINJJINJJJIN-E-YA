@@ -67,7 +67,7 @@ r"""ob_tide — 시간이나 퍼센트가 아니라 흐름(체결과 호가)을 
   한 줄의 꼴: out = {법: [판 초, 까닭, 수수료 뺀 %]}(처음 산 것. 까닭 flow = 흐름이 꺾임, late = 더 들다 내려옴), again = {법: [그 뒤 다시 산 것들(ob_paths 와 같다), a · d 에는 새 신호에만 다시 산 것들도]},
       buy = {e · f: [처음 신호에 샀나, 그 뒤에 산 것들]}, tries = {표시의 수(또는 bare): 지금의 법이 들고 있는 동안 그만큼 켜진 첫 [초, 그때 팔면 순이익 %, 사는 신호가 켜져 있었나]},
       broke = A 가 처음 판 [초, {표시: 1 · 0 · null(모른다)}, 신호가 켜져 있었나, 고점에서 팔았으면 순이익 %], ended = 지금의 법이 꺾였다고 판 때의 [켜진 수, 아는 수, 10분 규칙으로 판 것인가],
-      mirror = 살 때 [돌아서 있었나, {거울 표시}], peak = 지금의 법으로 판 때까지의 고점에서 팔았으면 순이익 %, went = [처음 +0.5%(수수료를 빼고)에 간 초, 처음 −1% 에 간 초], flow = 체결을 다 받았나.
+      mirror = 살 때 [돌아서 있었나, {거울 표시}](주문을 낸 읽기까지의 것으로만 본다), lag = 주문을 내고 몇 초 뒤에야 체결을 확인했나(제때 확인한 것에는 없다. 있으면 표에 넣지 않고 따로 센다 — ob_cause 의 사는 쪽 표와 같다), peak = 지금의 법으로 판 때까지의 고점에서 팔았으면 순이익 %, went = [처음 +0.5%(수수료를 빼고)에 간 초, 처음 −1% 에 간 초], flow = 체결을 다 받았나.
 """
 import argparse
 import bisect
@@ -229,7 +229,7 @@ class Look(op.Trace):
     def tick(self, x):
         if self.full:
             return
-        if self.mirror is None and x[0] > self.head["from"]:      # 산 뒤 처음 읽은 것이다. 살 때의 흐름은 그 앞의 것으로만 본다
+        if self.mirror is None and x[0] > 0:                 # 주문을 낸 뒤 처음 읽은 것이다. 살 때의 흐름은 그 앞의 것으로만 본다
             fits, saw = self.rising(0.0)
             self.mirror = [int(fits), saw]
             for c in self.again.values():
@@ -310,7 +310,7 @@ class Look(op.Trace):
                    out={k: legs[k][0][2:5] for k in ("base",) + tuple(SELLS) + ("a60", "a30")}, again={k: [legs[x][1:] for x in (k, k + "2") if x in legs] for k in ("base",) + tuple(SELLS)},
                    buy={k: [int(self.again["runs", k].first), legs[k][self.again["runs", k].first:]] for k in BUYS},
                    tries=self.tries, broke=self.broke, ended=self.ended, mirror=self.mirror, peak=self.peak, went=[self.goal, (self.lv.get("-1") or [None])[0]])
-        return out
+        return dict(out, lag=op.lag(h)) if op.lag(h) else out
 
 
 def walk(lines, tape):
@@ -399,7 +399,7 @@ class Tide(oc.Choice):
         return " ↔ ".join("%s %s" % (name, "%d번 %+.2f%%" % (len(self.piles[key][0]), self.piles[key][0].mean()) if key in self.piles else "0번") for key, name in ((("산 것", 1), "돌아선 분에 산"), (("산 것", 0), "지금처럼 산")))
 
     def slots(self, ways):
-        return " · ".join("%s %s(%d번)" % (self.ways[k], self.daily(k), self.line[k, False].done().n) for k in ways)
+        return " · ".join("%s %s(모두 %d번)" % (self.ways[k], self.daily(k), self.line[k, False].done().n) for k in ways)
 
     def brief(self):
         """규칙을 정하기 앞의 것을 되짚은 것(참고)을 한 줄로."""
