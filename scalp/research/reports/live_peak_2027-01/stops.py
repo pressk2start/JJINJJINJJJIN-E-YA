@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "live_minute_2027-01"))
 import minute as mi  # noqa: E402
 import peak as pk  # noqa: E402
 
-WIDTHS = (1, 1.5, 2, 3)                                     # %. 지금은 1, 12/28 밤까지는 2
+WIDTHS = (1, 0.5, 0.7, 0.8, 1.5, 2, 3)                      # %. 첫 것(지금)이 기준, 12/28 밤까지는 2
 BUYS = {"base": "지금 조건", "tight": "호가 차이 0.2% 안만", "fresh": "손해 보고 판 종목은 새 신호에만"}
 
 
