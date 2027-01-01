@@ -64,3 +64,15 @@ def test_one_tick_spread_waits_at_the_back():
 def test_gap_after_waiting_is_unknown():
     assert ex.rest(path(FLAT[:3] + [(200, 1000, 1003, 0, 1000)]), 0, True, "front", 30) is None
     assert ex.rest(path(FLAT[:3]), 0, True, "front", 30) is None
+
+
+def test_resting_profit_order_from_the_start():
+    rows = [(0, 1000, 1001, 0, 1000), (5, 1005, 1006, 0, 1005), (10, 1011, 1012, 0, 1011), (15, 1012, 1013, 0, 1012), (20, 989, 990, 0, 989), (14400, 989, 990, 0, 989)]
+    p = path(rows)
+    won = ex.net(1012, 1000)                                  # 1%·수수료 → 1011.01 → 칸에 맞춰 1012
+    assert ex.ahead(p, 1000, (20, "stop", ex.net(989, 1000)), 1.0, False, False) == pytest.approx(won) and won > 1.0
+    assert ex.ahead(p, 1000, (10, "turn", 0.9), 1.0, False, True) == pytest.approx(0.9)      # 꺾임이 먼저
+    assert ex.ahead(p, 1000, (20, "stop", ex.net(989, 1000)), 2.0, False, False) == pytest.approx(ex.net(989, 1000))
+    near = path([(0, 1000, 1001, 0, 1000), (5, 1010, 1012, 900, 1012), (10, 989, 990, 0, 989)])
+    assert ex.ahead(near, 1000, (10, "stop", -1.2), 1.0, True, False) == pytest.approx(won)          # 닿으면
+    assert ex.ahead(near, 1000, (10, "stop", -1.2), 1.0, False, False) == pytest.approx(ex.net(989, 1000))      # 뚫려야

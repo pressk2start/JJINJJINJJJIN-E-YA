@@ -21,6 +21,7 @@ import peak as pk  # noqa: E402
 op, TOL, FEE, BIN, OURS = pk.op, 1e-9, 0.0005, 5, 6000.0
 WAITS, LATE, GAP = (15, 30, 60, 120), 1798416000 + 3 * 86400, 30.0      # LATE = 12/31 09:00 KST, GAP = 기다린 뒤의 읽기가 이보다 늦으면(초) 세지 않는다
 WAYS = {"front": "맨 앞", "back": "줄 뒤", "strict": "뚫려야"}
+GOALS = (0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 3.0)                  # 사자마자 걸어 두는 익절(수수료를 뺀 %)
 
 
 class Path(object):
@@ -72,6 +73,21 @@ def rest(p, k, sell, way, wait):
     return None
 
 
+def ahead(p, entry, was, goal, touch, turn):
+    """사자마자 수수료를 빼고 goal% 남는 값에 걸어 뒀으면 → 순이익 %. touch = 닿으면 체결로 친다, turn = 꺾이면 파는 지금 법(was = [초, 까닭, 순이익])도 함께 둔다."""
+    a, px = p.a[p.a[:, 0] > 0.05], entry * (1 + goal / 100.0) * (1 + FEE) / (1 - FEE)
+    tick = op.step_of(px)
+    px = np.ceil(px / tick - 1e-6) * tick
+    hit = (a[:, 1] >= px * (1 - TOL)) | (a[:, 3] > 0) & (a[:, 4] >= px * (1 - TOL) if touch else a[:, 4] > px * (1 + TOL))
+    end = (a[:, 1] <= entry * (1 - op.RULES[op.SELL][1]["stop"]) * (1 + op.ob.TOL)) | (a[:, 0] >= 4 * 3600 - 0.05)
+    if turn:
+        end |= a[:, 0] >= was[0] - 0.05
+    i, j = (int(np.argmax(x)) if x.any() else len(a) for x in (hit, end))
+    if i < j:
+        return net(px, entry)
+    return was[2] if turn and was[1] == "turn" else net(a[min(j, len(a) - 1), 1], entry)
+
+
 def net(px, entry):
     return 100.0 * (px * (1 - FEE) / (entry * (1 + FEE)) - 1)
 
@@ -87,6 +103,11 @@ def one(job):
             out["sell", way, wait] = None if x is None else (net(x[0], h["entry"]) - net(p.a[k, 1], h["entry"]), x[1])
             x = rest(p, k0, False, way, wait) if k0 is not None else None
             out["buy", way, wait] = None if x is None else (100.0 * (p.a[k0, 2] / x[0] - 1), x[1])
+    for goal in GOALS:
+        for touch in (False, True):
+            for turn in (False, True):
+                x = ahead(p, h["entry"], (sec, why, was), goal, touch, turn)
+                out["tp", goal, touch, turn] = (x - was, x > 0)
     return h["m"], h["t"], h["kind"] == "buy", why, was, None if k is None else net(p.a[k, 1], h["entry"]), out
 
 
@@ -110,6 +131,11 @@ def main(folder, work):
     print("둘째  사기 맨 앞 60초: " + table(rows, ("buy", "front", 60)))
     for name, ok in (("손절", lambda r: r[3] == "stop"), ("꺾임", lambda r: r[3] == "turn"), ("실제로 산 것", lambda r: r[2])):
         print("  팔기 맨 앞 60초 · %s: %s" % (name, table(rows, ("sell", "front", 60), ok)))
+    print("셋째  사자마자 +1% 에 걸어 두기 · 뚫려야 · 꺾임 없이(체결 = 이김): " + table(rows, ("tp", 1.0, False, False)))
+    for turn in (False, True):
+        for touch in (False, True):
+            for goal in GOALS:
+                print("  미리 +%g%% · %s · %s: %s" % (goal, "닿으면" if touch else "뚫려야", "꺾임도" if turn else "꺾임 없이", table(rows, ("tp", goal, touch, turn))))
     for side, word in (("sell", "팔기"), ("buy", "사기")):
         for way in WAYS:
             for wait in WAITS:
