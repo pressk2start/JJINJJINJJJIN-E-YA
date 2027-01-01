@@ -3,8 +3,8 @@
 
 받은 파일을 먼저 되살린다: python3 scalp/pilot/ob_pack.py --open 받은파일… --to <폴더>. 셈은 거래 서버 밖에서 한다. 받은 것과 신호마다의 줄(<일감>)은 저장소에 올리지 않는다 — 올리는 것은 글과 formula.json 뿐이다.
   python3 peak.py rows <폴더> <일감>     신호마다 한 줄씩. find.json = 찾는 날 · test.json = 확인하는 날의 살 때 모습만 · sealed.json = 확인하는 날의 산 뒤(test 말고는 아무것도 읽지 않는다)
-  python3 peak.py find <폴더> <일감>     찾는 날에서 공식을 정하고 글을 낸다 → <일감>/formula.json
-  python3 peak.py test <폴더> <일감>     그 formula.json 을 이 폴더에 옮겨 커밋한 뒤: 확인하는 날. 이 폴더의 것만 읽는다
+  python3 peak.py find <폴더> <일감>     찾는 날에서 공식을 정하고 글을 낸다 → <일감>/formula.json(정한 때가 함께 적힌다)
+  python3 peak.py test <폴더> <일감>     그 formula.json 을 이 폴더에 옮겨 커밋한 뒤: 확인하는 날. 이 폴더의 것만 읽는다. 공식을 정한 때의 앞(예비)과 뒤(독립)를 따로 낸다
 
 살 때의 모습(picture)은 적어 둔 줄을 차례로 먹이다가 그 초까지 읽은 것만으로 낸다. 뒤의 줄은 아직 먹이지 않았으므로 섞일 수 없고, 체결은 그 초까지 끝난 5초 칸만 센다.
 사고파는 셈은 서버가 아침 글에 쓰는 것과 같은 코드(ob_paths · ob_cause · ob_tide)다."""
@@ -17,6 +17,7 @@ import math
 import multiprocessing
 import os
 import sys
+import time
 
 import numpy as np
 
@@ -30,9 +31,12 @@ import ob_tide as ot  # noqa: E402
 
 FIRST, FIND_END, TEST = 1798416000.0, 1798416000.0 + 2 * 86400 + 20 * 3600, 1798416000.0 + 3 * 86400      # 12/28 09:00 · 12/31 05:00 · 12/31 09:00 KST
 HELD_OUT = 1799884800.0                                   # 급락 연구 열 종목을 여는 때(1/14 09:00 KST)
-TIMES, LIKE, MOST, SEEN = 500, 0.6, 5, 1700                # 뒤섞어 보는 횟수 · 이만큼 닮았으면(순위 상관) 하나만 · 많아야 몇 개 · 사기 몇 초 앞부터는 적혀 있어야 하나
+TIMES, LIKE, MOST, SEEN = 500, 0.6, 5, 1700                # 뒤섞어 보는 횟수(두 차례로 저마다) · 이만큼 닮았으면(순위 상관) 하나만 · 많아야 몇 개 · 사기 몇 초 앞부터는 적혀 있어야 하나
+BLOCK = 7200                                              # 같은 때로 묶는 길이(초). 한 시간 · 두 시간 · 네 시간을 지어낸 기록으로 견주어 정했다(plan.md)
 WORKERS, FORMULA = min(4, os.cpu_count() or 1), os.path.join(HERE, "formula.json")      # 커밋해 둔 공식
 PEAKS = (("본전에도 못 감", -1e9, 0.0), ("0 ~ 0.5", 0.0, 0.5), ("0.5 ~ 1", 0.5, 1.0), ("1 ~ 2", 1.0, 2.0), ("2% 이상", 2.0, 1e9))
+ALSO = {"본전에도 못 감": lambda y: 100.0 * (y["peak"] < 0), "+0.5% 에 먼저": lambda y: 100.0 * oc.reached(y), "+1% 에 먼저": lambda y: 100.0 * (y["peak"] >= 0.9975),
+        "4시간 고점": lambda y: y["high"]["240"]}            # 보조 물음: 공식을 고르는 데 쓰지 않는다. 앞의 셋은 %(0.0025 의 여유는 ob_cause 와 같다), 넷째는 손절 · 매도와 상관없이 본 고점
 WAYS = {"base": "지금 그대로", "tight": "호가 차이 0.2% 안만", "low": "5분 저점이 안 낮아진 것만", "both": "그 둘 다 맞아야", "either": "둘 다 어긋난 것만 거르기", "turn": "산 쪽 몫이 늘 때만",
         "only": "힘 표시 셋 이상만", "up": "흐름이 위로 돌아선 분에만", "fresh": "손해 보고 판 종목은 새 신호에만", "mine": "공식"}
 
@@ -51,6 +55,45 @@ def ratio(a, b):
 
 
 # ---------------------------------------------------------------- 신호 하나
+def mid(r):
+    return (r[1] + r[2]) / 2.0
+
+
+def until(rows, at, sec, slack):
+    """sec 초까지 마지막으로 읽은 줄. 그보다 slack 초 넘게 앞의 것뿐이면 None. at = 줄마다의 초."""
+    i = bisect.bisect_right(at, sec + 1e-6) - 1
+    return rows[i] if i >= 0 and sec - at[i] <= slack else None
+
+
+def lower(rows, at, sec):
+    """최근 5분의 가장 낮은 매수 1호가가 그 앞 5분의 것보다 몇 % 위인가(− 면 저점이 낮아졌다)."""
+    lows = [[r[1] for r in rows[bisect.bisect_right(at, sec - a + 1e-6):bisect.bisect_right(at, sec - b + 1e-6)]] for a, b in ((300, 0), (600, 300))]
+    return 100.0 * (min(lows[0]) / min(lows[1]) - 1) if all(lows) else None
+
+
+def opened(lines):
+    """글 줄들 → 되살린 줄들. 쓰다 만 줄은 건너뛴다. 12/29 15:51 앞의 판이 적은 것에는 사는 조건이 보는 모습(by = [30분 변화, 급등한 뒤인가, 5분 저점])이 없다. 적어 둔 호가로 채운다:
+    머리의 것은 산 때까지, 신호가 켜진 분의 것은 그 읽기까지의 줄만 쓴다(ob_paths 의 market · lower 와 같은 셈). 급등한 뒤인가는 여기서 쓰지 않으므로 0 으로 둔다."""
+    out = []
+    for x in lines:
+        try:
+            out.append(json.loads(x))
+        except ValueError:
+            continue
+    rows = [x for x in out if isinstance(x, list)]
+    at = [x[0] for x in rows]
+
+    def by(sec):
+        now, was, low = until(rows, at, sec, op.SAME), until(rows, at, sec - 1800, 20), lower(rows, at, sec)
+        return [round(100.0 * (mid(now) / mid(was) - 1), 4) if now and was else None, 0, None if low is None else round(low, 4)]
+    for x in out:
+        if isinstance(x, dict) and "head" in x and "by" not in x["head"]:
+            x["head"]["by"] = by(0.0)
+        elif isinstance(x, dict) and "v" in x and len(x["v"]) > 1 and x["v"][1] and "by" not in x:
+            x["by"] = by(x["v"][0])
+    return out
+
+
 class Story(oc.Look):
     """적어 둔 4시간을 차례로 먹인다. ob_cause 의 셈에 더해 살 때의 모습(zero), 지금처럼 다시 산 때마다의 모습(bought), 꼭대기(best), fits 가 있으면 그것이 사라고 한 분에만 산 것(mine)."""
 
@@ -91,12 +134,7 @@ class Story(oc.Look):
     def picture(self, sec):
         """지금까지 먹인 것만으로 낸 모습 → {이름: 값 또는 None(모른다)}. sec = 사는 초(체결은 그때까지 끝난 칸만)."""
         rows, at, last, f = self.rows, self.secs, self.rows[-1], {}
-        mid = lambda r: (r[1] + r[2]) / 2.0                  # noqa: E731
-
-        def then(ago, slack):
-            """ago 초 전에 마지막으로 읽은 줄."""
-            i = bisect.bisect_right(at, sec - ago + 1e-6) - 1
-            return rows[i] if i >= 0 and sec - ago - at[i] <= slack else None
+        then = lambda ago, slack: until(rows, at, sec - ago, slack)      # ago 초 전에 마지막으로 읽은 줄      # noqa: E731
 
         def level(ago, i):
             """ago 초 전까지 15초 동안 읽은 i 째 값의 평균."""
@@ -110,7 +148,7 @@ class Story(oc.Look):
         by, mk = by or [None] * 3, mk or [None] * 4
         bb, ba = last[1], last[2]
         # 호가
-        f["호가 차이 %"], f["호가 차이 단위"], f["한 단위 %"] = 200.0 * (ba - bb) / (ba + bb), (ba - bb) / op.step_of(ba), 100.0 * op.step_of(ba) / ba
+        f["호가 차이 %"], f["호가 차이 단위"], f["한 단위 %"] = 200.0 * (ba - bb) / (ba + bb), round((ba - bb) / op.step_of(ba), 6), 100.0 * op.step_of(ba) / ba
         sig = self.head.get("sig") or {}
         for i, (k, name) in enumerate((("score", "점수"), ("r_bid", "매수 순위"), ("r_ask", "매도 순위"), ("r_share", "쏠림 순위"))):
             f[name] = sig.get(k) if v is None else v["v"][4 + i] if len(v["v"]) > 4 + i else None
@@ -128,13 +166,14 @@ class Story(oc.Look):
         won = lambda ago: self.flow.upto(sec, ago)           # noqa: E731
         for ago, name in ((15, "15초"), (30, "30초"), (60, "1분"), (180, "3분"), (300, "5분")):
             f["산 쪽 몫 " + name] = 100.0 * won(ago)[0] / sum(won(ago)) if sum(won(ago)) > 0 else None
-        f["산 쪽 몫의 움직임"] = oc.swing(won(60), won(300))
+        f["산 쪽 몫의 움직임"], f["산 쪽 몫의 움직임 15초"] = oc.swing(won(60), won(300)), oc.swing(won(15), won(60))
         usual, px = sum(won(1800)) / 30.0, 1.0 if self.head.get("unit") == "krw" else mid(last)
         f["1분 거래 ÷ 평소"], f["1분 순매수 ÷ 매도 5단"] = ratio(float(sum(won(60))), usual), ratio(won(60)[0] - won(60)[1], last[6] * px)
         rel = oc.ahead(by, mk)
         saw = self.force(sec, sec, bb, ba, rel)
         f["매수벽이 버틴 분"], f["다시 찬 매수 ÷ 맞은 것"], f["1분 판 쪽 ÷ 평소"], f["산 쪽 ÷ 줄어든 매도"] = self.stand(sec) / 60.0, saw["fill"][1], saw["hold"][1], saw["eaten"][1]
         f["상승 효율"], f["상승 효율의 변화"] = self.ease(sec, then)
+        f["산 만큼 오른 폭"], f["판 만큼 내린 폭"] = self.answer(sec, then, usual)
         # 값
         for ago, name in ((30, "30초"), (60, "1분"), (180, "3분"), (300, "5분"), (900, "15분"), (1800, "30분")):
             f["값 변화 " + name] = change(ago)
@@ -144,8 +183,7 @@ class Story(oc.Look):
         four = [p[1] for p in far if p[0] >= sec - 14400] + [mid(r) for r in rows[bisect.bisect_left(at, sec - 14400):]]
         lo, hi = min(four), max(four)
         f["4시간 폭"], f["4시간 안의 자리"] = 100.0 * (hi / lo - 1), ratio(mid(last) - lo, hi - lo)
-        lows = [[r[1] for r in rows[bisect.bisect_right(at, sec - a + 1e-6):bisect.bisect_right(at, sec - b + 1e-6)]] for a, b in ((300, 0), (600, 300))]
-        f["5분 저점 − 앞 5분 저점"] = 100.0 * (min(lows[0]) / min(lows[1]) - 1) if all(lows) else None
+        f["5분 저점 − 앞 5분 저점"] = lower(rows, at, sec)
         f["30분 고점에서"] = 100.0 * (mid(last) / max(mid(r) for r in rows[bisect.bisect_left(at, sec - 1800):]) - 1)
         steps = [then(60 * k, 30) for k in range(31)]
         moves = [100.0 * (mid(a) / mid(b) - 1) for a, b in zip(steps, steps[1:]) if a and b]
@@ -172,6 +210,18 @@ class Story(oc.Look):
             out.append(100.0 * ((a and b) and (b[1] + b[2]) / (a[1] + a[2]) - 1) / much if a and b and much >= ot.SOME else None)
         return out[0], None if None in out else out[0] - out[1]
 
+    def answer(self, sec, then, usual):
+        """직전 5분을 15초씩 스무 토막으로 나눈다 → (산 쪽이 더 많던 토막들에서 오른 폭 % ÷ 그 토막들의 산 금액 − 판 금액이 평소 몇 분어치인가, 판 쪽이 더 많던 토막들에서 내린 폭으로 똑같이).
+        앞의 것이 작으면 사도 안 오른다(위에서 받아 판다), 뒤의 것이 작으면 팔아도 안 내린다(밑에서 받아 산다). 그 금액이 평소 1분의 SOME 배가 안 되면 모른다."""
+        sums = {1: [0.0, 0.0], -1: [0.0, 0.0]}
+        for k in range(20 if usual > 0 else 0):
+            a, b, (up, down) = then(15 * k, 10), then(15 * k + 15, 10), self.flow.upto(sec - 15 * k, 15)
+            if a and b and up != down:
+                one = sums[1 if up > down else -1]
+                one[0] += 100.0 * (mid(a) / mid(b) - 1)
+                one[1] += abs(up - down) / usual
+        return tuple(way * sums[way][0] / sums[way][1] if sums[way][1] >= ot.SOME else None for way in (1, -1))
+
 
 def each(folder):
     return sorted(glob.glob(os.path.join(folder, "paths", "raw", "*", "*.jsonl.gz")))
@@ -182,7 +232,8 @@ def one(job):
     path, formula, before = job
     with gzip.open(path, "rt", encoding="utf-8") as f:
         lines = [x for x in f if x.strip()]
-    head = json.loads(lines[0]).get("head") if lines else None
+    told = opened(lines)
+    head = told[0].get("head") if told and isinstance(told[0], dict) else None
     if not head:
         return None, "머리 줄이 없음"
     flow = os.path.join(os.path.dirname(path).replace(os.path.join("paths", "raw"), "flow"), head["id"] + ".json.gz")
@@ -197,11 +248,8 @@ def one(job):
     tape = ot.Tape(got["bins"], got["full"])
     fits = (lambda x: buys(formula, dict(x, **before))) if formula else None
     story = Story(head, oc.Flow(got["bins"], got["full"]), tape, fits)
-    for x in lines[1:]:
-        try:
-            story.feed(json.loads(x))
-        except ValueError:                                   # 쓰다 만 줄
-            continue
+    for x in told[1:]:
+        story.feed(x)
     if story.zero is None or not story.n or story.secs[0] > -SEEN:
         return None, "산 때까지의 줄이 모자람"
     r = story.row()
@@ -211,7 +259,7 @@ def one(job):
         return {"id": r["id"], "mine": [int(story.mine.first), story.legs(story.mine)[story.mine.first:]]}, None
     up = [x for x in ot.walk(lines, tape) if x][0]
     return dict({k: r[k] for k in ("id", "kind", "m", "t", "at", "sig")}, low5=r["before"]["low5"], x=story.zero, more=story.bought,
-                y=dict({k: r[k] for k in ("out", "again", "pick", "turn", "only", "went", "high")}, up=up["buy"]["e"], peak=round(story.best, 4))), None
+                y=dict({k: r[k] for k in ("pick", "turn", "only", "went", "high")}, out={"base": r["out"]["base"]}, again={"base": r["again"]["base"]}, up=up["buy"]["e"], peak=round(story.best, 4))), None
 
 
 def walk(folder, formula=None, before=None):
@@ -246,39 +294,52 @@ def net(r):
 
 
 class Half(object):
-    """값 하나의 위 절반 − 아래 절반: 손익(들)을 넣으면 (차이, 오차, 날마다의 차이). 오차는 (종목, 날)을 한 덩어리로 보고 낸다."""
+    """값 하나의 위 절반 − 아래 절반: 손익(들)을 넣으면 (차이, 오차, 날마다의 차이).
+    오차는 (종목, 날)로 묶은 것과 같은 두 시간으로 묶은 것을 함께 센다(둘의 합 − 종목도 시간도 같은 것, 둘 어느 쪽보다 작지 않게): 같은 종목의 이어진 신호는 4시간이 겹치고, 같은 때의 신호들은 시장과 함께 움직인다."""
 
     def __init__(self, rows, up):
         """up = 줄마다 1(위) · 0(아래) · None(모른다)."""
         self.idx = np.array([i for i, u in enumerate(up) if u is not None], int)
         self.up = np.array([bool(up[i]) for i in self.idx], bool)
-        names, self.days = {}, np.array([day_of(rows[i]["t"]) for i in self.idx], int)
-        self.who = np.array([names.setdefault((rows[i]["m"], day_of(rows[i]["t"])), len(names)) for i in self.idx], int)
-        self.n = len(names)
-        self.ok = min(int(self.up.sum()), int((~self.up).sum())) >= 10 and self.n > 1
+        self.days, self.sets = np.array([day_of(rows[i]["t"]) for i in self.idx], int), []
+        for of in (lambda r: (r["m"], day_of(r["t"])), lambda r: int(r["t"] // BLOCK), lambda r: (r["m"], int(r["t"] // BLOCK))):
+            names = {}
+            who = np.array([names.setdefault(of(rows[i]), len(names)) for i in self.idx], int)
+            order = np.argsort(who, kind="stable")
+            self.sets.append((order, np.flatnonzero(np.diff(who[order], prepend=-1)), len(names)))      # 묶음마다 모아 놓는 차례 · 묶음이 시작하는 자리 · 묶음의 수
+        self.ok = min(int(self.up.sum()), int((~self.up).sum())) >= 10 and min(n for _o, _s, n in self.sets) > 1
 
-    def see(self, ys, days=True):
-        y, up = ys[self.idx], self.up
-        a, b = y[up].mean(), y[~up].mean()
-        v = np.where(up, (y - a) / up.sum(), (b - y) / (~up).sum())
-        err = math.sqrt(float((np.bincount(self.who, v) ** 2).sum()) * self.n / (self.n - 1))
-        by = {}
-        for d in np.unique(self.days) if days else ():
+    def many(self, ys):
+        """손익이 여러 벌(벌 × 줄) → (차이들, 오차들)."""
+        y, up = ys[:, self.idx], self.up
+        a, b = y[:, up].mean(1), y[:, ~up].mean(1)
+        v = np.where(up, (y - a[:, None]) / up.sum(), (b[:, None] - y) / (~up).sum())
+        coin, hours, both = ((np.add.reduceat(v[:, order], start, axis=1) ** 2).sum(1) * n / (n - 1.0) for order, start, n in self.sets)
+        return a - b, np.maximum(np.sqrt(np.maximum(np.maximum(coin, hours), coin + hours - both)), 1e-9)
+
+    def daily(self, ys):
+        y, out = ys[self.idx], {}
+        for d in np.unique(self.days):
             e = self.days == d
-            by[int(d)] = float(y[e & up].mean() - y[e & ~up].mean()) if (e & up).any() and (e & ~up).any() else None
-        return float(a - b), err, by
+            out[int(d)] = float(y[e & self.up].mean() - y[e & ~self.up].mean()) if (e & self.up).any() and (e & ~self.up).any() else None
+        return out
+
+    def see(self, ys):
+        diff, err = self.many(ys[None])
+        return float(diff[0]), float(err[0]), self.daily(ys)
 
 
 def halves(rows, name):
-    """→ (가운데 값, Half). 값이 몇 가지뿐이라 가운데 값이 가장 작은 값이면 그것보다 큰 것을 위로 친다."""
+    """→ (위 절반이 시작하는 값, Half). 값이 몇 가지뿐이라 가운데 값이 가장 작은 값이면 그것보다 큰 것부터 위로 친다."""
     xs = [r["x"][name] for r in rows]
     known = sorted(x for x in xs if x is not None)
-    if len(known) < 40:
+    if len(known) < 40 or known[0] == known[-1]:
         return None, None
-    mid = known[len(known) // 2]
-    above = (lambda x: x > mid) if known[0] == mid else (lambda x: x >= mid)
-    half = Half(rows, [None if x is None else above(x) for x in xs])
-    return mid, half if half.ok else None
+    cut = known[len(known) // 2]
+    if cut == known[0]:
+        cut = known[bisect.bisect_right(known, cut)]
+    half = Half(rows, [None if x is None else x >= cut for x in xs])
+    return cut, half if half.ok else None
 
 
 def ranks(xs):
@@ -301,19 +362,48 @@ def alike(rows, names):
     return out
 
 
-def choose(half, ys, corr):
-    """plan.md 의 차례 1 · 2 → [(이름, 방향, 차이, 오차)]: 차이가 오차의 두 배를 넘고 날마다의 부호가 같은 것을 뚜렷한 차례로, 닮은 것은 하나만, 많아야 MOST 개. 그리고 모든 값 가운데 가장 센 |차이| ÷ 오차."""
-    good, most = [], 0.0
-    for name, h in half.items():
-        diff, err, _ = h.see(ys, False)
-        most = max(most, abs(diff) / err)
-        if abs(diff) > 2 * err and all(d is not None and d * diff > 0 for d in h.see(ys)[2].values()):
+def turns(rows, times, rng):
+    """뒤섞은 차례 → (2 × times 벌, 줄): j 째 벌의 i 째 신호는 [j, i] 째 신호의 손익을 받는다. 이어져 있던 것은 이어진 채로 두고 살 때의 모습과의 짝만 깬다.
+    앞의 times 벌: 날마다 시각 차례로 늘어놓은 손익을 한꺼번에 민다(그날의 10 ~ 90%. 같은 때의 신호들은 함께 움직인다). 뒤의 times 벌: 종목마다 모아 시각 차례로 늘어놓고 종목의 차례를 바꾼다(같은 종목의 신호는 이어진다)."""
+    out, keys = np.empty((2 * times, len(rows)), int), [(r["m"], r["t"]) for r in rows]
+    for d in days_of(rows):
+        idx = np.array(sorted((i for i, r in enumerate(rows) if day_of(r["t"]) == d), key=lambda i: keys[i][::-1]), int)
+        least = max(1, len(idx) // 10)
+        for j in range(times):
+            out[j, idx] = np.roll(idx, int(rng.integers(least, max(least, len(idx) - least) + 1)))
+    line = np.array(sorted(range(len(rows)), key=lambda i: keys[i]), int)
+    coins = [line[[rows[i]["m"] == m for i in line]] for m in sorted({m for m, _t in keys})]
+    for j in range(times):
+        out[times + j, line] = np.concatenate([coins[i] for i in rng.permutation(len(coins))])
+    return out
+
+
+def strongest(seen):
+    """{이름: (차이들, 오차들)} → 벌마다 모든 값 가운데 가장 센 |차이| ÷ 오차."""
+    return np.max([np.abs(d) / e for d, e in seen.values()], axis=0) if seen else np.zeros(1)
+
+
+def line95(most):
+    """우연의 95% 선: 뒤섞은 두 차례에서 이보다 센 비율을 더하면 5% 가 되는 값. 시각 차례로 민 것은 종목의 우연을, 종목을 바꾼 것은 때의 우연을 놓치므로 둘을 더한다."""
+    return float(np.sort(most)[int(0.975 * len(most))])
+
+
+def often(hit):
+    """뒤섞은 두 차례 저마다의 비율을 더한 것(많아야 1)."""
+    return min(1.0, sum(float(np.mean(x)) for x in np.split(np.asarray(hit), 2)))
+
+
+def choose(half, ys, corr, seen=None):
+    """plan.md 의 차례 1 · 2 → [(이름, 방향, 차이, 오차)]: 차이가 오차의 두 배를 넘고 날마다의 부호가 같은 것을 뚜렷한 차례로, 닮은 것은 하나만, 많아야 MOST 개. seen = 미리 셈해 둔 {이름: (차이, 오차)}."""
+    good = []
+    for name, (diff, err) in (seen or {k: h.see(ys)[:2] for k, h in half.items()}).items():
+        if abs(diff) > 2 * err and all(d is not None and d * diff > 0 for d in half[name].daily(ys).values()):
             good.append((abs(diff) / err, name, 1 if diff > 0 else -1, diff, err))
     out = []
     for _, name, way, diff, err in sorted(good, reverse=True):
         if len(out) < MOST and all(abs(corr[name, x[0]]) < LIKE for x in out):
             out.append((name, way, diff, err))
-    return out, most
+    return out
 
 
 def grid(xs):
@@ -339,24 +429,28 @@ def buys(formula, x, line="line"):
 
 
 def find(rows, times=TIMES, seed=1):
-    """찾는 날의 줄들 → {parts · line · top(공식. 남은 값이 없으면 parts 가 비었다), got · half(값마다) · luck(뒤섞은 세상에서도 그만큼 나온 비율) · sizes · strong(뒤섞은 세상에서 가장 센 값의 95% 선) · rare(뒤섞은 세상에서 가장 센 값이 여기의 가장 센 값만큼 센 비율)}."""
+    """찾는 날의 줄들 → {parts · line · top(공식. 남은 값이 없으면 parts 가 비었다) · also(보조 물음마다 가장 센 값 셋과 그 자르는 값), got · half(값마다), 살 때의 모습과 손익이 아무 상관이 없게 뒤섞은 세상에서:
+    luck(값이 그만큼 남은 비율) · sizes(남은 수) · strong(가장 센 값의 95% 선) · rare(가장 센 값이 여기의 가장 센 값만큼 센 비율) · lines(보조 물음마다의 95% 선)}."""
     names, ys = list(rows[0]["x"]), np.array([net(r) for r in rows])
-    half = {k: h for k, (_mid, h) in ((k, halves(rows, k)) for k in names) if h}
+    cut = {k: (c, h) for k, (c, h) in ((k, halves(rows, k)) for k in names) if h}
+    half = {k: h for k, (_c, h) in cut.items()}
     corr = alike(rows, list(half))
-    got, best = choose(half, ys, corr)
-    rng, day, sizes, most = np.random.default_rng(seed), np.array([day_of(r["t"]) for r in rows]), collections.Counter(), []
-    for _ in range(times):                                   # 손익을 날 안에서 뒤섞는다: 살 때의 모습과 손익이 아무 상관이 없는 세상
-        fake = ys.copy()
-        for d in np.unique(day):
-            fake[day == d] = rng.permutation(ys[day == d])
-        some, top = choose(half, fake, corr)
-        sizes[len(some)] += 1
-        most.append(top)
-    out = {"parts": [(name, way, grid(r["x"][name] for r in rows if r["x"][name] is not None)) for name, way, _d, _e in got], "line": None, "top": None}
+    turn = turns(rows, times, np.random.default_rng(seed))
+    got = choose(half, ys, corr)
+    seen = {k: h.many(ys[turn]) for k, h in half.items()}
+    sizes = [len(choose(half, ys[idx], corr, {k: (d[j], e[j]) for k, (d, e) in seen.items()} if seen else None)) for j, idx in enumerate(turn)]
+    most, best = strongest(seen), strongest({k: h.many(ys[None]) for k, h in half.items()})[0]
+    also, lines = {}, {}
+    for name, of in ALSO.items():
+        y = np.array([of(r["y"]) for r in rows], float)
+        said = {k: h.see(y)[:2] for k, h in half.items()}
+        also[name] = [[k, cut[k][0], d, e] for k, (d, e) in sorted(said.items(), key=lambda x: -abs(x[1][0]) / x[1][1])[:3]]
+        lines[name] = line95(strongest({k: h.many(y[turn]) for k, h in half.items()})) if half else 0.0
+    out = {"parts": [(name, way, grid(r["x"][name] for r in rows if r["x"][name] is not None)) for name, way, _d, _e in got], "line": None, "top": None, "also": also}
     if got:
         all_of = sorted(score(out, r["x"]) or 0.0 for r in rows)
         out.update(line=all_of[len(all_of) // 2], top=all_of[len(all_of) * 2 // 3])
-    return dict(out, got=got, half=half, sizes=sizes, luck=sum(n for k, n in sizes.items() if k >= max(1, len(got))) / float(times), strong=sorted(most)[int(0.95 * times)], rare=sum(x >= best for x in most) / float(times))
+    return dict(out, got=got, half=half, lines=lines, sizes=collections.Counter(sizes), luck=float(np.mean([k >= max(1, len(got)) for k in sizes])), strong=line95(most) if seen else 0.0, rare=often(most >= best) if seen else 1.0)
 
 
 # ---------------------------------------------------------------- 글
@@ -375,6 +469,26 @@ def versus(rows, up):
     more = " · 차이 %+.2f%%p(±%.2f)" % (half.see(np.array([net(r) for r in rows]))[0], 2 * half.see(np.array([net(r) for r in rows]))[1]) if half.ok else ""
     dim = sum(u is None for u in up)
     return side(a) + " ↔ " + side(b) + more + (" · 모르는 것 %d" % dim if dim else "")
+
+
+def far(rows):
+    """보조 물음 넷을 한 줄로."""
+    return " · ".join("%s %s" % (name, "%+.2f%%(평균)" % mean([of(r["y"]) for r in rows]) if name == "4시간 고점" else "%.0f%%" % mean([of(r["y"]) for r in rows])) for name, of in ALSO.items()) if rows else "-"
+
+
+def also_text(rows, also, lines=None):
+    """보조 물음마다, 찾는 날에 가장 셌던 값 셋의 위 절반 − 아래 절반. lines(우연의 95% 선)가 있으면 찾는 날의 글, 없으면 찾는 날의 자르는 값 그대로 다른 날을 갈라 다시 잰 글."""
+    out = []
+    for name, of in ALSO.items():
+        y, some, form = np.array([of(r["y"]) for r in rows], float), [], "%+.2f" if name == "4시간 고점" else "%+.1f"
+        for k, cut, diff, err in also[name]:
+            if lines:
+                some.append(("%s " + form + "(±" + form[:1] + form[2:] + ")%s") % (k, diff, 2 * err, " ← 선을 넘음" if abs(diff) / err > lines[name] else ""))
+            else:
+                half = Half(rows, [None if r["x"][k] is None else r["x"][k] >= cut for r in rows])
+                some.append(("%s 찾는 날 " + form + " → %s") % (k, diff, (form + "(±" + form[:1] + form[2:] + ")") % (half.see(y)[0], 2 * half.see(y)[1]) if half.ok else "모자람"))
+        out.append("%s: %s%s" % (name, " · ".join(some) or "-", " | 우연의 95%% 선 %.1f" % lines[name] if lines else ""))
+    return out
 
 
 def named(rows):
@@ -431,7 +545,7 @@ def ways_of(rows, mine):
         if k == "mine" and not mine:
             continue
         ok = [r for r in rows if kept(r, k)]
-        out.append("%s: %s · 신호의 %.0f%% · 이긴 것의 %.0f%% 가 남음 | %s" % (name, side(ok), 100.0 * len(ok) / len(rows), 100.0 * sum(bool(kept(r, k)) for r in won) / max(1, len(won)), simulated(rows, k)))
+        out.append("%s: %s · 신호의 %.0f%% · 이긴 것의 %.0f%% 가 남음 | %s | %s" % (name, side(ok), 100.0 * len(ok) / len(rows), 100.0 * sum(bool(kept(r, k)) for r in won) / max(1, len(won)), far(ok), simulated(rows, k)))
     return out
 
 
@@ -551,6 +665,7 @@ def found_text(rows, got):
     out = ["찾는 날(%s ~ %s): 신호 %d번(산 것 %d · 안 산 신호 %d) · %d종목" % (op.since_text(rows[0]["t"]), op.since_text(rows[-1]["t"]), len(rows), sum(r["kind"] == "buy" for r in rows), sum(r["kind"] != "buy" for r in rows), len({r["m"] for r in rows}))]
     out += peaks_text(rows) + hours_text(rows) + ["", "살 때의 모습(본전에도 못 감 · 0 ~ 0.5 · 0.5 ~ 1 · 1 ~ 2 · 2% 이상의 가운데 값):"] + ["  " + x for x in values_text(rows, got)]
     out += ["", "이름 붙은 물음 셋:"] + ["  " + x for x in named(rows)]
+    out += ["", "보조 물음 넷(공식을 고르는 데 쓰지 않는다. %s). 저마다 가장 센 값 셋의 위 절반 − 아래 절반(%%p):" % far(rows)] + ["  " + x for x in also_text(rows, got["also"], got["lines"])]
     if got["parts"]:
         out += ["", "공식: " + " + ".join("%s(%s%s)" % (name, "클수록" if way > 0 else "작을수록", "" if abs(diff) / err > got["strong"] else ", 우연일 수 있음") for name, way, diff, err in got["got"])]
         out += ["  겹치지 않는 신호만 보아도: " + " · ".join("%s %s" % (name, versus(alone(rows), [None if r["x"][name] is None else (r["x"][name] >= halves(rows, name)[0]) for r in alone(rows)])) for name, _w, _d, _e in got["got"])]
@@ -563,12 +678,28 @@ def found_text(rows, got):
 
 def tested_text(rows, formula, what):
     """공식이 정해진 뒤의 글. what = 어느 날들인가."""
+    if not rows:
+        return [what + ": 아직 신호가 없다"]
     out = [what + ": 신호 %d번 · %d일" % (len(rows), len(days_of(rows)))]
     if formula["parts"]:
         for line, name in (("line", "위 절반만"), ("top", "위 3분의 1만")):
-            out.append("  공식이 사라고 한 것 ↔ 사지 말라고 한 것(%s): %s" % (name, versus(rows, [buys(formula, r["x"], line) for r in rows])))
+            said = [buys(formula, r["x"], line) for r in rows]
+            out.append("  공식이 사라고 한 것 ↔ 사지 말라고 한 것(%s): %s" % (name, versus(rows, said)))
+            out.append("    " + " ↔ ".join(far([r for r, u in zip(rows, said) if u == k]) for k in (1, 0)))
         out.append("  다시 줄 세우기(사는 것은 지금 그대로, 자리가 모자랄 때 공식 점수로): %s ↔ 지금 %s" % (simulated(rows, "base", formula), simulated(rows, "base")))
     out += ["  " + x for x in ways_of(rows, bool(formula["parts"]))] + ["  " + x for x in named(rows)]
+    return out
+
+
+def confirmed(rows, formula):
+    """확인하는 날의 글: 공식을 정한 때의 앞(그때 이미 있던 기록 = 예비 검증)과 뒤(새로 난 신호 = 독립 검증)를 섞지 않는다."""
+    out = []
+    for what, some in (("예비 검증(12/31 09:00 ~ 공식을 정한 %s. 으뜸의 판정에 쓰지 않는다)" % op.since_text(formula["made"]), [r for r in rows if r["t"] < formula["made"]]),
+                       ("독립 검증(공식을 정한 뒤에 난 신호)", [r for r in rows if r["t"] >= formula["made"]])):
+        out += tested_text(some, formula, what)
+        if some:
+            out += ["  보조 물음 넷, 찾는 날에 가장 셌던 값 셋씩(%p):"] + ["    " + x for x in also_text(some, formula["also"])] + peaks_text(some) + hours_text(some)
+        out.append("")
     return out
 
 
@@ -607,13 +738,12 @@ def main(argv):
     elif what == "find":
         rows = read(path("find"))
         got = find(rows)
-        formula = {k: got[k] for k in ("parts", "line", "top")}
+        formula = dict({k: got[k] for k in ("parts", "line", "top", "also")}, made=round(time.time()))
         write(path("formula"), formula)
         print("\n".join(found_text(rows, got) + [""] + tested_text(with_mine(rows, folder, formula), formula, "찾는 날에 그대로 대 보면(찾은 날이라 좋게 나오는 것이 당연하다)")))
     elif what == "test":
         rows, sealed, formula = read(path("test")), read(path("sealed")), read(FORMULA)
-        rows = with_mine([dict(r, y=sealed[r["id"]]) for r in rows], folder, formula)
-        print("\n".join(tested_text(rows, formula, "확인하는 날(%s ~ %s)" % (op.since_text(rows[0]["t"]), op.since_text(rows[-1]["t"]))) + [""] + peaks_text(rows) + hours_text(rows)))
+        print("\n".join(confirmed(with_mine([dict(r, y=sealed[r["id"]]) for r in rows], folder, formula), formula)))
     else:
         raise SystemExit(__doc__)
 

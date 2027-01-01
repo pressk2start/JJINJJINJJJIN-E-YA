@@ -9,6 +9,7 @@ import os
 import random
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -24,6 +25,7 @@ spec = importlib.util.spec_from_file_location("live_peak", os.path.join(HERE, ".
 peak = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(peak)
 T = tc.T
+DAY = T // 86400 * 86400                                     # 하루가 시작하는 때(09:00 KST)
 
 
 def put(path, text):
@@ -72,7 +74,8 @@ class Stories(unittest.TestCase):
         a, b = ({r["id"]: r for r in x.recount(os.path.join(self.folder, "paths"), os.path.join(self.folder, "flow"))} for x in (oc, ot))
         self.assertEqual(sorted(rows), sorted(self.stories))
         for oid, r in rows.items():
-            self.assertEqual({k: r["y"][k] for k in ("out", "again", "pick", "turn", "only", "went", "high")}, {k: a[oid][k] for k in ("out", "again", "pick", "turn", "only", "went", "high")})
+            self.assertEqual({k: r["y"][k] for k in ("pick", "turn", "only", "went", "high")}, {k: a[oid][k] for k in ("pick", "turn", "only", "went", "high")})
+            self.assertEqual([r["y"][k] for k in ("out", "again")], [{"base": a[oid][k]["base"]} for k in ("out", "again")])
             self.assertEqual((r["y"]["up"], r["low5"]), (b[oid]["buy"]["e"], a[oid]["before"]["low5"]))
             self.assertEqual([round(s, 2) for s, _x in r["more"]], [x[0] for x in a[oid]["again"]["base"][0]])
             entry, paid, seen, best = r["y"]["out"], self.stories[oid]["head"]["paid"], self.stories[oid]["ticks"], []
@@ -84,7 +87,8 @@ class Stories(unittest.TestCase):
             self.assertAlmostEqual(r["y"]["peak"], max(best), 3, (oid, entry))
 
     def test_the_picture_by_hand(self):
-        names, n = ("호가 차이 %", "산 쪽 몫 1분", "산 쪽 몫의 움직임", "1분 거래 ÷ 평소", "값 변화 1분", "매수 15단 변화 1분", "5분 저점 − 앞 5분 저점", "15단 불균형"), 0
+        names, n = ("호가 차이 %", "산 쪽 몫 1분", "산 쪽 몫의 움직임", "1분 거래 ÷ 평소", "값 변화 1분", "매수 15단 변화 1분", "5분 저점 − 앞 5분 저점", "15단 불균형", "산 쪽 몫의 움직임 15초", "산 만큼 오른 폭", "판 만큼 내린 폭"), 0
+        known = {k: 0 for k in names}
         for oid, s in self.stories.items():
             r = self.one(self.folder, oid)[0]
             for sec, x in [[0.0, r["x"]]] + r["more"]:
@@ -96,15 +100,34 @@ class Stories(unittest.TestCase):
                 end = 5 * int(sec // 5)
                 (a, b), (c, d), e = share(60 + sec - end, 0), share(300 + sec - end, 60 + sec - end), sum(share(1800 + sec - end, 0)) / 30.0
                 bb, ba, was = seen[-1][1], seen[-1][2], ago(60)
+                (g, h), (i, j), net, move = share(15 + sec - end, 0), share(60 + sec - end, 15 + sec - end), [0.0, 0.0], [0.0, 0.0]
+                for k in range(20):                          # 15초 토막마다: 그 사이의 값 변화와 그동안의 (산 − 판) 금액
+                    late, soon = (next((t for t in reversed(seen) if t[0] <= sec - a + 1e-6 and t[0] >= sec - a - 10), None) for a in (15 * k, 15 * k + 15))
+                    won = sum(b[1] - b[2] for b in s["bins"] if end - 15 * k - 15 <= 5 * b[0] < end - 15 * k)
+                    if late and soon and won:
+                        net[won < 0] += abs(won) / e if e else 0.0
+                        move[won < 0] += 100 * ((late[1] + late[2]) / (soon[1] + soon[2]) - 1)
                 want = [200 * (ba - bb) / (ba + bb), 100.0 * a / (a + b) if a + b else None, 100.0 * a / (a + b) - 100.0 * c / (c + d) if a + b and c + d else None, (a + b) / e if e else None,
                         100 * ((bb + ba) / (was[1] + was[2]) - 1) if was else None, 100 * (peak.mean(size(0)) / peak.mean(size(60)) - 1) if size(0) and size(60) else None,
-                        100 * (min(low[0]) / min(low[1]) - 1) if all(low) else None, (seen[-1][3] - seen[-1][4]) / (seen[-1][3] + seen[-1][4])]
+                        100 * (min(low[0]) / min(low[1]) - 1) if all(low) else None, (seen[-1][3] - seen[-1][4]) / (seen[-1][3] + seen[-1][4]),
+                        100.0 * g / (g + h) - 100.0 * i / (i + j) if g + h and i + j else None, move[0] / net[0] if net[0] >= 0.1 else None, -move[1] / net[1] if net[1] >= 0.1 else None]
                 for name, v in zip(names, want):
                     n += v is not None
+                    known[name] += v is not None
                     self.assertEqual(x[name] is None, v is None, (oid, sec, name, x[name], v))
                     if v is not None:
                         self.assertAlmostEqual(x[name], v, 6, (oid, sec, name))
         self.assertGreater(n, 100)
+        self.assertGreater(min(known.values()), 5)
+
+    def test_one_step_is_one_step(self):
+        """값이 소수인 종목에서도 한 단위 차이는 꼭 1이다: 0.288 − 0.287 을 0.001 로 나누면 1.0000000000000009 라, 그대로 두면 위 절반과 아래 절반이 소수점의 티끌로 갈린다."""
+        s = self.stories["b0"]
+        for bb, ba, want in ((0.287, 0.288, 1.0), (0.0421, 0.0422, 1.0), (4.35, 4.37, 2.0), (1234.0, 1235.0, 1.0)):
+            story = peak.Story(dict(s["head"], entry=ba, bb=bb, ba=ba), oc.Flow([], True), ot.Tape([], True))
+            for k in range(3):
+                story.feed([5.0 * k - 10, bb, ba, 9.0, 9.0, 3.0, 3.0, 0, None])
+            self.assertEqual(story.picture(0.0)["호가 차이 단위"], want)
 
     def test_nothing_after_the_moment_is_used(self):
         """그 뒤의 호가 · 체결 · 1분 줄을 모두 바꿔도 살 때의 모습은 그대로다. 다시 살 때도."""
@@ -124,6 +147,37 @@ class Stories(unittest.TestCase):
             self.assertEqual(got, want, cut)
             self.assertNotEqual(other["y"]["out"], r["y"]["out"]) if not cut else None
 
+    def test_records_without_the_buying_conditions(self):
+        """12/29 오후까지의 기록에는 by 가 없다. 그 읽기까지의 호가만으로 채운다."""
+        for oid, s in self.stories.items():
+            head = {k: v for k, v in s["head"].items() if k != "by"}
+            bare = [{k: v for k, v in x.items() if k != "by"} if isinstance(x, dict) else x for x in s["body"]]
+            got = peak.opened(tc.raw(head, bare))
+            quotes, n = [x for x in s["body"] if isinstance(x, list)], 0
+            for x in got:
+                sec = 0.0 if "head" in x else x["v"][0] if isinstance(x, dict) and "v" in x and len(x["v"]) > 1 and x["v"][1] else None
+                if sec is None:
+                    self.assertFalse(isinstance(x, dict) and "by" in x)
+                    continue
+                seen = [q for q in quotes if q[0] <= sec]
+                old = [q for q in seen if q[0] <= sec - 1800 + 1e-6]
+                near, far = [q[1] for q in seen if q[0] > sec - 300], [q[1] for q in seen if sec - 600 < q[0] <= sec - 300]
+                half = 100 * ((seen[-1][1] + seen[-1][2]) / (old[-1][1] + old[-1][2]) - 1) if old and old[-1][0] >= sec - 1820 and sec - seen[-1][0] <= 1 else None
+                low = 100 * (min(near) / min(far) - 1) if near and far else None
+                by = x["head"]["by"] if "head" in x else x["by"]
+                for a, b in ((by[0], half), (by[2], low)):
+                    n += b is not None
+                    self.assertEqual(a is None, b is None, (oid, sec))
+                    if b is not None:
+                        self.assertAlmostEqual(a, b, 3)
+            self.assertGreater(n, 10)
+        with tempfile.TemporaryDirectory() as td:            # 채운 것으로 사는 법들이 셈된다: 모르는 것이 아니다
+            self.save(td, "b0", dict(head, id="b0"), bare, s["bins"])
+            got = self.one(td, "b0")[0]
+            self.assertIsNotNone(got["low5"])
+            self.assertIsNotNone(got["x"]["시장보다 30분"] if head["at"]["mk"][2] is not None and got["x"]["값 변화 30분"] is not None else 0)
+            self.assertEqual(got["y"]["pick"]["low"][0], int(got["low5"] >= 0))
+
     def test_confirming_days_stay_sealed(self):
         with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()) as said:
             peak.main(["rows", self.folder, td])
@@ -136,7 +190,28 @@ class Stories(unittest.TestCase):
             peak.main(["find", self.folder, td])             # 공식은 확인하는 날의 것이 아예 없어도 정해진다
             self.assertEqual(peak.read(os.path.join(td, "formula.json"))["parts"], [])      # 넷으로는 아무것도 찾지 못한다
         self.assertIn("공식: 찾지 못했다", said.getvalue())
-        self.assertNotIn("확인하는 날(", said.getvalue())
+        self.assertNotIn("검증(", said.getvalue())
+
+    def test_signals_after_the_formula_are_counted_apart(self):
+        """공식을 정한 때의 앞과 뒤를 섞지 않는다. 앞은 예비 검증이다."""
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()):
+            peak.main(["rows", self.folder, td])
+            peak.main(["find", self.folder, td])
+            formula = peak.read(os.path.join(td, "formula.json"))
+            self.assertEqual(sorted(formula), ["also", "line", "made", "parts", "top"])
+            self.assertLess(abs(formula["made"] - time.time()), 600)
+            self.assertEqual(sorted(formula["also"]), sorted(peak.ALSO))
+            late = sorted(peak.read(os.path.join(td, "sealed.json")))
+            at = {r["id"]: r["t"] for r in peak.read(os.path.join(td, "test.json"))}
+            also = {k: [["산 쪽 몫 1분", 50.0, 9.0, 3.0]] for k in peak.ALSO}
+            for made, want in ((at["b6"], (1, 2)), (at["b5"], (0, 3)), (at["b7"] + 1, (3, 0))):
+                peak.write(os.path.join(td, "here.json"), dict(formula, made=made, also=also))
+                with mock.patch.object(peak, "FORMULA", os.path.join(td, "here.json")), contextlib.redirect_stdout(io.StringIO()) as said:
+                    peak.main(["test", self.folder, td])
+                got = [x for x in said.getvalue().split("\n") if "검증(" in x]
+                self.assertEqual([x.split("): ")[1] if "일" in x.split("): ")[1] else 0 for x in got], ["신호 %d번 · %d일" % (n, len({peak.day_of(at[i]) for i in some})) if n else 0 for n, some in zip(want, ([i for i in late if at[i] < made], [i for i in late if at[i] >= made]))])
+                self.assertEqual([x.startswith(y) for x, y in zip(got, ("예비 검증(12/31", "독립 검증("))], [True, True])
+                self.assertEqual(said.getvalue().count("찾는 날 +9"), 4 * sum(n > 0 for n in want))      # 보조 물음도 저마다 다시 잰다
 
     def test_what_is_left_out(self):
         s = self.stories["b0"]
@@ -194,12 +269,29 @@ class Stories(unittest.TestCase):
 
 class Formula(unittest.TestCase):
     def rows(self, effect, seed, n=360):
-        """값 여섯은 모두 아무 뜻이 없고, effect 가 있으면 a 가 위 절반일 때만 그만큼 낫다."""
+        """값 여섯은 모두 아무 뜻이 없고, effect 가 있으면 a 가 위 절반일 때만 그만큼 낫다. 사흘에 고루 난다."""
         r, out = random.Random(seed), []
         for i in range(n):
             x = {k: r.random() for k in "abcdef"}
             x["f"] = x["a"] + 0.05 * r.random()              # a 와 거의 같은 값
-            out.append({"m": "KRW-%d" % r.randrange(30), "t": T + 86400.0 * (i % 3) + i, "x": x, "y": {"out": {"base": [9.0, "stop", r.gauss(-0.3, 0.9) + effect * (x["a"] > 0.5)]}}})
+            net = r.gauss(-0.3, 0.9) + effect * (x["a"] > 0.5)
+            out.append({"m": "KRW-%d" % r.randrange(30), "t": DAY + 86400.0 * (i % 3) + 86000.0 * i / n, "x": x, "y": {"out": {"base": [9.0, "stop", net]}, "peak": net + 0.4, "went": [5.0, None] if net > 0 else [None, 5.0], "high": {"5": net, "240": net + 1}}})
+        return sorted(out, key=lambda q: q["t"])
+
+    def streaks(self, seed, n=300):
+        """살 때의 모습과 손익이 아무 상관이 없지만 둘 다 이어진다: 값 여덟 가운데 넷과 손익의 반은 두 시간쯤 이어지는 시장을 따로따로 따르고, 나머지 넷은 종목마다 붙박이에 가깝다."""
+        r, out = random.Random(seed), []
+        wave = [[r.random()] + [r.gauss(0, 1) for _ in range(38)] for _ in range(5)]      # 첫째는 물결이 시작하는 때
+
+        def at(w, t):
+            k = t / 7200.0 + w[0]
+            return w[1 + int(k)] * (1 - k % 1) + w[2 + int(k)] * (k % 1)
+        fixed = [[r.gauss(0, 1) for _ in range(25)] for _ in range(5)]
+        for i in range(n):
+            t, m = r.random() * 3 * 86400, r.randrange(25)
+            net = -0.3 + 0.5 * at(wave[4], t) + 0.2 * fixed[4][m] + 0.5 * r.gauss(0, 1)
+            x = dict({"w%d" % k: at(wave[k], t) + 0.1 * r.gauss(0, 1) for k in range(4)}, **{"c%d" % k: fixed[k][m] + 0.1 * r.gauss(0, 1) for k in range(4)})
+            out.append({"m": "KRW-%d" % m, "t": DAY + t, "x": x, "y": {"out": {"base": [9.0, "stop", net]}, "peak": net + 0.4, "went": [None, 5.0], "high": {"240": 0.0}}})
         return sorted(out, key=lambda q: q["t"])
 
     def test_a_real_difference_is_found(self):
@@ -209,6 +301,7 @@ class Formula(unittest.TestCase):
         diff, err, by = got["half"][got["parts"][0][0]].see(peak.np.array([peak.net(r) for r in self.rows(0.9, 1)]))
         self.assertGreater(diff / err, got["strong"])
         self.assertEqual(len(by), 3)
+        self.assertEqual(sorted(got["lines"]), sorted(peak.ALSO))
         rows = self.rows(0.9, 2)                             # 다른 기록에서도 사라고 한 쪽이 낫다
         said = [peak.buys(got, r["x"]) for r in rows]
         half = peak.Half(rows, said)
@@ -220,6 +313,60 @@ class Formula(unittest.TestCase):
         self.assertEqual([(g["luck"], g["rare"]) for g in got if min(g["luck"], g["rare"]) < 0.02], [])
         self.assertLess(sum(bool(g["parts"]) for g in got), 5)
         self.assertEqual([(g["line"], g["top"]) for g in got if not g["parts"]], [(None, None)] * sum(not g["parts"] for g in got))
+
+    def test_streaks_are_not_taken_for_an_answer(self):
+        """제3세션 1/1: 500회 섞기는 종목 · 시간의 연속성을 고려한다. 마음대로 섞거나 같은 때의 것을 묶지 않으면 이 세상 스물넷에서 셋 ~ 다섯 번 '드물다' 고 한다."""
+        self.assertLessEqual(sum(peak.find(self.streaks(seed), 40)["rare"] <= 0.025 for seed in range(20, 44)), 1)
+
+    def test_shuffling_moves_whole_days_along(self):
+        rows = self.streaks(1, 200)
+        turn = peak.turns(rows, 30, peak.np.random.default_rng(2))
+        self.assertEqual(turn.shape, (60, 200))
+        for line in turn[30:]:                               # 종목은 통째로 옮겨 가고 그 안의 차례는 그대로다
+            got = [int(line[i]) for i in sorted(range(200), key=lambda i: (rows[i]["m"], rows[i]["t"]))]
+            self.assertEqual(sorted(got), list(range(200)))
+            names = [rows[i]["m"] for i in got]
+            self.assertEqual(sum(a != b for a, b in zip(names, names[1:])) + 1, len(set(names)))
+            self.assertTrue(all(rows[a]["t"] < rows[b]["t"] for a, b in zip(got, got[1:]) if rows[a]["m"] == rows[b]["m"]))
+        for line in turn[:30]:
+            for d in peak.days_of(rows):
+                idx = [i for i, r in enumerate(rows) if peak.day_of(r["t"]) == d]
+                got = [int(line[i]) for i in idx]
+                k = got.index(idx[0])                        # 그날의 첫 손익이 몇 째 신호로 갔나
+                self.assertEqual(got, idx[-k:] + idx[:-k])
+                self.assertTrue(len(idx) // 10 <= k <= len(idx) - len(idx) // 10, (k, len(idx)))
+        self.assertGreater(len({tuple(x) for x in turn}), 50)
+        most = peak.np.array([float(i) for i in range(100)] + [0.0] * 100)      # 둘의 비율을 더한다: 앞 차례에서만 5% 가 넘는 값
+        self.assertEqual((peak.line95(most), peak.often(most > 95), peak.often([1, 0, 0, 0, 0, 0, 1, 1, 0, 0]), peak.often([1] * 10)), (95.0, 0.04, 0.6000000000000001, 1.0))
+
+    def test_the_side_questions_do_not_choose(self):
+        """보조 물음은 공식을 바꾸지 않고, 저마다 저의 선으로 잰다."""
+        rows = self.rows(0.9, 1)
+        was = peak.find(rows, 30)
+        for r in rows:                                       # 본전에도 못 간 것은 b 로만 갈린다
+            r["y"]["peak"] = -1.0 if r["x"]["b"] < 0.4 else 0.5
+        got = peak.find(rows, 30)
+        self.assertEqual((got["parts"], got["line"], got["strong"]), (was["parts"], was["line"], was["strong"]))
+        name, cut, diff, err = got["also"]["본전에도 못 감"][0]
+        self.assertEqual((name, [r["x"]["b"] for r in rows if r["x"]["b"] >= cut] != []), ("b", True))
+        xs = sorted(r["x"]["b"] for r in rows)
+        self.assertEqual(cut, xs[len(xs) // 2])
+        self.assertLess(diff, -60)
+        self.assertGreater(-diff / err, got["lines"]["본전에도 못 감"])
+        self.assertEqual({k: len(v) for k, v in got["also"].items()}, {k: 3 for k in peak.ALSO})
+        text = peak.also_text(rows, got["also"], got["lines"])
+        self.assertIn("본전에도 못 감: b %.1f(±%.1f) ← 선을 넘음 · " % (diff, 2 * err), text[0])
+        self.assertIn("b 찾는 날 %.1f → %.1f(±" % (diff, diff), peak.also_text(rows, got["also"])[0])
+
+    def test_a_value_with_few_levels_is_cut_above_the_lowest(self):
+        rows = self.rows(0.0, 5)
+        for i, r in enumerate(rows):
+            r["x"]["a"] = (1.0, 1.0, 1.0, 2.0, 3.0)[i % 5]
+        cut, half = peak.halves(rows, "a")
+        self.assertEqual((cut, int(half.up.sum())), (2.0, sum(r["x"]["a"] > 1 for r in rows)))
+        for r in rows:
+            r["x"]["a"] = 1.0
+        self.assertEqual(peak.halves(rows, "a"), (None, None))
 
     def test_the_text_says_what_may_be_chance(self):
         rows = self.rows(0.9, 1)
@@ -236,6 +383,7 @@ class Formula(unittest.TestCase):
         self.assertIn("공식: ", " ".join(peak.found_text(rows, dict(got, strong=99.0))))
         self.assertEqual([x.count("우연일 수 있음") for x in peak.found_text(rows, dict(got, strong=99.0)) if x.startswith("공식: ")], [len(got["got"])])
         self.assertTrue([x for x in text if "본전에도 못 감" in x and "모두 360번" in x])
+        self.assertEqual(sum("우연의 95% 선" in x for x in text), len(peak.ALSO) + sum("우연의 95% 선(" in x for x in text))
 
     def test_the_hour_is_korean_time(self):
         rows = [{"t": 1798416000.0 + 3600 * h, "y": {"out": {"base": [1, "stop", v]}, "went": [1.0, None]}} for h, v in ((0, 1.0), (3.9, 3.0), (4, -1.0), (23.9, -2.0), (24, 5.0))]      # 12/28 09:00 KST 부터
@@ -249,6 +397,41 @@ class Formula(unittest.TestCase):
         a, b = (peak.Half(x, up(x)).see(peak.np.array([peak.net(r) for r in x])) for x in (rows, ten))
         self.assertAlmostEqual(a[0], b[0], 9)
         self.assertAlmostEqual(a[1], b[1], 9)
+
+    def test_the_error_counts_a_moment_once(self):
+        """같은 때 열 종목이 함께 움직인 것은 열 번이 아니라 한 번이다."""
+        rows = [dict(r, m="KRW-%d" % i, t=DAY + 7200.0 * i) for i, r in enumerate(self.rows(0.5, 3, 36))]
+        ten = [dict(r, m=r["m"] + "-%d" % k) for r in rows for k in range(10)]
+        a, b = (peak.Half(x, [int(r["x"]["a"] > 0.5) for r in x]).see(peak.np.array([peak.net(r) for r in x])) for x in (rows, ten))
+        self.assertAlmostEqual(a[0], b[0], 9)
+        self.assertAlmostEqual(a[1], b[1], 2)
+
+    def test_the_error_by_hand(self):
+        """묶음마다의 합을 따로 셈한 것과 같다: (종목, 날) + 두 시간 − (종목, 두 시간), 앞의 둘 어느 쪽보다 작지 않게. 셋 가운데 어느 것이 큰 기록에서도."""
+        r, biggest = random.Random(8), []
+        for coin_by, time_by in ((1.5, 0.0), (0.0, 1.5), (1.0, 1.0)):
+            rows = [{"m": "KRW-%d" % r.randrange(8), "t": DAY + r.random() * 3 * 86400} for _ in range(240)]
+            base = {}
+            move = lambda *key: base.setdefault(key, r.gauss(0, 1))      # noqa: E731
+            day, two = (lambda q: int(q["t"] // 86400)), (lambda q: int(q["t"] // 7200))      # noqa: E731
+            ups = [None if r.random() < 0.1 else int(coin_by * move("산 때 종목", q["m"], day(q)) + time_by * move("산 때 시각", two(q)) + 0.3 * r.gauss(0, 1) > 0) for q in rows]
+            ys = [coin_by * move("종목", q["m"], day(q)) + time_by * move("시각", two(q)) + 0.3 * r.gauss(0, 1) for q in rows]
+            top, low = ([y for y, u in zip(ys, ups) if u == side] for side in (1, 0))
+            a, b = sum(top) / len(top), sum(low) / len(low)
+
+            def total(of):
+                sums = {}
+                for q, u, y in zip(rows, ups, ys):
+                    if u is not None:
+                        sums[of(q)] = sums.get(of(q), 0.0) + ((y - a) / len(top) if u else (b - y) / len(low))
+                return sum(v * v for v in sums.values()) * len(sums) / (len(sums) - 1.0)
+            coin, hours, both = total(lambda q: (q["m"], day(q))), total(two), total(lambda q: (q["m"], two(q)))
+            diff, err, _daily = peak.Half(rows, ups).see(peak.np.array(ys))
+            self.assertAlmostEqual(diff, a - b, 12)
+            self.assertAlmostEqual(err, max(coin, hours, coin + hours - both) ** 0.5, 12)
+            biggest.append(max((coin, "종목"), (hours, "시각"), (coin + hours - both, "둘"))[1])
+        self.assertEqual(biggest[2], "둘")
+        self.assertGreater(len(set(biggest)), 1)
 
     def test_models_read_an_answer_only_when_there_is_one(self):
         r = random.Random(4)
