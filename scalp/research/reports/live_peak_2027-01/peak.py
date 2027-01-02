@@ -227,9 +227,8 @@ def each(folder):
     return sorted(glob.glob(os.path.join(folder, "paths", "raw", "*", "*.jsonl.gz")))
 
 
-def one(job):
-    """(raw 파일, 공식, 이 신호의 앞일(PAST)) → (한 줄, None) 또는 (None, 뺀 까닭). 공식이 있으면 그것이 사라고 한 분에만 산 것(mine)만 낸다."""
-    path, formula, before = job
+def told_of(path):
+    """raw 파일 → ((글 줄들, 되살린 줄들, 체결), None) 또는 (None, 뺀 까닭)."""
     with gzip.open(path, "rt", encoding="utf-8") as f:
         lines = [x for x in f if x.strip()]
     told = opened(lines)
@@ -245,7 +244,17 @@ def one(job):
         got = json.load(f)
     if not got["full"]:
         return None, "체결을 다 못 받음"
-    tape = ot.Tape(got["bins"], got["full"])
+    return (lines, told, got), None
+
+
+def one(job):
+    """(raw 파일, 공식, 이 신호의 앞일(PAST)) → (한 줄, None) 또는 (None, 뺀 까닭). 공식이 있으면 그것이 사라고 한 분에만 산 것(mine)만 낸다."""
+    path, formula, before = job
+    read, why = told_of(path)
+    if why:
+        return None, why
+    lines, told, got = read
+    head, tape = told[0]["head"], ot.Tape(got["bins"], got["full"])
     fits = (lambda x: buys(formula, dict(x, **before))) if formula else None
     story = Story(head, oc.Flow(got["bins"], got["full"]), tape, fits)
     for x in told[1:]:
