@@ -76,6 +76,25 @@ class Touching(unittest.TestCase):
             self.assertLessEqual(r["x"]["−1% 를 지나친 폭 %"], 1e-6)
             self.assertAlmostEqual(r["x"]["산 뒤 몇 분"] * 60, self.by[1][i][0], places=1)
 
+    def test_the_coin_is_set_against_the_market_even_when_the_signal_is_off(self):
+        """기록의 '이 종목의 30분 변화'(by)는 신호가 켜진 분에만 있다. 꺼져 있어도 적어 둔 호가로 낸다."""
+        off = 0
+        for i, r in self.got.items():
+            (lines, bins), (at, net) = self.told[i], self.by[1][i][::2]
+            told = [json.loads(x) for x in lines]
+            k = next(n for n, x in enumerate(told) if isinstance(x, list))
+            first, touched = told[k], next(x for x in told if isinstance(x, list) and abs(x[0] - at) < 0.05)
+            if at - 1800 >= first[0]:
+                continue
+            long_ago = [at - 1800.0, 50.0, 50.1] + first[3:]           # 30분 앞에 읽은 줄 하나를 앞에 끼운다
+            self.save(os.path.join(self.dir.name, "long"), i, lines[:k] + [json.dumps(long_ago) + "\n"] + lines[k:], bins)
+            x = touch.one((os.path.join(self.dir.name, "long", "paths", "raw", "20261230", i + ".jsonl.gz"), at, net))
+            minutes = [v for v in told if isinstance(v, dict) and "v" in v and v["v"][0] <= at]
+            mk = (minutes[-1].get("mk") if minutes else told[0]["head"]["at"].get("mk"))[2]
+            self.assertAlmostEqual(x[touch.LONE], 100.0 * ((touched[1] + touched[2]) / 100.1 - 1) - mk)
+            off += bool(minutes) and not minutes[-1].get("by")
+        self.assertGreater(off, 0)                                     # 신호가 꺼져 있던 것이 정말 들어 있었다
+
     def test_nothing_after_the_touch_is_used(self):
         for i, r in self.got.items():
             lines, bins = self.told[i]
@@ -96,7 +115,7 @@ class Touching(unittest.TestCase):
             x.update({"가": r.gauss(0, 1), "나": r.gauss(0, 1), touch.WEAK: r.randrange(6)})
             up = r.random() < 0.22 + (effect / 2.25 if x["가"] > 0 else 0.0)
             t = touch.pk.FIRST + 4 * 86400.0 * i / n
-            out.append({"id": "i%d" % i, "m": "KRW-%d" % r.randrange(40), "sig": t, "t": t + 900, "buy": False, "x": x, "gain": [1.75 if up else -0.5] * 2, "why": ["turn" if up else "stop"] * 2})
+            out.append({"id": "i%d" % i, "m": "KRW-%d" % r.randrange(40), "sig": t, "t": t + 900, "buy": False, "x": x, "gain": [1.75 if up else -0.5] * 2, "won": [up] * 2})
         return out
 
     def test_a_real_difference_is_found_and_none_is_made_up(self):
