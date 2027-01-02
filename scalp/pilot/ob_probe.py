@@ -19,8 +19,9 @@
          호가를 읽는 사이사이에 조금씩 나눠 한다(chore)
   흐름   까닭에 이어, 흐름(체결 · 호가)이 꺾이고 돌아서는 것을 보고 사고팔았으면 얼마였을지도 셈해 둔다(ob_tide.py, 제3세션 12/31). 켤 때 이미 모아 둔 체결 가운데 아직 셈하지 않은 것(그 판이 오르기 앞에 산 것)도
          할 일이 없는 틈에 1초에 0.05초씩만 셈한다(older) — 서버는 CPU 를 조금씩 모아 두었다 쓰는 가장 작은 것이라 몰아서 하지 않는다
+  맨 앞  흐름에 이어, 살 때 이미 힘이 빠지고 있었나(사도 덜 오르고 1호가 매수 잔량도 줄던 때인가)를 적는다(ob_front.py, 사용자 1/2). 1/1 09:00 부터의 신호이고, 이미 모아 둔 것은 위와 같이 천천히
 
-파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치), cause.jsonl · tide.jsonl(위의 까닭 · 흐름), cause.txt(둘의 아침 글)
+파일(OB_PROBE_DIR): probe.jsonl(한 매매 한 줄), raw/<날짜>/<주문번호>.json.gz(호가 · 체결 원본, 30일치), flow/<날짜>/<번호>.json.gz(위의 체결, 90일치), cause.jsonl · tide.jsonl · front.jsonl(위의 까닭 · 흐름 · 맨 앞), cause.txt(셋의 아침 글)
   python3 ob_probe.py            탐지(서비스 ob-probe)
   python3 ob_probe.py --report   모은 것의 요약
 종목의 방향이나 신호의 좋고 나쁨은 여기서 따지지 않는다. 집행 비용만 잰다.
@@ -42,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ob_cause as oc  # noqa: E402  (떨어진 까닭까지 보고 손절했으면. 셈만 한다)
+import ob_front as fr  # noqa: E402  (살 때 이미 힘이 빠지고 있었나. 셈만 한다)
 import ob_paths as op  # noqa: E402  (다르게 팔았으면 얼마였을지를 내는 셈. 읽기만 한다)
 import ob_pilot as ob  # noqa: E402  (공개 시세 읽기와 종목 목록만 쓴다)
 import ob_tide as ot  # noqa: E402  (흐름을 보고 사고팔았으면. 셈만 한다)
@@ -553,47 +555,41 @@ class Probe(object):
             j["full"] = got[-1]["timestamp"] / 1000.0 - j["t"] <= FLOW_FROM
         if j["full"] or got == [] or (got is None and self.gone) or j["pages"] >= FLOW_PAGES:      # gone = 거래가 끝난 종목
             self.job, path, bins = None, self.flow_file(j), [[k] + [round(v) for v in b] for k, b in sorted(j["bins"].items())]
-            self.chores += [self.cause(j["id"], bins, j["full"]), self.tide(j["id"], bins, j["full"])]
+            self.chores += [self.study(x, j["id"], bins, j["full"]) for x in (oc, ot, fr)]
             if shutil.disk_usage(self.out).free >= MIN_FREE_MB * 1e6:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with gzip.open(path, "wt", encoding="utf-8") as f:
                     json.dump({"id": j["id"], "m": j["m"], "t": j["t"], "full": j["full"], "bin_sec": FLOW_BIN, "bins": bins}, f)
 
-    def cause(self, oid, bins, full):
-        """떨어진 까닭까지 보고 손절했으면(ob_cause.py) → cause.jsonl 에 한 줄. chore 가 나눠서 돌린다."""
-        for row in oc.walk(self.path(oid), oc.Flow(bins, full)):
+    def study(self, x, oid, bins, full):
+        """끝난 매매 하나를 x 로 셈해 → x.ROWS 에 한 줄. chore 가 나눠서 돌린다. x = ob_cause(떨어진 까닭까지 보고 손절했으면) · ob_tide(흐름을 보고 사고팔았으면) · ob_front(살 때 이미 힘이 빠지고 있었나)."""
+        for row in x.walk(self.path(oid), (oc.Flow if x is oc else ot.Tape)(bins, full)):
             if row:
-                ob.append_lines(self.out / oc.ROWS, [row])
-            yield
-
-    def tide(self, oid, bins, full):
-        """흐름을 보고 사고팔았으면(ob_tide.py) → tide.jsonl 에 한 줄."""
-        for row in ot.walk(self.path(oid), ot.Tape(bins, full)):
-            if row:
-                ob.append_lines(self.out / ot.ROWS, [row])
+                ob.append_lines(self.out / x.ROWS, [row])
             yield
 
     def older(self, files):
-        """켤 때 이미 모아 둔 체결(files) 가운데 흐름을 아직 셈하지 않은 것마다 셈을 하나씩 줄(old)에 넣는다. 켠 뒤에 받는 것은 flow 가 바로 셈한다."""
-        done = set()
-        for r in oc.each(self.out / ot.ROWS):
-            done.add(r and r["id"])
-            yield
-        self.old += [self.again(p) for p in files if p.name[:-len(".json.gz")] not in done]
+        """켤 때 이미 모아 둔 체결(files) 가운데 흐름과 맨 앞 호가를 아직 셈하지 않은 것마다 셈을 하나씩 줄(old)에 넣는다. 켠 뒤에 받는 것은 flow 가 바로 셈한다."""
+        for x, since in ((ot, op.START), (fr, fr.FROM)):             # 그 앞에 산 것은 하지 않는다: 흐름은 적는 법이 달랐고, 맨 앞 호가는 1/1 09:00 부터만 센다
+            done, day = set(), ob.utc_day(since).replace("-", "")
+            for r in oc.each(self.out / x.ROWS):
+                done.add(r and r["id"])
+                yield
+            self.old += [self.again(x, p, since) for p in files if p.parent.name >= day and p.name[:-len(".json.gz")] not in done]
 
-    def again(self, path):
-        """모아 둔 체결 하나(path)로 tide 를. 산 때가 op.START 앞이면 하지 않는다(그때는 적는 법이 달랐다)."""
+    def again(self, x, path, since):
+        """모아 둔 체결 하나(path)로 study 를."""
         with gzip.open(path, "rt", encoding="utf-8") as f:
-            x = json.load(f)
-        if x["t"] >= op.START:
-            yield from self.tide(x["id"], x["bins"], x["full"])
+            got = json.load(f)
+        if got["t"] >= since:
+            yield from self.study(x, got["id"], got["bins"], got["full"])
 
     def chore(self, now):
         """나눠 할 셈을 조금 더 한다(work) → 한 것이 있나."""
         day = int(now // 86400) + 1
         if self.told != day and day * 86400 - now <= TELL_SEC:       # 곧 09:00 이다
             self.told = day
-            self.chores += [oc.morning(self.out, day * 86400), ot.morning(self.out, day * 86400)]
+            self.chores += [x.morning(self.out, day * 86400) for x in (oc, ot, fr)]
         return self.work(self.chores)
 
     def work(self, todo):

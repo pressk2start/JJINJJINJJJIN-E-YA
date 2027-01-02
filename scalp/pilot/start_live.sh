@@ -9,7 +9,7 @@
 #     새 판이 켜지지 않으면 옛 판으로 되돌려 켠다 — 들고 있는 것을 팔 프로그램이 없는 채로 두지 않는다. 이때 STOP 은 남아 새로 사지 않는다.
 #  4) 60종목을 따로 적던 ob-watch 는 끈다: 이제 실매매 프로그램이 전 종목을 읽고 적는다(서버 메모리가 416MB 라 전 종목을 읽는 프로그램을 둘 두지 않는다).
 #     적어 둔 것은 지우지 않고 평소를 낼 때 같이 쓴다. 기존 10종목의 12/24 ~ 1/13 은 급락 연구의 검증 구간이라 규칙 찾기에 쓰지 않는다.
-#  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py). 떨어진 까닭까지 보고 손절했으면, 흐름을 보고 사고팔았으면 얼마였을지도 여기서 셈한다(ob_cause.py · ob_tide.py, 기록만).
+#  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py). 떨어진 까닭까지 보고 손절했으면, 흐름을 보고 사고팔았으면 얼마였을지, 살 때 이미 힘이 빠지고 있었는지도 여기서 셈한다(ob_cause.py · ob_tide.py · ob_front.py, 기록만).
 #     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
 #     산 뒤 4시간의 값과 '다르게 팔았으면'(ob_paths.py, 사용자 12/27 "기록만 하자")은 실매매 프로그램이 주문을 다 낸 뒤에 적는다. 파는 법은 바꾸지 않는다.
 #  6) 그 기록을 모아 사용자의 텔레그램으로 한 번 보낸다(ob-pack, ob_pack.py. 사용자 1/1 "우리가 그동안 산 것들을 분석해서 … 공식을 찾아내야"): 아직 보내지 않은 것만, 뒤에서 천천히. 견주기는 서버 밖에서 한다.
@@ -46,7 +46,7 @@ daily() {                                                            # 날마다
 
 probe() {
   mkdir -p "$home/ob_probe_state" || return 1
-  put scalp/pilot/ob_cause.py && put scalp/pilot/ob_tide.py && put scalp/pilot/ob_probe.py || return 1
+  put scalp/pilot/ob_cause.py && put scalp/pilot/ob_tide.py && put scalp/pilot/ob_front.py && put scalp/pilot/ob_probe.py || return 1
   up ob-probe
 }
 
@@ -87,7 +87,7 @@ main() {
   TMP="$(mktemp -d)" || fail "임시 폴더를 만들지 못했다"
   trap 'rm -rf "$TMP"' EXIT
   cp -r "$base" "$TMP/ob_pilot" && mkdir "$TMP/state" || fail "파일을 복사하지 못했다"
-  for f in $files scalp/pilot/ob_{cause,tide,probe,pack}.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline,ob-pack}.service scalp/pilot/ob-baseline.timer; do
+  for f in $files scalp/pilot/ob_{cause,tide,front,probe,pack}.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline,ob-pack}.service scalp/pilot/ob-baseline.timer; do
     curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$sha/$f" -o "$TMP/ob_pilot/$f" || fail "$f 를 받지 못했다"
   done
   src="$state/score_all10.json"; [ -f "$src" ] || src="$state/score.json"

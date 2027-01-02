@@ -313,7 +313,7 @@ class Look(op.Trace):
         return dict(out, lag=op.lag(h)) if op.lag(h) else out
 
 
-def walk(lines, tape):
+def walk(lines, tape, make=None):
     """raw 의 줄들을 하나씩 먹인다. 조금씩 나눠 할 수 있게 사이사이 None 을 내고, 끝에 한 줄(row)을 낸다. 거른 신호(skip)이거나, 머리 줄이 없거나, 산 뒤에 읽은 것이 없으면 내지 않는다."""
     look = None
     for n, line in enumerate(lines):
@@ -324,7 +324,7 @@ def walk(lines, tape):
         if look is not None:
             look.feed(x)
         elif isinstance(x, dict) and "head" in x and not x["head"].get("skip"):
-            look = Look(x["head"], tape)
+            look = (make or Look)(x["head"], tape)
         else:
             return
         if n % 50 == 0:
@@ -484,6 +484,11 @@ def morning(folder, at):
         yield
     new, old = sums
     lines = new.lines() + ([old.brief()] if old.n else []) if new.n else old.lines(title="(참고 — 규칙을 정하기 앞의 것을 되짚은 것) " + TITLE)
+    tell(folder, at, lines)
+
+
+def tell(folder, at, lines):
+    """at(다음 09:00)의 아침 글 줄들(cause.txt) 뒤에 lines 를 더 적는다. 이미 적은 줄은 또 적지 않는다."""
     path, day, said = os.path.join(folder, oc.TEXT), int(at // 86400), []
     try:
         with open(path, encoding="utf-8") as f:

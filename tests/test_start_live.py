@@ -2,6 +2,7 @@
 """start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 종목마다의 평소를 내고 켜는가, 들고 있는 것을 이어받는가, 실패하면 STOP 이 남고
 옛 판으로 되돌아가는가, 탐지기(ob-probe) · 날마다 평소 내기(ob-baseline) · 기록 보내기(ob-pack)가 실매매에 영향을 주지 않는가."""
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import ob_pilot as ob  # noqa: E402
 MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1], "score_cuts": [0.1, 0.8], "busy_cut": 5.0}
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
 NOW_ON = {"blind_ok": True, "max_entries_per_day": 200, "max_open": 3, "fade_sec": 600, "surge_pct": 3, "stop": 0.01, "loss_cap_krw": 0, "daily_loss_cap_krw": 0}   # 다시 켜면: 하루 200번 · 동시 3종목 · 꺾이면 팔기 · 급등한 뒤 거르기 · 손절 −1% · 손실 한도 없음
-FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_paths.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_cause.py", "scalp/pilot/ob_tide.py", "scalp/pilot/ob_probe.py", "scalp/pilot/ob_pack.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
+FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_paths.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_cause.py", "scalp/pilot/ob_tide.py", "scalp/pilot/ob_front.py", "scalp/pilot/ob_probe.py", "scalp/pilot/ob_pack.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
 MADE = {"version": "auto-20261228", "made": "2026-12-28", "fit": {"value24": 1e9, "range": 3.0, "spread30": 0.25}, "markets": {"KRW-NEW": MC}, "pilot": NOW_ON}
 
 
@@ -85,6 +86,8 @@ class StartLive(unittest.TestCase):
         self.assertFalse(self.stopped())
         for f in FILES:
             self.assertEqual((self.home / "ob_pilot" / f).read_bytes(), (ROOT / f).read_bytes(), f)          # 주문 코드(h3_executor)까지 한 커밋의 것
+            for name in re.findall(r"^import (ob_\w+)", (ROOT / f).read_text(encoding="utf-8"), re.M):
+                self.assertIn("scalp/pilot/%s.py" % name, FILES, f)                             # 부르는 파일이 빠지면 서버에서만 못 켠다
         order = [calls.index(x) for x in ("stop ob-pilot\n", "enable ob-pilot-live", "restart ob-pilot-live", "disable --now ob-watch\n")]
         self.assertEqual(order, sorted(order))                                                  # 60종목을 따로 적던 것은 새 판이 켜진 뒤에 끈다
         self.assertNotIn("crash-pilot", calls)                                                  # 급락 시범은 켜지 않는다
