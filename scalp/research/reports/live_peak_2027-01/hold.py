@@ -3,6 +3,7 @@
 
   python3 hold.py <되살린 폴더> <작업 폴더> [W]                  W = 비워 두는 기준(%), 기본 2. 작업 폴더의 stop_<폭>.json(stops.py 가 낸 것)을 쓴다
   python3 hold.py <되살린 폴더> <작업 폴더> cash                 원화가 매매마다 바뀌는 셈으로(실매매는 자리와 원화를 따로 본다). 시작금을 50원씩 옮겨 가며
+  python3 hold.py <되살린 폴더> <작업 폴더> width                손절 폭(−1 · −1.5 · −2%)마다, 원화가 매매마다 바뀌는 셈으로
   python3 hold.py <되살린 폴더> <작업 폴더> random <씨앗>         '흐름이 위로 돌아선 분에만 사기' 의 분을, 같은 비율(PASS)로 아무렇게나 고른 분으로 바꿔 본다
 """
 import glob
@@ -125,6 +126,23 @@ def purses(job):
     return [purse(NOW, cash, None, same), purse(EMPTY, cash, BACK, same), purse(EMPTY, cash, None, same)]
 
 
+def paths(job):
+    w, cash, same = job
+    return purse(WIDE[w], cash, None, same)
+
+
+def widths(folder, work, ws=(1, 1.5, 2)):
+    """손절 폭마다 시작금을 조금씩 옮겨 가며: 산 수 · 잃은 돈(−1% = 100) · −1% 보다 나은 길의 비율."""
+    global WIDE
+    WIDE = {w: stops.replay(folder, work, w) for w in ws}
+    with Pool(4) as pool:
+        for same in (op.SAME, 0.0):
+            for lo, hi in zip(STEPS, STEPS[1:]):
+                x = [np.array(pool.map(paths, [(w, c, same) for c in range(lo, hi, 50)], 4), float) for w in ws]
+                print("여유 %.0f초 · 시작금 한 번 사는 돈의 %.2f ~ %.2f배(%d길): %s" % (same, lo / NEED, hi / NEED, len(x[0]), " · ".join("−%g%% %.0f번 잃은 돈 %.0f(나은 길 %.0f%%)" % (
+                    w, v[:, 0].mean(), 100 * v[:, 1].mean() / x[0][:, 1].mean(), 100 * (v[:, 1] > x[0][:, 1]).mean()) for w, v in zip(ws, x))))
+
+
 def rich(now, empty, when):
     global NOW, EMPTY, BACK
     NOW, EMPTY, BACK = now, empty, when
@@ -141,6 +159,8 @@ def rich(now, empty, when):
 
 
 def main(folder, work, w="2", seed=None):
+    if w == "width":
+        return widths(folder, work)
     files = sorted(glob.glob(os.path.join(folder, "paths", "raw", "*", "*.jsonl.gz")))
     now = stops.replay(folder, work, 1)
     if seed is not None:
