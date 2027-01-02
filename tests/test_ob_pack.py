@@ -496,7 +496,7 @@ class Apart(unittest.TestCase):
             text = f.read()
         for line in ("Type=oneshot", "User=ubuntu", "Nice=19", "CPUQuota=20%", "MemoryMax=150M", "ReadOnlyPaths=/home/ubuntu/ob_pilot_state /home/ubuntu/ob_probe_state", "Environment=OB_PACK_DIR=/home/ubuntu/ob_pack_state"):
             self.assertIn(line + "\n", text)
-        self.assertNotIn("[Install]", text)                                                     # 켜질 때 저절로 돌지 않는다: 새 판을 올릴 때만
+        self.assertNotIn("[Install]", text)                                                     # 켜질 때 저절로 돌지 않는다(새 판을 올려도 켜지 않는다: test_start_live)
         with open(os.path.join(PILOT, "ob_pack.py"), encoding="utf-8") as f:
             code = f.read()
         for word in ("UPBIT_", "Exchange", r"\bplace\(", "/v1/"):

@@ -16,9 +16,10 @@
         업비트가 적어 준 호가 시각은 앞의 읽기와 달라졌는지만 적는다: 되살린 줄에는 달라진 것을 처음 본 초가 들어간다.
 보낼 곳  한 곳뿐이다(receiver): 알림은 여러 방으로 갈 수 있지만 기록은 그 가운데 사람과의 대화 하나로만 가고, 거기서 받았다고 해야 보낸 것이다.
 글 파일 한 줄에 base85 3,000바이트씩, 그 안은 bz2 로 누른 JSON 줄들이다. 글로 보내는 것은 대화에 붙일 수 있는 것이 글 파일이라서다.
+        그래서 사람이 열면 뜻 없는 글자로 보인다(깨진 것이 아니다). 대화에 붙이면 앱이 그 글을 다 넣어 'Prompt is too long' 이 뜬다 — 그래서 2027-01-02 부터 저절로 보내지 않는다.
 
 쓰기
-  python3 ob_pack.py                            모아서 보낸다(서비스 ob-pack. 새 판을 올릴 때 한 번 돈다)
+  python3 ob_pack.py                            모아서 보낸다(서비스 ob-pack. 새 판을 올려도 저절로 돌지 않는다)
   python3 ob_pack.py --to 폴더                   모으기만 한다
   python3 ob_pack.py --open 받은파일… --to 폴더    되살린다: 폴더/paths/raw/<날>/<번호>.jsonl.gz 와 폴더/flow/<날>/<번호>.json.gz. 지금 있는 셈 도구들(ob_paths.py --replay 와 탐지기의 두 도구 --paths --flow)이 그대로 읽는다
 """
@@ -421,7 +422,7 @@ def post(token, chat, path, name, caption):
 
 def tell(part, i, n):
     when = lambda t: time.strftime("%m/%d %H시", time.gmtime(t + 9 * 3600))      # noqa: E731
-    return ("[호가 시범] 신호들의 기록 %d/%d · %s ~ %s · 신호 %d번(산 것 %d번). 클로드 대화에 이 파일을 붙이면, 꼭대기가 높았던 것과 못 간 것이 살 때 어떻게 달랐는지 견준다. 키는 들어 있지 않다"
+    return ("[호가 시범] 신호들의 기록 %d/%d · %s ~ %s · 신호 %d번(산 것 %d번). 눌러 담은 것이라 열면 뜻 없는 글자로 보이는 것이 정상이다. 클로드 대화에는 붙이지 않는다(너무 커서 Prompt is too long 이 뜬다). 키는 들어 있지 않다"
             % (i, n, when(min(part.ts)), when(max(part.ts)), len(part.ids), part.kinds.count("buy")))
 
 

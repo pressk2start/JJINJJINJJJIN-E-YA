@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """start_live.sh 검사 — 가짜 curl · sudo · systemctl 로 끝까지: 종목마다의 평소를 내고 켜는가, 들고 있는 것을 이어받는가, 실패하면 STOP 이 남고
-옛 판으로 되돌아가는가, 탐지기(ob-probe) · 날마다 평소 내기(ob-baseline) · 기록 보내기(ob-pack)가 실매매에 영향을 주지 않는가."""
+옛 판으로 되돌아가는가, 탐지기(ob-probe) · 날마다 평소 내기(ob-baseline)가 실매매에 영향을 주지 않는가."""
 import json
 import re
 import shutil
@@ -18,7 +18,7 @@ import ob_pilot as ob  # noqa: E402
 MC = {"bid_chg_q": [-1, 0, 1], "ask_chg_q": [-1, 0, 1], "share5_q": [0, 0.5, 1], "score_cuts": [0.1, 0.8], "busy_cut": 5.0}
 CFG = {"version": "server-20261222", "markets": {m: MC for m in ob.MARKETS}, "pilot": {"blind_ok": True}}
 NOW_ON = {"blind_ok": True, "max_entries_per_day": 200, "max_open": 3, "fade_sec": 600, "surge_pct": 3, "stop": 0.01, "loss_cap_krw": 0, "daily_loss_cap_krw": 0}   # 다시 켜면: 하루 200번 · 동시 3종목 · 꺾이면 팔기 · 급등한 뒤 거르기 · 손절 −1% · 손실 한도 없음
-FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_paths.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_cause.py", "scalp/pilot/ob_tide.py", "scalp/pilot/ob_front.py", "scalp/pilot/ob_probe.py", "scalp/pilot/ob_pack.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
+FILES = ("scalp/pilot/ob_live.py", "scalp/pilot/ob_pilot.py", "scalp/pilot/ob_paths.py", "scalp/pilot/ob_ready.py", "scalp/pilot/ob_cause.py", "scalp/pilot/ob_tide.py", "scalp/pilot/ob_front.py", "scalp/pilot/ob_probe.py", "scalp/pilot/crash_live.py", "trend/h3_executor.py")
 MADE = {"version": "auto-20261228", "made": "2026-12-28", "fit": {"value24": 1e9, "range": 3.0, "spread30": 0.25}, "markets": {"KRW-NEW": MC}, "pilot": NOW_ON}
 
 
@@ -38,7 +38,7 @@ class StartLive(unittest.TestCase):
         self.units = Path(self.td.name) / "units"
         self.units.mkdir()
         (self.units / "ob-pilot-live.service").write_text("old\n", encoding="utf-8")
-        self.fake("sudo", 'echo "$@" >> "%s"; [ "$1" != install ] || cp "${@: -2:1}" "${@: -1}"; case "$*" in *"ob-pack") [ -z "${PACK:-}" ];; esac' % self.calls)
+        self.fake("sudo", 'echo "$@" >> "%s"; [ "$1" != install ] || cp "${@: -2:1}" "${@: -1}"' % self.calls)
         # ACTIVE = ob-pilot-live 의 상태를 다시 켤 때마다 하나씩(마지막 것은 계속): "active activating active" = 돌고 있었다 → 새 판이 안 켜졌다 → 되돌리니 켜졌다
         self.fake("systemctl", 'case "$2" in drop-pilot) echo "${DROP:-inactive}";; crash-pilot) echo "${CRASH:-inactive}";; ob-probe) echo "${PROBE:-active}";; ob-baseline.timer) echo "${TIMER:-active}";; '
                                '*) n=$(grep -c "restart ob-pilot-live" "%s"); set -- ${ACTIVE:-active}; shift $((n < $# ? n : $# - 1)); echo "$1";; esac' % self.calls)
@@ -73,7 +73,7 @@ class StartLive(unittest.TestCase):
 
     def test_only_dos_is_left_and_everything_else_is_kept(self):
         out, calls = self.go()
-        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nPACK_OK (신호들의 기록을 모으기 시작했다. 다 되면 텔레그램으로 간다)\nLIVE_OK (KRW-DOS · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
+        self.assertTrue(out.endswith("PROBE_OK (실매매 탐지)\nTIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (KRW-DOS · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
         cfg = self.read("score.json")
         self.assertEqual(cfg, {"markets": {"KRW-DOS": MC}, "pilot": NOW_ON, "version": "server-20261222+DOS"})
         self.assertFalse(Path(self.td.name, "asked.json").exists())                             # 정해 준 종목만 산다: 평소를 새로 내지 않고, 날마다 내기도 끈다
@@ -97,13 +97,13 @@ class StartLive(unittest.TestCase):
     def test_the_usual_levels_are_made_before_the_start_and_every_day_after(self):
         self.go()                                                                               # DOS 만 켰다가
         out, calls = self.go(only="")
-        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nPACK_OK (신호들의 기록을 모으기 시작했다. 다 되면 텔레그램으로 간다)\nLIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
+        self.assertTrue(out.endswith("TIMER_OK (날마다 평소 값 새로 내기)\nLIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
         self.assertEqual((self.read("score.json"), self.read("score_all10.json"), self.stopped()), (MADE, CFG, False))
         self.assertEqual(json.loads(Path(self.td.name, "checked.json").read_text(encoding="utf-8")), MADE)     # 낸 뒤에 점검한다
         self.assertEqual(json.loads(Path(self.td.name, "asked.json").read_text(encoding="utf-8")), {**CFG, "made": "", "pilot": NOW_ON})
         self.assertEqual(Path(self.td.name, "asked.dirs").read_text(encoding="utf-8").split(), [str(self.state), str(self.home / "ob_watch_state")])
         self.assertIn("enable ob-baseline.timer\nsystemctl restart ob-baseline.timer", calls)
-        for f in ("ob-baseline.service", "ob-baseline.timer", "ob-probe.service", "ob-pack.service", "ob-pilot-live.service"):
+        for f in ("ob-baseline.service", "ob-baseline.timer", "ob-probe.service", "ob-pilot-live.service"):
             self.assertEqual((self.units / f).read_bytes(), (ROOT / "scalp" / "pilot" / f).read_bytes(), f)
 
     def test_when_the_levels_cannot_be_made_the_ones_in_use_stay(self):
@@ -165,22 +165,22 @@ class StartLive(unittest.TestCase):
         self.assertEqual({k: v for k, v in p.items() if v != {**ob.check_config(old), **{k: NOW_ON[k] for k in NOW_ON if k != "stop"}}[k]}, {"stop": 0.01})      # 이번에 달라진 것은 손절 하나다
 
     def test_the_other_programs_failing_does_not_touch_live_trading(self):
-        for env, want in (({"PROBE": "failed"}, "PROBE_FAIL"), ({"TIMER": "failed"}, "TIMER_FAIL"), ({"PACK": "failed"}, "PACK_FAIL")):
+        for env, want in (({"PROBE": "failed"}, "PROBE_FAIL"), ({"TIMER": "failed"}, "TIMER_FAIL")):
             out, _ = self.go(only="", **env)
             self.assertIn(want, out)
             self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
             self.assertFalse(self.stopped())
 
-    def test_the_records_are_sent_once_after_trading_is_back_and_without_waiting(self):
-        """기록 보내기(ob-pack)는 실매매가 켜진 뒤에 한 번 시작하고 끝나기를 기다리지 않는다. 켜질 때 저절로 돌게 하지도 않고, 실매매가 켜지지 않았으면 시작하지 않는다."""
-        out, calls = self.go(only="")
-        self.assertEqual((calls.count("ob-pack\n"), calls.count("restart --no-block ob-pack\n"), "enable ob-pack" in calls), (1, 1, False))
-        self.assertLess(calls.index("restart ob-pilot-live"), calls.index("ob-pack"))
-        self.assertTrue((self.home / "ob_pack_state").is_dir())                                 # 서비스가 쓰는 곳. 먼저 만들어 두어야 ubuntu 의 것이 된다
-        self.calls.write_text("", encoding="utf-8")
-        out, calls = self.go(only="", ACTIVE="active activating active")
-        self.assertIn("START_FAIL", out)
-        self.assertNotIn("ob-pack", calls)
+    def test_the_records_are_not_sent_by_themselves(self):
+        """새 판을 올려도 기록 파일을 텔레그램으로 보내지 않는다(사용자 1/2 "그 파일로 오는 거 계속 … Prompt is too long"). 앞의 판이 서버에 놓아 둔 것이 있어도 켜지 않고 건드리지 않는다."""
+        for left in (False, True):
+            if left:
+                for f in (self.units / "ob-pack.service", self.pilot / "ob_pack.py"):
+                    f.write_text("old\n", encoding="utf-8")
+            out, calls = self.go(only="")
+            self.assertTrue(out.endswith("LIVE_OK (직전 거래로 그때그때 · 동시 3종목 · 하루 200번 · 손절 −1% · 손실 한도 없음)\n"), out)
+            self.assertIsNone(re.search(r"ob.pack|PACK", out + calls))
+            self.assertEqual([f.exists() and f.read_text(encoding="utf-8") for f in (self.units / "ob-pack.service", self.pilot / "ob_pack.py")], ["old\n" if left else False] * 2)
 
     def test_what_is_held_is_handed_over(self):
         """들고 있어도 바꾼다(4시간씩 들고 있으면 빌 때를 기다릴 수 없다): 상태 파일은 그대로 두고, 켜지면 이어서 판다."""

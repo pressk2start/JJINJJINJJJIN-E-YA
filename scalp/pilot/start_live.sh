@@ -12,7 +12,8 @@
 #  5) 실매매 탐지기 ob-probe(주문 없음 · 키 없음)를 켠다: 주문 순간의 호가, 체결까지의 시간, 밀린 값, 놓친 목표를 실주문마다 적는다(ob_probe.py). 떨어진 까닭까지 보고 손절했으면, 흐름을 보고 사고팔았으면 얼마였을지, 살 때 이미 힘이 빠지고 있었는지도 여기서 셈한다(ob_cause.py · ob_tide.py · ob_front.py, 기록만).
 #     날마다 09:20(KST)에 평소 값을 새로 내는 ob-baseline.timer 도 켠다(살 종목을 정해 켰으면 끈다). 여기서 실패해도 실매매는 그대로 돈다.
 #     산 뒤 4시간의 값과 '다르게 팔았으면'(ob_paths.py, 사용자 12/27 "기록만 하자")은 실매매 프로그램이 주문을 다 낸 뒤에 적는다. 파는 법은 바꾸지 않는다.
-#  6) 그 기록을 모아 사용자의 텔레그램으로 한 번 보낸다(ob-pack, ob_pack.py. 사용자 1/1 "우리가 그동안 산 것들을 분석해서 … 공식을 찾아내야"): 아직 보내지 않은 것만, 뒤에서 천천히. 견주기는 서버 밖에서 한다.
+#  6) 그 기록을 모아 사용자의 텔레그램으로 보내던 것(ob-pack, 1/1)은 이제 하지 않는다(사용자 1/2 "그 파일로 오는 거 계속 … 열어 보면 외계어 같은데"): 눌러 담은 글이라 사람은 읽지 못하고, 클로드 대화에 붙이면
+#     너무 커서 'Prompt is too long' 이 뜬다. 원본은 서버에 그대로 남고(90일), 견주기는 탐지기가 서버에서 날마다 센다. 서버에 남은 ob-pack.service 는 아무도 켜지 않는다(재부팅 뒤에도).
 # 손실 한도(그날 1천 원 · 누적 5천 원)는 없앤다 (사용자 12/27: "한도 걍 없애자"). 그 한도로 멈춰 있던 것도 새 판이 켜지면서 풀린다. 손실 때문에 저절로 멈추는 일은 이제 없다.
 # 하루 횟수는 10 → 60 → 200 (사용자 12/23 "한도 제한 풀자", 12/27). 200 은 코드가 허락하는 최대이고, 고장 나서 끝없이 사는 것만 막는 값이다.
 # 동시에 드는 종목은 1 → 3 (사용자 12/26: "종목 수도 여유 있게 늘리자". 3 은 코드가 허락하는 최대다).
@@ -50,11 +51,6 @@ probe() {
   up ob-probe
 }
 
-pack() {                                                             # 기다리지 않는다: 몇 분 ~ 몇십 분 걸린다
-  mkdir -p "$home/ob_pack_state" && put scalp/pilot/ob_pack.py || return 1
-  sudo install -m 644 "$TMP/ob_pilot/scalp/pilot/ob-pack.service" "$units/ob-pack.service" && sudo systemctl daemon-reload && sudo systemctl restart --no-block ob-pack
-}
-
 put() { cp "$TMP/ob_pilot/$1" "$base/$1.new" && mv "$base/$1.new" "$base/$1"; }
 
 back() {                                                             # 바꿔 끼운 것을 옛 판으로 되돌린다
@@ -87,7 +83,7 @@ main() {
   TMP="$(mktemp -d)" || fail "임시 폴더를 만들지 못했다"
   trap 'rm -rf "$TMP"' EXIT
   cp -r "$base" "$TMP/ob_pilot" && mkdir "$TMP/state" || fail "파일을 복사하지 못했다"
-  for f in $files scalp/pilot/ob_{cause,tide,front,probe,pack}.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline,ob-pack}.service scalp/pilot/ob-baseline.timer; do
+  for f in $files scalp/pilot/ob_{cause,tide,front,probe}.py scalp/pilot/{ob-pilot-live,ob-probe,ob-baseline}.service scalp/pilot/ob-baseline.timer; do
     curl -fsSL --retry 3 "https://raw.githubusercontent.com/pressk2start/JJINJJINJJJIN-E-YA/$sha/$f" -o "$TMP/ob_pilot/$f" || fail "$f 를 받지 못했다"
   done
   src="$state/score_all10.json"; [ -f "$src" ] || src="$state/score.json"
@@ -153,7 +149,6 @@ print('· 들고 있는 것: ' + (' '.join(m.split('-')[1] for m in p) + ' (새 
   sudo systemctl disable --now ob-watch 2>/dev/null
   if probe; then echo "PROBE_OK (실매매 탐지)"; else echo "PROBE_FAIL (탐지기만 못 켰다. 실매매는 켜졌다)"; fi
   if daily; then echo "TIMER_OK (날마다 평소 값 새로 내기)"; else echo "TIMER_FAIL (평소 값 새로 내기만 못 켰다. 실매매는 켜졌다)"; fi
-  if pack; then echo "PACK_OK (신호들의 기록을 모으기 시작했다. 다 되면 텔레그램으로 간다)"; else echo "PACK_FAIL (기록 보내기만 못 했다. 실매매는 켜졌다)"; fi
   echo "LIVE_OK (${only:-직전 거래로 그때그때} · 동시 3종목 · 하루 $count번 · 손절 −$stop_pct% · 손실 한도 없음${mine:+ · $mine})"
 }
 
