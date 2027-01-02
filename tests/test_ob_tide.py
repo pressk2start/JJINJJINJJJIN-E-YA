@@ -773,7 +773,7 @@ class Apart(unittest.TestCase):
             return f.read()
 
     def test_the_trading_program_does_not_know_it(self):
-        self.assertEqual([name for name in sorted(os.listdir(PILOT)) if name.endswith(".py") and "ob_tide" in self.text(name)], ["ob_probe.py", "ob_tide.py"])
+        self.assertEqual([name for name in sorted(os.listdir(PILOT)) if name.endswith(".py") and "ob_tide" in self.text(name)], ["ob_front.py", "ob_probe.py", "ob_tide.py"])
         used = set(re.findall(r"^\s*(?:import|from) (\w+)", self.text("ob_tide.py"), re.M))
         self.assertEqual(used - {"argparse", "bisect", "gzip", "json", "os", "sys", "time"}, {"ob_cause"})
         self.assertNotRegex(self.text("ob_tide.py"), r"urlopen|requests|http|Authorization|create_order|ob\.fetch")

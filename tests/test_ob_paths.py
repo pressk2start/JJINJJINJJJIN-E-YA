@@ -1794,7 +1794,8 @@ class World(unittest.TestCase):
         ob.append_lines(os.path.join(self.dir, "paths", "whatif.jsonl"), rows)
         ob.append_lines(os.path.join(self.dir, ol.LEDGER_NAME), sold)
         ob.append_lines(os.path.join(self.dir, "probe", "probe.jsonl"), [{"m": M, "t": self.T0 - 9000, "quick": {"net": 0.5, "slow": 0.4, "sec": 9.0, "why": "turn"}, "stops": {k: [9.0, -1.0, 8.0, -0.9] for k in op.STOPS}}])
-        import test_ob_tide as tt                            # 저쪽이 이 파일을 부르므로 여기서 부른다
+        import test_ob_front as tf                           # 저쪽이 이 파일을 부르므로 여기서 부른다
+        import test_ob_tide as tt
         sums, tide = [x(self.T0 + 60) for x in oc.PARTS], []
         spans = ("10", "30", "60", "300")
         for i in range(3000):
@@ -1816,8 +1817,10 @@ class World(unittest.TestCase):
             tide[-1]["out"].update(a60=[9.0, "flow", -1.21], a30=[9.0, "flow", -1.21])
         ob.save_json(os.path.join(self.dir, "probe", oc.TEXT), {"day": int((self.T0 + 60) // 86400), "lines": [line for x in sums for line in x.lines()]})
         ob.append_lines(os.path.join(self.dir, "probe", ot.ROWS), tide)
-        for _ in ot.morning(os.path.join(self.dir, "probe"), self.T0 + 60):      # 탐지기가 까닭에 이어 흐름의 줄을 더 적는다
-            pass
+        ob.append_lines(os.path.join(self.dir, "probe", tf.fr.ROWS), [tf.one(i, i % 16, r.choice((0, 0, 1, None)), r.uniform(-1.4, -1.0), (-1.13,), tired=r.choice((0, 1, None)), lean=r.choice((0, 1, None))) for i in range(3000)])
+        for x in (ot, tf.fr):                                # 탐지기가 까닭에 이어 흐름의 줄과 맨 앞 호가의 줄을 더 적는다
+            for _ in x.morning(os.path.join(self.dir, "probe"), self.T0 + 60):
+                pass
         self.run_main(3)
         (at,) = [i for i, x in enumerate(self.said) if "지난 하루" in x]
         parts = [x for x in self.said[at:] if x[0] in "☀▶"]
@@ -1828,6 +1831,7 @@ class World(unittest.TestCase):
                      "으뜸 '상승 실패 감지'", "▶ 손절 폭마다: ", " | 하루 ", "으뜸 '−1% + 본전 지키기'", "📈", "📒", "들고 있는 것을 5초 대신", "5초 → 1초", "화살표는",
                      "+0.2% 갔다가 본전 밑으로 온", "▶ 신호가 종목을", "합쳐 30분 뒤", "나은 날", "돌아온 것", "▶ 사기 직전의 모습: ", "힘 표시(매수벽 버팀 · ", "으뜸 '셋 이상이면 산다': ", "▶ 1/1에 더한 사는 조건 둘: ", "으뜸 '산 쪽 몫이 늘고 있을 때만 산다': 늘고 있던 것 ", "으뜸 '호가 차이도 넓고 5분 저점도 낮아진 것만 안 산다': 남긴 것 ", "▶ 떨어진 까닭까지 보고 손절하면", "으뜸 '표시 셋 이상이면 판다'", "▶ 산 직후부터 보면: ", "· 15초까지 못 오른 것 ", "표시가 셋이면 판다'(−0.5%를 안 기다림): 먼저 판 ",
                      " | 12/31 12시부터 내려앉은 때에 이미 셋 ", " | 15초에 이미 셋 ", " | 한 번도 못 오르고 ", "▶ 호가 차이 0.2% 안과 5분 저점 유지를 함께 보면: ", "으뜸 '호가 차이가 맞을 때 저점도 맞으면': 깨진 것보다 ", "▶ 지정가로 샀으면(", "으뜸 '지정가로 산 것 − 모두 바로 산 것': 한 번에 ",
+                     "▶ 살 때 이미 힘이 빠지고 있었나(사도 덜 오르고 맨 앞 매수 잔량도 줄던 때): ", "↔ 아닌 때 ", " | 하나씩: 덜 오름 ", " · 그런 때는 안 사면 ",
                      "▶ 흐름(체결 · 호가)을 보고 사고팔면: ", "으뜸 'A 꺾이면 먼저 팔기': 먼저 판 ", "으뜸 '흐름이 돌아선 분에만 사기': 한 번에 ", "· (참고) 12/28 9시 ~ 01/01 9시의 "] + ["· " + x for x in op.KINDS + op.PEAK_NAMES] + [
                          "· %s: " % op.RULES[k][0] for k in op.TELL] + ["· %s: 모두" % x for x in op.STOPS.values()] + ["· %s: 하루" % x for x in tuple(op.FALL.values()) + tuple(op.KEEP.values())] + ["· %s: " % x[0] for x in op.BUYS.values() if x[1]] + [" %s: " % x[0] for x in op.BUYS.values()] + ["· " + x[0] for x in op.SIDES if x[5]]:
             self.assertIn(want, text)
